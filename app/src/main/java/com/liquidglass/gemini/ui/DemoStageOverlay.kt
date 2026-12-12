@@ -43,6 +43,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LensBlur
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -73,6 +74,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -98,8 +100,11 @@ import com.liquidglass.gemini.model.GeminiWidgetAction
 import com.liquidglass.gemini.model.OverlayMode
 import com.liquidglass.gemini.model.OverlayUiState
 import com.liquidglass.gemini.shader.BackdropRippleShader
+import com.liquidglass.gemini.shader.LiveUiRefractionParams
 import com.liquidglass.gemini.shader.TouchRippleController
+import com.liquidglass.gemini.shader.liveUiLiquidGlassRefraction
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
+import com.liquidglass.gemini.system.rememberEnvironmentTiltState
 
 /**
  * Interactive Full-Screen Optical Refraction Stage calibrated to the reference lockscreen shots.
@@ -145,6 +150,13 @@ fun DemoStageOverlay(
     val density = LocalDensity.current
     var showOpticsPanel by rememberSaveable { mutableStateOf(false) }
     var showAudioPanel by rememberSaveable { mutableStateOf(false) }
+    var showLiveUiLens by rememberSaveable { mutableStateOf(false) }
+    val liveLensState = rememberLiveUiGlassLensState(initialNormX = 0.50f, initialNormY = 0.44f)
+    val envTiltState = rememberEnvironmentTiltState(enabled = showLiveUiLens)
+    val (liveLensBounds, liveLensOpacity, liveLensMorphEnergy) = rememberAnimatedLensGeometry(
+        lensState = liveLensState,
+        visible = showLiveUiLens
+    )
 
     var stageOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     val rippleController = remember { TouchRippleController() }
@@ -236,33 +248,75 @@ fun DemoStageOverlay(
             overlayState.copy(backdropBitmap = stageBitmap)
         }
 
-        // Real Rendered Lockscreen / Homescreen Backdrop with live AGSL touch refraction ripples
-        stageBitmap?.let { bmp ->
-            if (isBackdropRippleActive) {
-                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                    val frameNow = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
-                    val (r0, r1) = rippleController.sampleSlots(nowNanos = frameNow)
-                    val ready = backdropRippleController.updateUniforms(
-                        canvasSize = size,
-                        backdrop = bmp,
-                        ripple0 = r0,
-                        ripple1 = r1,
-                        refractionIndex = overlayState.geometry.refractionIndex,
-                        dispersionIntensity = overlayState.geometry.dispersionIntensity,
-                        refractionIntensity = overlayState.geometry.refractionIntensity
-                    )
-                    if (ready) {
-                        drawRect(brush = backdropRippleBrush)
-                    }
-                }
-            } else {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize()
+        // Real Rendered Lockscreen / Homescreen Backdrop wrapped with Android 13+ AGSL RuntimeShader RenderEffect
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { liveLensState.containerSize = it }
+                .liveUiLiquidGlassRefraction(
+                    enabled = showLiveUiLens || liveLensOpacity > 0.01f,
+                    lensBoundsProvider = { liveLensBounds },
+                    paramsProvider = {
+                        LiveUiRefractionParams(
+                            refractionIndex = overlayState.geometry.refractionIndex,
+                            dispersionIntensity = overlayState.geometry.dispersionIntensity,
+                            frostBlurIntensity = overlayState.geometry.frostBlurIntensity,
+                            gaussianScatter = overlayState.geometry.gaussianScatter,
+                            specularIntensity = overlayState.geometry.specularIntensity,
+                            refractionIntensity = overlayState.geometry.refractionIntensity,
+                            parallaxDepth = overlayState.geometry.parallaxDepth,
+                            morphEnergy = liveLensMorphEnergy,
+                            voiceEnergy = if (isVoicePulsing) overlayState.audioLevel else 0f,
+                            lensOpacity = liveLensOpacity,
+                            ambientTint = Color(overlayState.ambientAccentArgb)
+                        )
+                    },
+                    envTiltProvider = { envTiltState.value },
+                    rippleController = rippleController,
+                    animateWaves = showLiveUiLens || liveLensOpacity > 0.01f
                 )
+        ) {
+            stageBitmap?.let { bmp ->
+                if (isBackdropRippleActive) {
+                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                        val frameNow = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
+                        val (r0, r1) = rippleController.sampleSlots(nowNanos = frameNow)
+                        val ready = backdropRippleController.updateUniforms(
+                            canvasSize = size,
+                            backdrop = bmp,
+                            ripple0 = r0,
+                            ripple1 = r1,
+                            refractionIndex = overlayState.geometry.refractionIndex,
+                            dispersionIntensity = overlayState.geometry.dispersionIntensity,
+                            refractionIntensity = overlayState.geometry.refractionIntensity
+                        )
+                        if (ready) {
+                            drawRect(brush = backdropRippleBrush)
+                        }
+                    }
+                } else {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
+        }
+
+        // Interactive draggable handle for the Android 13+ AGSL RenderEffect optical refraction lens
+        if (liveLensOpacity > 0.02f) {
+            LiveUiGlassLensHandleOverlay(
+                lensState = liveLensState,
+                bounds = liveLensBounds,
+                opacity = liveLensOpacity,
+                refractionIndex = overlayState.geometry.refractionIndex,
+                dispersionIntensity = overlayState.geometry.dispersionIntensity,
+                rippleController = rippleController,
+                onDismiss = { showLiveUiLens = false },
+                testTagPrefix = "demo_live_ui_lens"
+            )
         }
 
         // Live AGSL 3-Stage Morphing Liquid Glass Overlay sitting right over "Wed Apr 1" & "9:41"
@@ -317,6 +371,18 @@ fun DemoStageOverlay(
                     color = Color.White,
                     modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = { showLiveUiLens = !showLiveUiLens },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("demo_toggle_live_lens_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LensBlur,
+                        contentDescription = stringResource(R.string.cd_toggle_live_lens),
+                        tint = if (showLiveUiLens) com.example.ui.theme.PrismCyan else ChromeMuted
+                    )
+                }
                 IconButton(
                     onClick = {
                         val next = !showAudioPanel

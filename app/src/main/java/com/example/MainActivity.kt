@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LensBlur
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -107,6 +108,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -134,6 +136,7 @@ import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianCardElevated
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PrismAmber
+import com.example.ui.theme.PrismCyan
 import com.liquidglass.gemini.live.AudioSpectrumAnalyzer
 import com.liquidglass.gemini.model.AiEngineMode
 import com.liquidglass.gemini.model.GeminiWidgetAction
@@ -151,7 +154,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.liquidglass.gemini.shader.BackdropRippleShader
 import com.liquidglass.gemini.shader.LiquidGlassShader
+import com.liquidglass.gemini.shader.LiveUiRefractionParams
 import com.liquidglass.gemini.shader.TouchRippleController
+import com.liquidglass.gemini.shader.liveUiLiquidGlassRefraction
 import com.liquidglass.gemini.system.DisplayRefreshHelper
 import com.liquidglass.gemini.system.GoogleIntelligenceLauncher
 import com.liquidglass.gemini.system.rememberEnvironmentTiltState
@@ -165,12 +170,16 @@ import com.liquidglass.gemini.ui.LiquidGlassButton
 import com.liquidglass.gemini.ui.LiquidGlassOverlayUI
 import com.liquidglass.gemini.ui.LiquidGlassPanel
 import com.liquidglass.gemini.ui.LiquidMetalOrbIcon
+import com.liquidglass.gemini.ui.LiveUiGlassLensHandleOverlay
+import com.liquidglass.gemini.ui.LiveUiRefractionLensControlCard
 import com.liquidglass.gemini.ui.ScreenContextCaptureCard
 import com.liquidglass.gemini.ui.ThreadDetailOverlay
 import com.liquidglass.gemini.ui.VoiceCapsuleSlider
 import com.liquidglass.gemini.ui.VoiceStudioScreen
 import com.liquidglass.gemini.ui.liquidGlassSurface
 import com.liquidglass.gemini.ui.liquidGlassWell
+import com.liquidglass.gemini.ui.rememberAnimatedLensGeometry
+import com.liquidglass.gemini.ui.rememberLiveUiGlassLensState
 import com.liquidglass.gemini.ui.renderTitaniumReferenceLockscreen
 import com.liquidglass.gemini.viewmodel.PermissionSnapshot
 import com.liquidglass.gemini.viewmodel.SetupUiState
@@ -312,26 +321,63 @@ private fun LiquidGlassConsole(
     val sysAmbPrimary = Color(uiState.systemAmbientPalette.primaryArgb)
     val sysAmbAccent = Color(uiState.systemAmbientPalette.accentArgb)
 
+    var isLiveUiLensActive by rememberSaveable { mutableStateOf(false) }
+    val consoleLensState = rememberLiveUiGlassLensState(initialNormX = 0.50f, initialNormY = 0.36f)
+    val consoleRippleController = remember { TouchRippleController() }
+    val consoleEnvTilt = rememberEnvironmentTiltState(enabled = animateMainPreview && isLiveUiLensActive)
+    val (consoleLensBounds, consoleLensOpacity, consoleLensMorphEnergy) = rememberAnimatedLensGeometry(
+        lensState = consoleLensState,
+        visible = isLiveUiLensActive && animateMainPreview
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
     ) {
-        LiquidGlassAmbientCanvas(
-            primaryTint = sysAmbPrimary,
-            accentTint = sysAmbAccent,
-            animateTilt = animateMainPreview
-        )
-
-        Column(
+        // Live underlying Compose console wrapped in Android 13+ AGSL RuntimeShader RenderEffect
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .onSizeChanged { consoleLensState.containerSize = it }
+                .liveUiLiquidGlassRefraction(
+                    enabled = (isLiveUiLensActive || consoleLensOpacity > 0.01f) && animateMainPreview,
+                    lensBoundsProvider = { consoleLensBounds },
+                    paramsProvider = {
+                        LiveUiRefractionParams(
+                            refractionIndex = uiState.geometry.refractionIndex,
+                            dispersionIntensity = uiState.geometry.dispersionIntensity,
+                            frostBlurIntensity = uiState.geometry.frostBlurIntensity,
+                            gaussianScatter = uiState.geometry.gaussianScatter,
+                            specularIntensity = uiState.geometry.specularIntensity,
+                            refractionIntensity = uiState.geometry.refractionIntensity,
+                            parallaxDepth = uiState.geometry.parallaxDepth,
+                            morphEnergy = consoleLensMorphEnergy,
+                            voiceEnergy = if (uiState.isVoicePulseActive) uiState.demoOverlayState.audioLevel else 0f,
+                            lensOpacity = consoleLensOpacity,
+                            ambientTint = sysAmbAccent
+                        )
+                    },
+                    envTiltProvider = { consoleEnvTilt.value },
+                    rippleController = consoleRippleController,
+                    animateWaves = isLiveUiLensActive && animateMainPreview
+                )
         ) {
+            LiquidGlassAmbientCanvas(
+                primaryTint = sysAmbPrimary,
+                accentTint = sysAmbAccent,
+                animateTilt = animateMainPreview
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -363,12 +409,14 @@ private fun LiquidGlassConsole(
                 CompactConsoleHeader(
                     isServiceEnabled = uiState.isAccessibilityEnabled,
                     isVoiceLive = headerLiveActive,
+                    isLiveLensActive = isLiveUiLensActive,
                     audioLevel = headerAudioLevel,
                     audioSpectrum = headerSpectrum,
                     ambientPrimary = sysAmbPrimary,
                     ambientAccent = sysAmbAccent,
                     maxRefreshHz = maxRefreshHz,
                     animateOrb = animateMainPreview,
+                    onToggleLiveLens = { isLiveUiLensActive = !isLiveUiLensActive },
                     onOrbClick = { viewModel.openDemoStage() }
                 )
 
@@ -529,30 +577,55 @@ private fun LiquidGlassConsole(
                         }
 
                         else -> {
-                            LiveCalibrationCard(
-                                geometry = uiState.geometry,
-                                onOffsetXChange = viewModel::updateOffsetX,
-                                onOffsetYChange = viewModel::updateOffsetY,
-                                onScaleChange = viewModel::updateScale,
-                                onRefractionIndexChange = viewModel::updateRefractionIndex,
-                                onDispersionIntensityChange = viewModel::updateDispersionIntensity,
-                                onFrostBlurIntensityChange = viewModel::updateFrostBlurIntensity,
-                                onGaussianScatterChange = viewModel::updateGaussianScatter,
-                                onSpecularIntensityChange = viewModel::updateSpecularIntensity,
-                                onEnvReflectionIntensityChange = viewModel::updateEnvReflectionIntensity,
-                                onParallaxDepthChange = viewModel::updateParallaxDepth,
-                                onRefractionIntensityChange = viewModel::updateRefractionIntensity,
-                                onAudioRefractionMultiplierChange = viewModel::updateAudioRefractionMultiplier,
-                                onQuickOrbToggle = viewModel::toggleQuickOrb,
-                                onApplyRedMagicPreset = viewModel::applyRedMagic10ProPreset,
-                                onReset = viewModel::resetGeometry
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                LiveUiRefractionLensControlCard(
+                                    isActive = isLiveUiLensActive,
+                                    selectedShape = consoleLensState.shape,
+                                    refractionIndex = uiState.geometry.refractionIndex,
+                                    dispersionIntensity = uiState.geometry.dispersionIntensity,
+                                    onToggleActive = { isLiveUiLensActive = it },
+                                    onSelectShape = { consoleLensState.shape = it }
+                                )
+                                LiveCalibrationCard(
+                                    geometry = uiState.geometry,
+                                    onOffsetXChange = viewModel::updateOffsetX,
+                                    onOffsetYChange = viewModel::updateOffsetY,
+                                    onScaleChange = viewModel::updateScale,
+                                    onRefractionIndexChange = viewModel::updateRefractionIndex,
+                                    onDispersionIntensityChange = viewModel::updateDispersionIntensity,
+                                    onFrostBlurIntensityChange = viewModel::updateFrostBlurIntensity,
+                                    onGaussianScatterChange = viewModel::updateGaussianScatter,
+                                    onSpecularIntensityChange = viewModel::updateSpecularIntensity,
+                                    onEnvReflectionIntensityChange = viewModel::updateEnvReflectionIntensity,
+                                    onParallaxDepthChange = viewModel::updateParallaxDepth,
+                                    onRefractionIntensityChange = viewModel::updateRefractionIntensity,
+                                    onAudioRefractionMultiplierChange = viewModel::updateAudioRefractionMultiplier,
+                                    onQuickOrbToggle = viewModel::toggleQuickOrb,
+                                    onApplyRedMagicPreset = viewModel::applyRedMagic10ProPreset,
+                                    onReset = viewModel::resetGeometry
+                                )
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
             }
+        }
+        }
+
+        // Draggable Live AGSL Optical Refraction Lens floating over the real Compose console UI
+        if (animateMainPreview && consoleLensOpacity > 0.02f) {
+            LiveUiGlassLensHandleOverlay(
+                lensState = consoleLensState,
+                bounds = consoleLensBounds,
+                opacity = consoleLensOpacity,
+                refractionIndex = uiState.geometry.refractionIndex,
+                dispersionIntensity = uiState.geometry.dispersionIntensity,
+                rippleController = consoleRippleController,
+                onDismiss = { isLiveUiLensActive = false },
+                testTagPrefix = "console_live_ui_lens"
+            )
         }
 
         // Full-Screen Optical Refraction Stage
@@ -650,12 +723,14 @@ private fun LiquidGlassConsole(
 private fun CompactConsoleHeader(
     isServiceEnabled: Boolean,
     isVoiceLive: Boolean,
+    isLiveLensActive: Boolean,
     audioLevel: Float,
     audioSpectrum: List<Float>,
     ambientPrimary: Color,
     ambientAccent: Color,
     maxRefreshHz: Int,
     animateOrb: Boolean,
+    onToggleLiveLens: () -> Unit,
     onOrbClick: () -> Unit
 ) {
     Row(
@@ -699,36 +774,67 @@ private fun CompactConsoleHeader(
         }
 
         Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .liquidGlassSurface(
-                    cornerRadius = 50.dp,
-                    tint = if (isServiceEnabled) EmeraldLive else PrismAmber,
-                    elevated = true
-                )
-                .padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val statusDotColor = if (isServiceEnabled) EmeraldLive else PrismAmber
-            Box(
+            IconButton(
+                onClick = onToggleLiveLens,
                 modifier = Modifier
-                    .size(8.dp)
-                    .drawBehind {
-                        drawCircle(
-                            color = statusDotColor.copy(alpha = 0.42f),
-                            radius = size.minDimension * 0.95f
-                        )
-                    }
-                    .clip(CircleShape)
-                    .background(statusDotColor)
-            )
-            Text(
-                text = if (isServiceEnabled) "Active" else "Ready",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = ChromeSilver
-            )
+                    .size(48.dp)
+                    .testTag("header_toggle_live_lens_button")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .liquidGlassSurface(
+                            cornerRadius = 18.dp,
+                            tint = if (isLiveLensActive) PrismCyan else IndigoTrack,
+                            elevated = isLiveLensActive
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LensBlur,
+                        contentDescription = stringResource(R.string.cd_toggle_live_lens),
+                        tint = if (isLiveLensActive) PrismCyan else ChromeSilver,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .liquidGlassSurface(
+                        cornerRadius = 50.dp,
+                        tint = if (isServiceEnabled) EmeraldLive else PrismAmber,
+                        elevated = true
+                    )
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                val statusDotColor = if (isServiceEnabled) EmeraldLive else PrismAmber
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .drawBehind {
+                            drawCircle(
+                                color = statusDotColor.copy(alpha = 0.42f),
+                                radius = size.minDimension * 0.95f
+                            )
+                        }
+                        .clip(CircleShape)
+                        .background(statusDotColor)
+                )
+                Text(
+                    text = if (isServiceEnabled) "Active" else "Ready",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ChromeSilver
+                )
+            }
         }
     }
 }

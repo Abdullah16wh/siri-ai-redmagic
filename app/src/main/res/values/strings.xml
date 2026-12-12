@@ -135,4 +135,12 @@
     <string name="screen_capture_ask_gemini">Ask Gemini About Screen</string>
     <string name="screen_capture_snapshot">Snapshot</string>
     <string name="cd_screen_capture_preview">Latest MediaProjection captured screen preview</string>
+
+    <string name="live_agsl_lens_title">Live AGSL UI Refraction Lens</string>
+    <string name="live_agsl_lens_subtitle">Real-time Android 13+ RenderEffect optical glass over live UI</string>
+    <string name="live_lens_shape_droplet">Droplet</string>
+    <string name="live_lens_shape_pill">Pill</string>
+    <string name="live_lens_shape_wide">Wide Lens</string>
+    <string name="cd_toggle_live_lens">Toggle live AGSL optical refraction lens</string>
+    <string name="cd_close_live_lens">Close live AGSL refraction lens</string>
 </resources>
