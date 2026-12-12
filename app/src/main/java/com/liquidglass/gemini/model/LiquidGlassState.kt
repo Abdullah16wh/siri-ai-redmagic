@@ -1,0 +1,674 @@
+package com.liquidglass.gemini.model
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import androidx.compose.runtime.Immutable
+import com.liquidglass.gemini.live.AudioSpectrumAnalyzer
+import com.liquidglass.gemini.system.AmbientTintPalette
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+enum class OverlayMode {
+    /** Reference 1: Compact water-droplet orb hugging the camera island with rainbow caustic streak. */
+    COMPACT_DROPLET,
+    /** Reference 2 & 3: Wide smoked-top, crystal-refractive-bottom "Search or Ask" glass pill with mic. */
+    ASK_BAR,
+    /** Full expanded Gemini response card with streaming text + nested frosted sub-card pill. */
+    EXPANDED_CARD
+}
+
+enum class VoiceSessionState {
+    IDLE,
+    CONNECTING,
+    LISTENING,
+    THINKING,
+    SPEAKING,
+    ERROR
+}
+
+enum class DemoBackdropTheme {
+    HOME_WEATHER,
+    TITANIUM_LOCKSCREEN,
+    PRISM_HOMESCREEN,
+    MESSAGES_THREAD,
+    MAPS_MANHATTAN
+}
+
+enum class AiEngineMode {
+    /** Direct Gemini 2.5 Flash & Live WebSocket API with in-overlay streaming answers. */
+    GEMINI_API,
+    /** Native Google Gemini Intelligence backend paired with the Siri AGSL animation overlay. */
+    GEMINI_INTELLIGENCE
+}
+
+enum class VoiceAccent(
+    val displayName: String,
+    val bcp47Tag: String
+) {
+    AMERICAN("American", "en-US"),
+    BRITISH("British", "en-GB"),
+    AUSTRALIAN("Australian", "en-AU"),
+    INDIAN("Indian", "en-IN"),
+    IRISH("Irish", "en-IE"),
+    CANADIAN("Canadian", "en-CA")
+}
+
+@Immutable
+data class VoicePreset(
+    val index: Int,
+    val label: String,
+    val geminiVoiceName: String,
+    val swatchArgb: Long,
+    val basePitch: Float
+)
+
+object VoicePresets {
+    val all: List<VoicePreset> = listOf(
+        VoicePreset(1, "Breeze", "Aoede", 0xFF78D62AL, 1.06f),
+        VoicePreset(2, "Solstice", "Puck", 0xFFF5A623L, 1.02f),
+        VoicePreset(3, "Ember", "Kore", 0xFFFF6B2BL, 1.08f),
+        VoicePreset(4, "Crimson", "Fenrir", 0xFFEA2846L, 0.92f),
+        VoicePreset(5, "Iris", "Leda", 0xFFB829BAL, 1.12f),
+        VoicePreset(6, "Indigo", "Zephyr", 0xFF5B50F0L, 1.00f),
+        VoicePreset(7, "Cobalt", "Charon", 0xFF0A95EBL, 0.88f)
+    )
+
+    fun byIndex(index: Int): VoicePreset =
+        all.firstOrNull { it.index == index } ?: all[5]
+}
+
+enum class VoiceEqPreset(
+    val displayName: String,
+    val defaultGainsDb: List<Float>
+) {
+    FLAT("Flat", listOf(0.0f, 0.0f, 0.0f, 0.0f, 0.0f)),
+    BASS_BOOST("Bass Boost", listOf(6.0f, 4.0f, -0.5f, 0.5f, 1.5f)),
+    VOCAL_CLARITY("Vocal Clarity", listOf(-2.5f, 1.5f, 4.5f, 5.5f, 2.0f)),
+    CINEMATIC("Cinematic", listOf(5.0f, 2.5f, -1.5f, 3.0f, 5.5f)),
+    WARM_STUDIO("Warm Studio", listOf(3.0f, 2.5f, 1.5f, -1.5f, -3.5f)),
+    CUSTOM("Custom", listOf(0.0f, 0.0f, 0.0f, 0.0f, 0.0f));
+
+    companion object {
+        val BAND_FREQUENCIES_HZ: List<Int> = listOf(120, 380, 1000, 2800, 6500)
+        val BAND_SHORT_LABELS: List<String> = listOf("120", "380", "1k", "2.8k", "6.5k")
+        val selectablePresets: List<VoiceEqPreset> = listOf(
+            FLAT, BASS_BOOST, VOCAL_CLARITY, CINEMATIC, WARM_STUDIO, CUSTOM
+        )
+    }
+}
+
+enum class HapticPatternStyle(
+    val displayName: String,
+    val cooldownMs: Long
+) {
+    ORB_HARMONIC("Orb Harmonic", 68L),
+    LIQUID_PULSE("Liquid Pulse", 112L),
+    CRYSTAL_CADENCE("Crystal Cadence", 54L),
+    OFF("Off", 0L);
+
+    companion object {
+        val selectableStyles: List<HapticPatternStyle> = listOf(
+            ORB_HARMONIC, LIQUID_PULSE, CRYSTAL_CADENCE, OFF
+        )
+    }
+}
+
+@Immutable
+data class VoiceCustomizationConfig(
+    val accent: VoiceAccent = VoiceAccent.AMERICAN,
+    val voiceIndex: Int = 6,
+    val pace: Float = 1.0f,              // 0.65x .. 1.45x
+    val expressivity: Float = 0.50f,     // 0.00 .. 1.00
+    val playbackSpeed: Float = 1.0f,     // 0.50x .. 2.00x real-time DSP rate
+    val pitchSemitones: Float = 0.0f,    // -6.0 .. +6.0 st
+    val resonanceFreqHz: Float = 1100f,  // 280 .. 3600 Hz
+    val spatialSurround3d: Boolean = false,
+    val eqPreset: VoiceEqPreset = VoiceEqPreset.FLAT,
+    val eqBandGainsDb: List<Float> = VoiceEqPreset.FLAT.defaultGainsDb,
+    val hapticSyncEnabled: Boolean = true,
+    val hapticPattern: HapticPatternStyle = HapticPatternStyle.ORB_HARMONIC,
+    val hapticIntensity: Float = 0.72f
+)
+
+@Immutable
+data class OverlayGeometryConfig(
+    val offsetX: Float = 0f,              // dp offset from top-center (-90..90)
+    val offsetY: Float = 6f,              // dp offset from top edge (0..72)
+    val scale: Float = 1.0f,              // droplet scale factor (0.75..1.35)
+    val showQuickOrb: Boolean = false,
+    val refractionIndex: Float = 1.46f,   // optical IOR (1.00..2.20)
+    val dispersionIntensity: Float = 1.0f,// chromatic aberration intensity (0.00..3.00)
+    val frostBlurIntensity: Float = 0.36f,// frosted glass blur intensity (0.00..1.00)
+    val gaussianScatter: Float = 4.5f,    // gaussian scattering kernel radius in px (0.0..18.0)
+    val specularIntensity: Float = 1.05f, // metallic & glass specular highlights (0.00..2.00)
+    val envReflectionIntensity: Float = 0.90f, // 3D cubemap environment lighting & reflections (0.00..2.00)
+    val parallaxDepth: Float = 1.00f,     // gyroscope-driven refraction depth parallax (0.00..2.00)
+    val refractionIntensity: Float = 1.00f, // master AGSL optical refraction intensity multiplier (0.00..2.50)
+    val audioRefractionMultiplier: Float = 1.00f // voice-activity AGSL refraction & wave multiplier (0.00..2.50)
+)
+
+enum class GeminiWidgetType {
+    SPORTS,
+    WEATHER,
+    FLIGHT,
+    CALENDAR,
+    TIMER,
+    MEDIA,
+    STOCK,
+    NAVIGATION,
+    PHOTO_RECALL,
+    SMART_HOME,
+    TRANSLATION,
+    ACTION_RESULT,
+    GENERIC_DUAL;
+
+    companion object {
+        fun fromWireName(raw: String?): GeminiWidgetType? {
+            val norm = raw?.trim()?.uppercase()?.replace('-', '_')?.replace(' ', '_') ?: return null
+            if (norm.isEmpty()) return null
+            return when (norm) {
+                "SPORTS", "SCORE", "SCOREBOARD" -> SPORTS
+                "WEATHER", "FORECAST" -> WEATHER
+                "FLIGHT", "BOARDING_PASS", "TRAVEL" -> FLIGHT
+                "CALENDAR", "EVENT", "SCHEDULE", "MEETING" -> CALENDAR
+                "TIMER", "ALARM", "STOPWATCH", "COUNTDOWN" -> TIMER
+                "MEDIA", "MUSIC", "NOW_PLAYING", "PODCAST", "AUDIO" -> MEDIA
+                "STOCK", "FINANCE", "CRYPTO", "MARKET" -> STOCK
+                "NAVIGATION", "MAPS", "DIRECTIONS", "PLACE", "ROUTE" -> NAVIGATION
+                "PHOTO", "PHOTO_RECALL", "PHOTOS", "MEMORY" -> PHOTO_RECALL
+                "SMART_HOME", "HOME", "DEVICE", "THERMOSTAT", "LIGHT" -> SMART_HOME
+                "TRANSLATION", "TRANSLATE", "DICTIONARY" -> TRANSLATION
+                "ACTION", "ACTION_RESULT", "CALCULATOR", "CONVERSION", "SYSTEM" -> ACTION_RESULT
+                "GENERIC", "GENERIC_DUAL", "DUAL" -> GENERIC_DUAL
+                else -> entries.firstOrNull { it.name == norm }
+            }
+        }
+
+        fun inferFromLegacyFields(
+            leftCode: String,
+            centerLabel: String,
+            centerSubLabel: String
+        ): GeminiWidgetType {
+            val codeUpper = leftCode.uppercase()
+            val labelUpper = centerLabel.uppercase()
+            val subLower = centerSubLabel.lowercase()
+            return when {
+                codeUpper == "IMG" || subLower.contains("photo") -> PHOTO_RECALL
+                codeUpper == "TMR" || labelUpper == "ACTIVE" || labelUpper == "PAUSED" -> TIMER
+                subLower.contains("gate") || subLower.contains("ua ") ||
+                    labelUpper.contains("ON TIME") || labelUpper.contains("BOARD") -> FLIGHT
+                codeUpper == "WTH" || subLower.contains("°") || labelUpper.contains("FORECAST") -> WEATHER
+                codeUpper == "CAL" -> CALENDAR
+                codeUpper == "MAP" || codeUpper == "NAV" -> NAVIGATION
+                codeUpper == "MUS" || codeUpper == "PLY" -> MEDIA
+                else -> SPORTS
+            }
+        }
+    }
+}
+
+sealed interface GeminiWidgetAction {
+    data object ToggleTimerPlayPause : GeminiWidgetAction
+    data object ResetTimer : GeminiWidgetAction
+    data object AddTimerMinute : GeminiWidgetAction
+    data object MediaPlayPause : GeminiWidgetAction
+    data object MediaNext : GeminiWidgetAction
+    data object ToggleSmartDevice : GeminiWidgetAction
+    data class OpenActionUri(val uri: String, val label: String) : GeminiWidgetAction
+}
+
+@Immutable
+data class RichWidgetData(
+    val leftCode: String = "",
+    val leftScore: String = "",
+    val centerLabel: String = "",
+    val centerSubLabel: String = "",
+    val rightCode: String = "",
+    val rightScore: String = "",
+    val type: GeminiWidgetType = GeminiWidgetType.inferFromLegacyFields(leftCode, centerLabel, centerSubLabel),
+    val title: String = "",
+    val subtitle: String = "",
+    val badge: String = "",
+    val primaryValue: String = "",
+    val secondaryValue: String = "",
+    val isPositive: Boolean? = null,
+    val progress: Float? = null,
+    val durationSeconds: Int = 0,
+    val isActive: Boolean = false,
+    val sparkline: List<Float> = emptyList(),
+    val actionLabel: String = "",
+    val actionUri: String = ""
+)
+
+@Immutable
+data class OverlayUiState(
+    val mode: OverlayMode = OverlayMode.COMPACT_DROPLET,
+    val engineMode: AiEngineMode = AiEngineMode.GEMINI_API,
+    val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
+    val searchQuery: String = "",
+    val isInputFocused: Boolean = false,
+    val transcriptText: String = "",
+    val statusBadge: String = "",
+    val audioLevel: Float = 0f,
+    val audioSpectrum: List<Float> = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
+    val ambientPrimaryArgb: Int = AmbientTintPalette.DEFAULT_PRIMARY_ARGB,
+    val ambientAccentArgb: Int = AmbientTintPalette.DEFAULT_ACCENT_ARGB,
+    val richWidget: RichWidgetData? = null,
+    val geometry: OverlayGeometryConfig = OverlayGeometryConfig(),
+    val voiceConfig: VoiceCustomizationConfig = VoiceCustomizationConfig(),
+    val lastCaptureTimestamp: Long = 0L,
+    val backdropBitmap: Bitmap? = null,
+    val autoScreenContextEnabled: Boolean = true,
+    val screenContextApp: String = "",
+    val screenContextSummary: String = "",
+    val photoCrossRefEnabled: Boolean = true,
+    val indexedPhotoCount: Int = 0,
+    val lastCrossRefSummary: String = "",
+    val activeThreadId: String? = null,
+    val isServiceActive: Boolean = false,
+    val isHostAppForeground: Boolean = false
+)
+
+object DemoWidgets {
+    val sportsScore = RichWidgetData(
+        leftCode = "LAC",
+        leftScore = "34",
+        centerLabel = "Final",
+        centerSubLabel = "Dec 21,\n2025",
+        rightCode = "DAL",
+        rightScore = "17",
+        type = GeminiWidgetType.SPORTS
+    )
+
+    val flightStatus = RichWidgetData(
+        leftCode = "SFO",
+        leftScore = "08:45",
+        centerLabel = "On Time",
+        centerSubLabel = "UA 875 · Gate G14",
+        rightCode = "HND",
+        rightScore = "13:10",
+        type = GeminiWidgetType.FLIGHT,
+        progress = 0.62f
+    )
+
+    val weatherWidget = RichWidgetData(
+        leftCode = "SAN",
+        leftScore = "71°",
+        centerLabel = "Partly Sunny",
+        centerSubLabel = "H 74° · L 61° · Wind 8 mph",
+        rightCode = "UV",
+        rightScore = "4",
+        type = GeminiWidgetType.WEATHER,
+        title = "San Francisco",
+        subtitle = "Clear coastal breeze · Humidity 62%",
+        badge = "Partly Sunny",
+        primaryValue = "71°F",
+        secondaryValue = "H 74° · L 61°"
+    )
+
+    val calendarWidget = RichWidgetData(
+        leftCode = "CAL",
+        leftScore = "14:30",
+        centerLabel = "In 25m",
+        centerSubLabel = "Design Sync · Studio B",
+        rightCode = "DUR",
+        rightScore = "45m",
+        type = GeminiWidgetType.CALENDAR,
+        title = "Liquid Glass Design Sync",
+        subtitle = "2:30 PM – 3:15 PM · Studio B",
+        badge = "In 25m",
+        primaryValue = "2:30 PM",
+        actionLabel = "Calendar",
+        actionUri = "content://com.android.calendar/time"
+    )
+
+    val timerWidget = RichWidgetData(
+        leftCode = "TMR",
+        leftScore = "04:22",
+        centerLabel = "Active",
+        centerSubLabel = "Pour-Over Bloom",
+        rightCode = "SET",
+        rightScore = "05:00",
+        type = GeminiWidgetType.TIMER,
+        title = "Pour-Over Bloom",
+        badge = "Running",
+        primaryValue = "04:22",
+        secondaryValue = "05:00 total",
+        durationSeconds = 262,
+        isActive = true,
+        progress = 0.87f
+    )
+
+    val stockWidget = RichWidgetData(
+        leftCode = "GOOG",
+        leftScore = "198.40",
+        centerLabel = "+2.84%",
+        centerSubLabel = "Alphabet Inc. · NASDAQ",
+        rightCode = "DAY",
+        rightScore = "+5.48",
+        type = GeminiWidgetType.STOCK,
+        title = "Alphabet Inc.",
+        subtitle = "NASDAQ · Live Quote",
+        badge = "+2.84%",
+        primaryValue = "$198.40",
+        secondaryValue = "+$5.48 today",
+        isPositive = true,
+        sparkline = listOf(191.2f, 192.8f, 192.1f, 194.5f, 195.0f, 194.2f, 196.7f, 197.9f, 198.4f)
+    )
+
+    val mediaWidget = RichWidgetData(
+        leftCode = "PLY",
+        leftScore = "02:14",
+        centerLabel = "Playing",
+        centerSubLabel = "Midnight City · M83",
+        rightCode = "END",
+        rightScore = "04:03",
+        type = GeminiWidgetType.MEDIA,
+        title = "Midnight City",
+        subtitle = "M83 · Hurry Up, We're Dreaming",
+        badge = "Playing",
+        isActive = true,
+        progress = 0.55f
+    )
+
+    val navigationWidget = RichWidgetData(
+        leftCode = "NAV",
+        leftScore = "14m",
+        centerLabel = "4.2 mi",
+        centerSubLabel = "Little Island · Hudson River",
+        rightCode = "ETA",
+        rightScore = "10:12",
+        type = GeminiWidgetType.NAVIGATION,
+        title = "Little Island, Pier 55",
+        subtitle = "14 min via West St · Light traffic",
+        badge = "Fastest",
+        primaryValue = "14 min",
+        secondaryValue = "4.2 mi",
+        actionLabel = "Go",
+        actionUri = "geo:0,0?q=Little+Island+NYC"
+    )
+
+    val smartHomeWidget = RichWidgetData(
+        leftCode = "HOME",
+        leftScore = "70°",
+        centerLabel = "Eco Heat",
+        centerSubLabel = "Living Room Thermostat",
+        rightCode = "FAN",
+        rightScore = "Auto",
+        type = GeminiWidgetType.SMART_HOME,
+        title = "Living Room",
+        subtitle = "Eco Heat · Target 70°F",
+        badge = "ON",
+        primaryValue = "70°F",
+        isActive = true
+    )
+
+    val photoRecall = RichWidgetData(
+        leftCode = "IMG",
+        leftScore = "14",
+        centerLabel = "Kyoto",
+        centerSubLabel = "Nov 18 · Fushimi Inari",
+        rightCode = "GPS",
+        rightScore = "34.9°N",
+        type = GeminiWidgetType.PHOTO_RECALL,
+        title = "Fushimi Inari Taisha",
+        subtitle = "14 photos · Nov 18 · Kyoto, Japan",
+        badge = "96% Match"
+    )
+
+    val translationWidget = RichWidgetData(
+        leftCode = "EN",
+        leftScore = "Hello",
+        centerLabel = "Translate",
+        centerSubLabel = "Kon-ni-chi-wa",
+        rightCode = "JA",
+        rightScore = "こんにちは",
+        type = GeminiWidgetType.TRANSLATION,
+        title = "こんにちは",
+        subtitle = "Kon-ni-chi-wa · Japanese",
+        badge = "EN → JA"
+    )
+
+    val all: List<Pair<String, RichWidgetData?>> = listOf(
+        "The Golden Gate Bridge is painted in a color officially known as International Orange." to null,
+        "Based on your photos, you attended the Los Angeles Chargers at Dallas Cowboys game on December 21, 2025. The Chargers won the game with a final score of 34 to 17." to sportsScore,
+        "Based on this conversation, it looks like his previous name was Rico and there's a suggestion to choose a name that rhymes so he doesn't get confused.\n\nHere are a few rhyming options you could consider:\n• Nico\n• Chico\n• Pico\n\nWould you like to suggest one of these to the group?" to null,
+        "I've put together a plan to visit your pinned parks in New York, starting in Midtown and heading south through Manhattan and Brooklyn:\n1. Bryant Park: Start your day in Midtown Manhattan at this iconic park between 40th and 42nd Streets. It's open from 7:00 AM to 10:00 PM.\n2. Little Island: Head southwest to the Meatpacking District to see this unique floating park on the Hudson River, open until 11:00 PM." to null,
+        "Right now in San Francisco it's 71°F and partly sunny with a light coastal breeze. High of 74° and low of 61° tonight." to weatherWidget,
+        "Your United flight UA 875 to Tokyo Haneda is on schedule at Gate G14. Boarding starts in 32 minutes." to flightStatus,
+        "Your next event is Liquid Glass Design Sync at 2:30 PM in Studio B, starting in 25 minutes." to calendarWidget,
+        "Pour-Over Bloom timer is running with 4 minutes and 22 seconds remaining." to timerWidget,
+        "Alphabet (GOOG) is trading at $198.40, up 2.84% (+$5.48) on the day." to stockWidget,
+        "Now playing Midnight City by M83. Tap play/pause or skip right from the glass card." to mediaWidget,
+        "Little Island at Pier 55 is 14 minutes away (4.2 miles) with light traffic along West Street." to navigationWidget,
+        "Living Room thermostat is set to Eco Heat at 70°F with fan on Auto." to smartHomeWidget,
+        "Based on your photos from November 18, you visited Fushimi Inari Taisha in Kyoto and captured 14 shots near 34.96°N." to photoRecall,
+        "\"Hello\" in Japanese is こんにちは (Kon-ni-chi-wa)." to translationWidget
+    )
+}
+
+/**
+ * Shared reactive bridge between MainActivity and LiquidGlassOverlayService.
+ */
+object OverlayRuntimeBus {
+    private val _state = MutableStateFlow(OverlayUiState())
+    val state: StateFlow<OverlayUiState> = _state.asStateFlow()
+
+    fun update(transform: (OverlayUiState) -> OverlayUiState) {
+        _state.update(transform)
+    }
+
+    fun setServiceActive(active: Boolean) {
+        _state.update { it.copy(isServiceActive = active) }
+    }
+
+    fun updateGeometry(config: OverlayGeometryConfig) {
+        _state.update { it.copy(geometry = config) }
+    }
+
+    fun updateEngineMode(mode: AiEngineMode) {
+        _state.update { it.copy(engineMode = mode) }
+    }
+
+    fun updateVoiceConfig(config: VoiceCustomizationConfig) {
+        _state.update { it.copy(voiceConfig = config) }
+    }
+
+    fun setAutoScreenContextEnabled(enabled: Boolean) {
+        _state.update { it.copy(autoScreenContextEnabled = enabled) }
+    }
+
+    fun updateScreenContext(appLabel: String, summary: String) {
+        _state.update {
+            it.copy(
+                screenContextApp = appLabel,
+                screenContextSummary = summary
+            )
+        }
+    }
+
+    fun setPhotoCrossRefEnabled(enabled: Boolean) {
+        _state.update { it.copy(photoCrossRefEnabled = enabled) }
+    }
+
+    fun updatePhotoIndexStats(indexedCount: Int, crossRefSummary: String? = null) {
+        _state.update { current ->
+            current.copy(
+                indexedPhotoCount = indexedCount,
+                lastCrossRefSummary = crossRefSummary ?: current.lastCrossRefSummary
+            )
+        }
+    }
+
+    fun setHostAppForeground(foreground: Boolean) {
+        _state.update { it.copy(isHostAppForeground = foreground) }
+    }
+}
+
+/**
+ * Local SharedPreferences storage for API key, AI engine mode, voice customization, and calibration.
+ */
+class OverlayPreferences(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getApiKey(): String = prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
+
+    fun saveApiKey(apiKey: String) {
+        prefs.edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
+    }
+
+    fun getEngineMode(): AiEngineMode {
+        val stored = prefs.getString(KEY_ENGINE_MODE, null)
+        if (stored != null) {
+            return runCatching { AiEngineMode.valueOf(stored) }.getOrDefault(AiEngineMode.GEMINI_API)
+        }
+        return if (getApiKey().isNotBlank()) AiEngineMode.GEMINI_API else AiEngineMode.GEMINI_INTELLIGENCE
+    }
+
+    fun saveEngineMode(mode: AiEngineMode) {
+        prefs.edit().putString(KEY_ENGINE_MODE, mode.name).apply()
+    }
+
+    fun isAutoScreenContextEnabled(): Boolean =
+        prefs.getBoolean(KEY_AUTO_SCREEN_CONTEXT, true)
+
+    fun saveAutoScreenContextEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_SCREEN_CONTEXT, enabled).apply()
+    }
+
+    fun isPhotoCrossRefEnabled(): Boolean =
+        prefs.getBoolean(KEY_PHOTO_CROSS_REF_ENABLED, true)
+
+    fun savePhotoCrossRefEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PHOTO_CROSS_REF_ENABLED, enabled).apply()
+    }
+
+    fun getVoiceConfig(): VoiceCustomizationConfig {
+        val accentName = prefs.getString(KEY_VOICE_ACCENT, VoiceAccent.AMERICAN.name)
+        val accent = runCatching { VoiceAccent.valueOf(accentName ?: VoiceAccent.AMERICAN.name) }
+            .getOrDefault(VoiceAccent.AMERICAN)
+        val presetName = prefs.getString(KEY_VOICE_EQ_PRESET, VoiceEqPreset.FLAT.name)
+        val eqPreset = runCatching { VoiceEqPreset.valueOf(presetName ?: VoiceEqPreset.FLAT.name) }
+            .getOrDefault(VoiceEqPreset.FLAT)
+        val storedBandsRaw = prefs.getString(KEY_VOICE_EQ_BANDS, null)
+        val parsedBands = storedBandsRaw
+            ?.split(",")
+            ?.mapNotNull { it.toFloatOrNull()?.coerceIn(-8.0f, 8.0f) }
+            ?.takeIf { it.size == 5 }
+            ?: eqPreset.defaultGainsDb
+
+        val hapticStyleName = prefs.getString(KEY_HAPTIC_PATTERN, HapticPatternStyle.ORB_HARMONIC.name)
+        val hapticPattern = runCatching {
+            HapticPatternStyle.valueOf(hapticStyleName ?: HapticPatternStyle.ORB_HARMONIC.name)
+        }.getOrDefault(HapticPatternStyle.ORB_HARMONIC)
+
+        return VoiceCustomizationConfig(
+            accent = accent,
+            voiceIndex = prefs.getInt(KEY_VOICE_INDEX, 6).coerceIn(1, 7),
+            pace = prefs.getFloat(KEY_VOICE_PACE, 1.0f).coerceIn(0.65f, 1.45f),
+            expressivity = prefs.getFloat(KEY_VOICE_EXPRESSIVITY, 0.50f).coerceIn(0f, 1f),
+            playbackSpeed = prefs.getFloat(KEY_VOICE_PLAYBACK_SPEED, 1.0f).coerceIn(0.50f, 2.00f),
+            pitchSemitones = prefs.getFloat(KEY_VOICE_PITCH_ST, 0.0f).coerceIn(-6.0f, 6.0f),
+            resonanceFreqHz = prefs.getFloat(KEY_VOICE_RESONANCE_HZ, 1100f).coerceIn(280f, 3600f),
+            spatialSurround3d = prefs.getBoolean(KEY_VOICE_SPATIAL_3D, false),
+            eqPreset = eqPreset,
+            eqBandGainsDb = parsedBands,
+            hapticSyncEnabled = prefs.getBoolean(KEY_HAPTIC_SYNC_ENABLED, true),
+            hapticPattern = hapticPattern,
+            hapticIntensity = prefs.getFloat(KEY_HAPTIC_INTENSITY, 0.72f).coerceIn(0.15f, 1.00f)
+        )
+    }
+
+    fun saveVoiceConfig(config: VoiceCustomizationConfig) {
+        val normalizedBands = List(5) { idx ->
+            (config.eqBandGainsDb.getOrNull(idx) ?: 0.0f).coerceIn(-8.0f, 8.0f)
+        }
+        prefs.edit()
+            .putString(KEY_VOICE_ACCENT, config.accent.name)
+            .putInt(KEY_VOICE_INDEX, config.voiceIndex.coerceIn(1, 7))
+            .putFloat(KEY_VOICE_PACE, config.pace.coerceIn(0.65f, 1.45f))
+            .putFloat(KEY_VOICE_EXPRESSIVITY, config.expressivity.coerceIn(0f, 1f))
+            .putFloat(KEY_VOICE_PLAYBACK_SPEED, config.playbackSpeed.coerceIn(0.50f, 2.00f))
+            .putFloat(KEY_VOICE_PITCH_ST, config.pitchSemitones.coerceIn(-6.0f, 6.0f))
+            .putFloat(KEY_VOICE_RESONANCE_HZ, config.resonanceFreqHz.coerceIn(280f, 3600f))
+            .putBoolean(KEY_VOICE_SPATIAL_3D, config.spatialSurround3d)
+            .putString(KEY_VOICE_EQ_PRESET, config.eqPreset.name)
+            .putString(KEY_VOICE_EQ_BANDS, normalizedBands.joinToString(","))
+            .putBoolean(KEY_HAPTIC_SYNC_ENABLED, config.hapticSyncEnabled)
+            .putString(KEY_HAPTIC_PATTERN, config.hapticPattern.name)
+            .putFloat(KEY_HAPTIC_INTENSITY, config.hapticIntensity.coerceIn(0.15f, 1.00f))
+            .apply()
+    }
+
+    fun getGeometry(): OverlayGeometryConfig = OverlayGeometryConfig(
+        offsetX = prefs.getFloat(KEY_OFFSET_X, 0f),
+        offsetY = prefs.getFloat(KEY_OFFSET_Y, 6f),
+        scale = prefs.getFloat(KEY_SCALE, 1.0f),
+        showQuickOrb = prefs.getBoolean(KEY_SHOW_QUICK_ORB, false),
+        refractionIndex = prefs.getFloat(KEY_REFRACTION_INDEX, 1.46f).coerceIn(1.0f, 2.2f),
+        dispersionIntensity = prefs.getFloat(KEY_DISPERSION_INTENSITY, 1.0f).coerceIn(0f, 3.0f),
+        frostBlurIntensity = prefs.getFloat(KEY_FROST_BLUR_INTENSITY, 0.36f).coerceIn(0f, 1.0f),
+        gaussianScatter = prefs.getFloat(KEY_GAUSSIAN_SCATTER, 4.5f).coerceIn(0f, 18.0f),
+        specularIntensity = prefs.getFloat(KEY_SPECULAR_INTENSITY, 1.05f).coerceIn(0f, 2.0f),
+        envReflectionIntensity = prefs.getFloat(KEY_ENV_REFLECTION_INTENSITY, 0.90f).coerceIn(0f, 2.0f),
+        parallaxDepth = prefs.getFloat(KEY_PARALLAX_DEPTH, 1.00f).coerceIn(0f, 2.0f),
+        refractionIntensity = prefs.getFloat(KEY_REFRACTION_INTENSITY, 1.00f).coerceIn(0f, 2.5f),
+        audioRefractionMultiplier = prefs.getFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, 1.00f).coerceIn(0f, 2.5f)
+    )
+
+    fun saveGeometry(config: OverlayGeometryConfig) {
+        prefs.edit()
+            .putFloat(KEY_OFFSET_X, config.offsetX)
+            .putFloat(KEY_OFFSET_Y, config.offsetY)
+            .putFloat(KEY_SCALE, config.scale)
+            .putBoolean(KEY_SHOW_QUICK_ORB, config.showQuickOrb)
+            .putFloat(KEY_REFRACTION_INDEX, config.refractionIndex)
+            .putFloat(KEY_DISPERSION_INTENSITY, config.dispersionIntensity)
+            .putFloat(KEY_FROST_BLUR_INTENSITY, config.frostBlurIntensity)
+            .putFloat(KEY_GAUSSIAN_SCATTER, config.gaussianScatter)
+            .putFloat(KEY_SPECULAR_INTENSITY, config.specularIntensity)
+            .putFloat(KEY_ENV_REFLECTION_INTENSITY, config.envReflectionIntensity)
+            .putFloat(KEY_PARALLAX_DEPTH, config.parallaxDepth)
+            .putFloat(KEY_REFRACTION_INTENSITY, config.refractionIntensity)
+            .putFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, config.audioRefractionMultiplier)
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "liquid_glass_gemini_prefs"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_ENGINE_MODE = "ai_engine_mode"
+        private const val KEY_VOICE_ACCENT = "voice_accent"
+        private const val KEY_VOICE_INDEX = "voice_index"
+        private const val KEY_VOICE_PACE = "voice_pace"
+        private const val KEY_VOICE_EXPRESSIVITY = "voice_expressivity"
+        private const val KEY_VOICE_PLAYBACK_SPEED = "voice_playback_speed"
+        private const val KEY_VOICE_PITCH_ST = "voice_pitch_semitones"
+        private const val KEY_VOICE_RESONANCE_HZ = "voice_resonance_freq_hz"
+        private const val KEY_VOICE_SPATIAL_3D = "voice_spatial_surround_3d"
+        private const val KEY_VOICE_EQ_PRESET = "voice_eq_preset"
+        private const val KEY_VOICE_EQ_BANDS = "voice_eq_bands_db"
+        private const val KEY_HAPTIC_SYNC_ENABLED = "voice_haptic_sync_enabled"
+        private const val KEY_HAPTIC_PATTERN = "voice_haptic_pattern"
+        private const val KEY_HAPTIC_INTENSITY = "voice_haptic_intensity"
+        private const val KEY_OFFSET_X = "droplet_offset_x"
+        private const val KEY_OFFSET_Y = "droplet_offset_y"
+        private const val KEY_SCALE = "droplet_scale"
+        private const val KEY_SHOW_QUICK_ORB = "show_quick_orb"
+        private const val KEY_REFRACTION_INDEX = "optical_refraction_index"
+        private const val KEY_DISPERSION_INTENSITY = "optical_dispersion_intensity"
+        private const val KEY_FROST_BLUR_INTENSITY = "optical_frost_blur_intensity"
+        private const val KEY_GAUSSIAN_SCATTER = "optical_gaussian_scatter"
+        private const val KEY_SPECULAR_INTENSITY = "optical_specular_intensity"
+        private const val KEY_ENV_REFLECTION_INTENSITY = "optical_env_reflection_intensity"
+        private const val KEY_PARALLAX_DEPTH = "optical_parallax_depth"
+        private const val KEY_REFRACTION_INTENSITY = "optical_refraction_intensity"
+        private const val KEY_AUDIO_REFRACTION_MULTIPLIER = "optical_audio_refraction_multiplier"
+        private const val KEY_AUTO_SCREEN_CONTEXT = "auto_screen_context_enabled"
+        private const val KEY_PHOTO_CROSS_REF_ENABLED = "photo_cross_ref_enabled"
+    }
+}

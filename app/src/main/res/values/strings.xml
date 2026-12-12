@@ -1,0 +1,138 @@
+<resources>
+    <string name="app_name">LiquidGlassGemini</string>
+    <string name="accessibility_service_description">Renders the AGSL Liquid Glass Gemini Live overlay above your lockscreen, home screen, and apps, and captures a single silent screen frame on demand for optical refraction and screen-aware answers.</string>
+
+    <string name="hero_subtitle">AGSL Optical Refraction · Gemini Live</string>
+    <string name="section_api_key">Gemini Live API Key</string>
+    <string name="api_key_placeholder">AIzaSy... (Saved privately on device)</string>
+    <string name="api_key_save">Save Key</string>
+    <string name="api_key_saved_badge">Configured</string>
+    <string name="api_key_missing_badge">Not Set</string>
+    <string name="api_key_helper">Used exclusively for direct bi-directional WebSocket streaming to Gemini Live (BidiGenerateContent).</string>
+
+    <string name="section_droplet_geometry">Top Droplet Calibration</string>
+    <string name="droplet_helper">Align with under-display camera (e.g., RedMagic 10 Pro) or punch-hole cutout.</string>
+    <string name="slider_offset_x">Horizontal Offset (X)</string>
+    <string name="slider_offset_y">Vertical Offset (Y)</string>
+    <string name="slider_scale">Droplet Scale</string>
+    <string name="slider_refraction_index">Optical Refraction Index (IOR)</string>
+    <string name="slider_dispersion_intensity">Chromatic Dispersion</string>
+    <string name="slider_frost_blur_intensity">Frosted Glass Blur</string>
+    <string name="slider_gaussian_scatter">Gaussian Scattering</string>
+    <string name="slider_specular_intensity">Specular Highlights</string>
+    <string name="slider_env_reflection_intensity">3D Env Reflections</string>
+    <string name="slider_parallax_depth">Gyro Depth Parallax</string>
+    <string name="slider_refraction_intensity">AGSL Refraction Multiplier</string>
+    <string name="slider_audio_refraction_multiplier">Voice Refraction Multiplier</string>
+    <string name="button_reset_geometry">Reset</string>
+
+    <string name="section_permissions">Runtime Permissions</string>
+    <string name="button_request_permissions">Grant All Permissions</string>
+    <string name="perm_audio">Microphone (16kHz PCM Voice)</string>
+    <string name="perm_photos">Photos (MediaStore Recall)</string>
+    <string name="perm_location">Media EXIF GPS Location</string>
+    <string name="perm_calendar">Calendar Events</string>
+    <string name="auto_screen_context_label">Auto Screen UI Context</string>
+    <string name="auto_screen_context_subtitle">Feed active UI hierarchy &amp; app metadata into Gemini prompts</string>
+    <string name="photo_embedding_crossref_label">Visual Photo Cross-Reference</string>
+    <string name="photo_embedding_crossref_subtitle">Match indexed gallery photo embeddings against live screen context</string>
+    <string name="button_index_gallery">Index Gallery</string>
+    <string name="button_pick_photos_index">Pick Photos</string>
+    <string name="button_clear_photo_index">Clear</string>
+
+    <string name="section_accessibility">System Glass Overlay</string>
+    <string name="accessibility_enabled_status">Overlay Service Active</string>
+    <string name="accessibility_disabled_status">Overlay Service Inactive</string>
+    <string name="button_open_accessibility">Open Accessibility Settings</string>
+    <string name="button_test_demo_card">Test Demo Card</string>
+    <string name="button_toggle_quick_orb">Floating Chrome Orb</string>
+
+    <string name="demo_title">Optical Refraction Stage</string>
+    <string name="demo_hint">Tap to morph · Long-press for Voice · Swipe down to capture</string>
+    <string name="demo_close">Close Stage</string>
+    <string name="demo_cycle_widget">Cycle Widget</string>
+    <string name="demo_simulate_voice">Pulse Voice</string>
+
+    <string name="overlay_listening">Listening…</string>
+    <string name="overlay_connecting">Connecting…</string>
+    <string name="overlay_thinking">Analyzing screen…</string>
+    <string name="overlay_ready_prompt">Tap to collapse · Long-press to speak · Swipe down to capture screen</string>
+    <string name="cd_chrome_orb">Animated liquid mercury Gemini chrome orb</string>
+    <string name="cd_toggle_api_visibility">Toggle API key visibility</string>
+    <string name="cd_close_demo">Close demo stage</string>
+    <string name="cd_mic_action">Toggle Gemini Live voice session</string>
+    <string name="cd_capture_action">Capture screen refraction context</string>
+    <string name="voice_studio_title">Customize Your Gemini Voice</string>
+    <string name="voice_studio_subtitle">You\'ll hear this voice in Liquid Glass, Live Voice, and Screen AI.</string>
+    <string name="voice_studio_continue">Continue</string>
+    <string name="voice_label">Voice</string>
+    <string name="voice_pace_label">Pace</string>
+    <string name="voice_expressivity_label">Expressivity</string>
+    <string name="voice_speed_label">Speech Speed</string>
+    <string name="voice_playback_speed_label">Playback Speed</string>
+    <string name="voice_pitch_label">Voice Pitch</string>
+    <string name="voice_resonance_label">Resonance</string>
+    <string name="voice_eq_label">Equalizer</string>
+    <string name="voice_spatial_3d_label">Spatial 3D Surround</string>
+    <string name="voice_spatial_3d_subtitle">Binaural depth and 3D stereo soundstage</string>
+    <string name="voice_haptic_sync_label">Orb Wave Haptics</string>
+    <string name="voice_haptic_sync_subtitle">Tactile pulses synced to oval orb &amp; wave crests</string>
+    <string name="voice_haptic_pattern_label">Sync Pattern</string>
+    <string name="voice_haptic_intensity_label">Haptic Strength</string>
+    <string name="voice_haptic_test_button">Test Pulse</string>
+    <string name="cd_voice_studio_back">Back from voice customization</string>
+    <string name="audio_settings_title">Real-Time Audio &amp; Optics</string>
+    <string name="audio_settings_subtitle">Live Gemini DSP &amp; AGSL refraction multipliers</string>
+    <string name="cd_toggle_audio_settings">Toggle real-time audio and refraction settings</string>
+    <string name="audio_settings_reset">Reset</string>
+
+    <string name="tab_threads">Threads</string>
+    <string name="tab_gemini">Gemini</string>
+    <string name="tab_calibrate">Calibrate</string>
+
+    <string name="threads_hub_title">Conversations</string>
+    <string name="threads_hub_subtitle">Pick up any Gemini session or overlay over the Gemini app</string>
+    <string name="threads_search_placeholder">Search threads, answers, apps…</string>
+    <string name="threads_empty_title">No Saved Conversations Yet</string>
+    <string name="threads_empty_subtitle">Every prompt or Live Voice turn in the glass overlay is automatically saved here so you can pick up right where you left off.</string>
+    <string name="threads_new_chat">New Chat</string>
+    <string name="threads_resume_overlay">Resume in Glass Overlay</string>
+    <string name="threads_overlay_gemini_app">Overlay Gemini App</string>
+    <string name="threads_reply_placeholder">Continue this conversation…</string>
+    <string name="threads_send_reply">Send</string>
+    <string name="threads_pin">Pin</string>
+    <string name="threads_unpin">Unpin</string>
+    <string name="threads_delete">Delete</string>
+
+    <string name="companion_card_title">Gemini App Companion</string>
+    <string name="companion_installed_subtitle">Google Gemini is installed · Float Liquid Glass directly on top of your Gemini chats</string>
+    <string name="companion_missing_subtitle">Get the official Google Gemini app from Google Play for full-screen history, or keep threads right inside Liquid Glass</string>
+    <string name="companion_button_overlay_gemini">Overlay Gemini App</string>
+    <string name="companion_button_download_gemini">Get Google Gemini</string>
+    <string name="companion_button_pin_shortcut">Pin Threads Shortcut</string>
+
+    <string name="shortcut_threads_short">Gemini Threads</string>
+    <string name="shortcut_threads_long">Open Liquid Glass Conversations</string>
+
+    <string name="cd_threads_filter">Filter conversations</string>
+    <string name="cd_threads_search">Search conversations</string>
+    <string name="cd_threads_new_chat">Start new Gemini conversation</string>
+    <string name="cd_threads_back">Back to conversations</string>
+    <string name="cd_thread_pin">Toggle pin conversation</string>
+    <string name="cd_thread_delete">Delete conversation</string>
+
+    <string name="screen_capture_channel_name">Screen Context Capture</string>
+    <string name="screen_capture_channel_description">Captures live display frames via MediaProjection to extract UI semantics and share visual context with Gemini.</string>
+    <string name="screen_capture_notif_title">Liquid Glass Screen Context Active</string>
+    <string name="screen_capture_notif_body">Extracting live visual UI semantics for Gemini · Tap Stop anytime</string>
+    <string name="screen_capture_action_capture">Capture Now</string>
+    <string name="screen_capture_action_stop">Stop</string>
+
+    <string name="screen_capture_card_title">MediaProjection Screen Context</string>
+    <string name="screen_capture_card_subtitle">Stream live visual state &amp; extracted UI semantics to Gemini</string>
+    <string name="screen_capture_start">Start Capture</string>
+    <string name="screen_capture_stop">Stop Capture</string>
+    <string name="screen_capture_ask_gemini">Ask Gemini About Screen</string>
+    <string name="screen_capture_snapshot">Snapshot</string>
+    <string name="cd_screen_capture_preview">Latest MediaProjection captured screen preview</string>
+</resources>

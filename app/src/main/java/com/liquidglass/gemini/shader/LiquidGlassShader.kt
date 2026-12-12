@@ -1,0 +1,1502 @@
+package com.liquidglass.gemini.shader
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import com.example.R
+
+/**
+ * High-Detail Android 13+ AGSL Optical Liquid Glass & Spectral Dispersion Shader.
+ *
+ * 1. [AGSL_SOURCE] / [Controller]: Drives the actual system-wide AI overlay and interactive stages.
+ *    Directly samples the copy-pasted Dynamic Island dome & rainbow prism wave from
+ *    `ref_liquid_glass_lockscreen.jpg` (`refPhoto`) for the upper 60% of the droplet while
+ *    animating the waves at 144Hz and keeping the lower glass window crystal-clear & refractive.
+ * 2. [PHOTO_WAVE_AGSL] / [PhotoWaveController]: Full copy-pasted lockscreen preview showcase
+ *    animating the waves directly inside the attached image.
+ */
+object LiquidGlassShader {
+
+    const val AGSL_SOURCE: String = """
+        uniform shader backdrop;
+        uniform shader refPhoto;
+        uniform float2 resolution;
+        uniform float2 refPhotoSize;
+        uniform float hasRefPhoto;
+        uniform float2 cardCenter;
+        uniform float2 cardHalfSize;
+        uniform float cornerRadius;
+        uniform float stageProgress;  // 0.0 = Droplet, 0.5 = Search/Ask Pill, 1.0 = Expanded Card
+        uniform float morphEnergy;    // 0.0..1.0 transient kinetic energy while morphing
+        uniform float voiceEnergy;    // 0.0..1.0 active voice/thinking plasma intensity
+        uniform float time;
+        uniform float audioLevel;
+        uniform float hasBackdrop;
+        uniform float3 ambientPrimary;
+        uniform float3 ambientAccent;
+        uniform float ambientStrength;
+        uniform float refractionIndex;
+        uniform float dispersionIntensity;
+        uniform float frostBlurIntensity;
+        uniform float gaussianScatter;
+        uniform float specularIntensity;
+        uniform float envReflectionIntensity;
+        uniform float2 envTilt;
+        uniform float parallaxDepth;
+        uniform float refractionIntensity;
+        uniform float audioRefractionMultiplier;
+        uniform float4 ripple0;
+        uniform float4 ripple1;
+        uniform float4 spec0;
+        uniform float4 spec1;
+        uniform float4 spec2;
+        uniform float4 spec3;
+
+        float sdRoundBox(float2 p, float2 b, float r) {
+            float2 q = abs(p) - b + float2(r);
+            return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+        }
+
+        float oledDither(float2 fragCoord) {
+            float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
+            return (n - 0.5) / 255.0;
+        }
+
+        float3 sampleBackdrop(float2 coord) {
+            if (hasBackdrop > 0.5) {
+                float2 safeCoord = clamp(coord, float2(1.0), resolution - float2(1.0));
+                return float3(backdrop.eval(safeCoord).rgb);
+            }
+            float2 uv = coord / max(resolution, float2(1.0));
+            return mix(float3(0.18, 0.14, 0.11), float3(0.46, 0.36, 0.28), uv.y);
+        }
+
+        float2 snellOffset(float3 surfNormal, float eta, float thicknessPx) {
+            float3 viewRay = float3(0.0, 0.0, -1.0);
+            float3 refractedRay = refract(viewRay, surfNormal, eta);
+            if (dot(refractedRay, refractedRay) < 0.0001) {
+                // Grazing total-internal-reflection clamp keeps edge refraction continuous
+                return -surfNormal.xy * thicknessPx * 1.15;
+            }
+            float rz = min(refractedRay.z, -0.20);
+            return (refractedRay.xy / (-rz)) * thicknessPx;
+        }
+
+        float evalCauchyIor(float nD, float cauchyB, float lambdaUm) {
+            float invSqDelta = (1.0 / max(lambdaUm * lambdaUm, 0.05)) - 2.89660;
+            return clamp(nD + cauchyB * invSqDelta, 1.00, 2.65);
+        }
+
+        float2 evalDispersiveOffset(
+            float3 surfNormal,
+            float2 sdfNorm,
+            float nLambda,
+            float baseThickness,
+            float edgeRimBand,
+            float rimWrapDepth,
+            float2 lensMagBase,
+            float2 rippleShift,
+            float2 parallaxShift,
+            float edgePrismBoost,
+            float refrScale
+        ) {
+            float bendLambda = clamp(((nLambda - 1.0) / 0.46) * refrScale, 0.0, 3.5);
+            float bendRatio = 0.35 + 0.65 * bendLambda;
+            float2 snell = snellOffset(surfNormal, 1.0 / max(nLambda, 1.00), baseThickness * bendRatio);
+            float2 rimWrap = -sdfNorm * (edgeRimBand * rimWrapDepth * bendLambda * edgePrismBoost);
+            float2 lensMag = lensMagBase * bendLambda;
+            return snell + rimWrap + lensMag + rippleShift * (0.65 + 0.45 * bendLambda) +
+                parallaxShift * (0.85 + 0.25 * bendLambda);
+        }
+
+        float2 evalDynamicFresnelRim(
+            float ndv,
+            float ior,
+            float distPx,
+            float glassClarity,
+            float bevelAlign
+        ) {
+            float c = clamp(ndv, 0.001, 1.0);
+            float f0 = clamp(pow((ior - 1.0) / (ior + 1.0), 2.0), 0.020, 0.24);
+            float schlick = f0 + (1.0 - f0) * pow(max(1.0 - c, 0.0001), 5.0);
+            float sinTheta = sqrt(max(1.0 - c * c, 0.0));
+            float innerDepthF = smoothstep(0.35, 1.00, sinTheta * (ior / 1.46));
+
+            float d = max(-distPx, 0.0);
+            float outerBand = exp(-d / 1.45);
+            float innerBand = exp(-abs(d - 2.4) / 5.8) * glassClarity;
+            float angleSweep = 0.62 + 0.38 * clamp(bevelAlign, -0.35, 1.0);
+
+            return float2(
+                schlick * outerBand * angleSweep,
+                innerDepthF * innerBand * angleSweep
+            );
+        }
+
+        float3 sampleGaussianFrost(float2 coord, float scatterPx, float angleJitter) {
+            float r = scatterPx * 0.92;
+            float c1 = cos(angleJitter);
+            float s1 = sin(angleJitter);
+
+            float3 acc = sampleBackdrop(coord) * 0.28;
+            acc += sampleBackdrop(coord + float2(c1, s1) * r) * 0.18;
+            acc += sampleBackdrop(coord - float2(c1, s1) * r) * 0.18;
+            acc += sampleBackdrop(coord + float2(-s1, c1) * r) * 0.18;
+            acc += sampleBackdrop(coord - float2(-s1, c1) * r) * 0.18;
+            return acc;
+        }
+
+        float4 evalTouchRipple(float2 fragCoord, float4 rp, float2 res) {
+            if (rp.w <= 0.005 || rp.z <= 0.0 || rp.z >= 1.0) {
+                return float4(0.0);
+            }
+            float2 delta = fragCoord - rp.xy;
+            float dist = length(delta);
+            float2 dir = (dist > 0.5) ? (delta / dist) : float2(0.0, 0.0);
+            float maxR = max(max(res.x, res.y) * 0.88, 360.0);
+            float waveR = rp.z * maxR;
+            float band = max(28.0, min(res.x, res.y) * 0.14);
+            float d = (dist - waveR) / band;
+            float env = exp(-(d * d) * 1.85) * (1.0 - smoothstep(0.52, 1.0, rp.z)) * rp.w;
+            float slope = cos(d * 4.4) * env;
+            float ca = abs(sin(d * 4.4)) * env;
+            float glint = pow(max(sin(d * 4.4 + 0.55), 0.0), 2.6) * env;
+            return float4(dir.x * slope * 28.0, dir.y * slope * 28.0, ca, glint);
+        }
+
+        float3 evalMeniscusWave(
+            float2 normP,
+            float t,
+            float amp,
+            float freq,
+            float speed,
+            float phaseOffset,
+            float baseY,
+            float3 waveColor
+        ) {
+            float env = smoothstep(0.96, 0.16, abs(normP.x));
+            float envCubic = env * env;
+            float curveY = baseY +
+                sin(normP.x * freq + t * speed + phaseOffset) * (amp * envCubic) +
+                cos(normP.x * (freq * 1.65) - t * (speed * 0.78) + phaseOffset * 1.35) * (amp * 0.30 * envCubic);
+            float d = abs(normP.y - curveY);
+            float core = exp(-d / 0.011) * env;
+            float body = exp(-d / 0.022) * env * 0.55;
+            float glow = exp(-d / 0.044) * env * 0.32;
+            return mix(waveColor, float3(1.0, 0.995, 1.0), 0.64) * core + waveColor * (body + glow);
+        }
+
+        float2 hash21(float2 p) {
+            float3 p3 = fract(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.xx + p3.yz) * p3.zy);
+        }
+
+        float sampleSpectrumBand(float u, float4 s0, float4 s1, float4 s2, float4 s3) {
+            float idx = clamp(u, 0.0, 1.0) * 15.0;
+            float4 w0 = max(1.0 - abs(float4(0.0, 1.0, 2.0, 3.0) - idx), 0.0);
+            float4 w1 = max(1.0 - abs(float4(4.0, 5.0, 6.0, 7.0) - idx), 0.0);
+            float4 w2 = max(1.0 - abs(float4(8.0, 9.0, 10.0, 11.0) - idx), 0.0);
+            float4 w3 = max(1.0 - abs(float4(12.0, 13.0, 14.0, 15.0) - idx), 0.0);
+            return dot(s0, w0) + dot(s1, w1) + dot(s2, w2) + dot(s3, w3);
+        }
+
+        float3 evalFreqSpectralColor(float u, float3 ambPrimary, float3 ambAccent, float ambStr) {
+            float3 cLow = float3(1.00, 0.62, 0.22);
+            float3 cMidLow = float3(0.26, 0.92, 1.00);
+            float3 cMidHigh = float3(0.60, 0.40, 1.00);
+            float3 cHigh = float3(1.00, 0.42, 0.78);
+            float3 specCol = (u < 0.33)
+                ? mix(cLow, cMidLow, u / 0.33)
+                : ((u < 0.68) ? mix(cMidLow, cMidHigh, (u - 0.33) / 0.35)
+                              : mix(cMidHigh, cHigh, (u - 0.68) / 0.32));
+            float3 ambMix = mix(ambPrimary, ambAccent, u);
+            return mix(specCol, mix(specCol, ambMix, 0.55), 0.28 * ambStr);
+        }
+
+        float4 evalAudioParticleField(
+            float2 normP,
+            float bandYCenter,
+            float bandHalfH,
+            float t,
+            float activity,
+            float4 s0,
+            float4 s1,
+            float4 s2,
+            float4 s3,
+            float3 ambPrimary,
+            float3 ambAccent,
+            float ambStr,
+            float dispGain
+        ) {
+            float xEnv = smoothstep(0.96, 0.64, abs(normP.x));
+            float yRel = (normP.y - bandYCenter) / max(bandHalfH, 0.05);
+            if (xEnv <= 0.005 || abs(yRel) > 1.35) {
+                return float4(0.0);
+            }
+
+            float uDir = clamp(normP.x * 0.48 + 0.50, 0.0, 1.0);
+            float uSym = clamp(abs(normP.x) * 0.92, 0.0, 1.0);
+            float uFreq = mix(uDir, uSym, 0.20);
+            float bandAmp = sampleSpectrumBand(uFreq, s0, s1, s2, s3);
+            float bandL = sampleSpectrumBand(clamp(uFreq - 0.07, 0.0, 1.0), s0, s1, s2, s3);
+            float bandR = sampleSpectrumBand(clamp(uFreq + 0.07, 0.0, 1.0), s0, s1, s2, s3);
+            float spectralSlope = bandR - bandL;
+
+            // Frequency-modulated waveform carrier spine + secondary overtone filament
+            float carrierFreq = 7.5 + uFreq * 11.0;
+            float waveAmp = (0.06 + bandAmp * 0.42 + activity * 0.14) * xEnv;
+            float waveY = sin(normP.x * carrierFreq - t * (3.2 + uFreq * 2.8) + spectralSlope * 2.4) * waveAmp +
+                cos(normP.x * (carrierFreq * 1.65) + t * 2.4) * (waveAmp * 0.34);
+            float dSpine = abs(yRel - waveY);
+            float spineCore = exp(-dSpine / 0.048) * xEnv * (0.28 + bandAmp * 0.95);
+            float spineHalo = exp(-dSpine / 0.16) * xEnv * (0.14 + bandAmp * 0.42);
+
+            float overtoneY = -waveY * 0.58 + sin(normP.x * 13.0 + t * 4.1) * (0.05 + bandAmp * 0.22) * xEnv;
+            float overtoneCore = exp(-abs(yRel - overtoneY) / 0.062) * xEnv * (0.14 + bandAmp * 0.62);
+
+            float3 colWave = evalFreqSpectralColor(uFreq, ambPrimary, ambAccent, ambStr);
+            float3 accumCol = mix(colWave, float3(1.0, 0.99, 1.0), 0.58) * spineCore * 0.65 +
+                colWave * (spineHalo * 0.44 + overtoneCore * 0.38);
+
+            // 2 depth layers of frequency-reactive orbital particles with early energy & radius culls
+            float3 particleCol = float3(0.0);
+            float yBandEnv = exp(-(yRel * yRel) * 1.45);
+            for (int layer = 0; layer < 2; layer++) {
+                float fl = float(layer);
+                float cols = 16.0 + fl * 10.0;
+                float rows = 2.0 + fl;
+                float2 gridUv = float2(normP.x * cols * 0.5 + cols * 0.5, (yRel + 0.85) * 0.55 * rows);
+                float2 cellId = floor(gridUv);
+                float2 cellLocal = fract(gridUv) - float2(0.5);
+
+                for (int ox = -1; ox <= 1; ox++) {
+                    float2 nbId = cellId + float2(float(ox), 0.0);
+                    float cellU = clamp((nbId.x + 0.5) / cols, 0.0, 1.0);
+                    float cellFreqU = mix(cellU, abs(cellU * 2.0 - 1.0), 0.20);
+                    float cellBand = sampleSpectrumBand(cellFreqU, s0, s1, s2, s3);
+                    if (cellBand + activity * 0.25 <= 0.02) {
+                        continue;
+                    }
+
+                    float2 rnd = hash21(nbId + float2(fl * 17.3, fl * 9.1));
+                    float oscSpeed = 1.8 + rnd.x * 2.8 + cellFreqU * 2.2;
+                    float2 jitter = float2(
+                        (rnd.x - 0.5) * 0.56 + sin(t * oscSpeed + rnd.y * 6.283) * 0.16,
+                        (rnd.y - 0.5) * 0.52 + cos(t * oscSpeed * 0.85 + rnd.x * 6.283) * (0.14 + cellBand * 0.36)
+                    );
+                    float2 diff = cellLocal - float2(float(ox), 0.0) - jitter;
+                    float distSq = dot(diff, diff);
+                    if (distSq >= 0.42) {
+                        continue;
+                    }
+
+                    float pRadius = 0.078 + cellBand * 0.135 + activity * 0.045;
+                    float spark = exp(-distSq / max(pRadius * pRadius, 0.004));
+                    float corePin = exp(-distSq / max((pRadius * 0.38) * (pRadius * 0.38), 0.001));
+                    float twinkle = 0.58 + 0.42 * sin(t * (3.4 + rnd.y * 4.5) + rnd.x * 12.56);
+                    float depthGain = (1.0 - fl * 0.24) * (0.20 + cellBand * 1.15 + activity * 0.25) * twinkle;
+
+                    float3 pTint = evalFreqSpectralColor(cellFreqU, ambPrimary, ambAccent, ambStr);
+                    float fringe = clamp((dispGain - 0.25) * 0.18, 0.0, 0.32) * cellBand;
+                    float3 pSpectral = pTint + float3(diff.x * fringe, 0.0, -diff.x * fringe);
+                    particleCol += (pSpectral * spark * 0.42 + mix(pSpectral, float3(1.0), 0.72) * corePin * 0.58) * depthGain;
+                }
+            }
+
+            float3 totalRgb = (accumCol + particleCol * yBandEnv) * xEnv * (0.12 + activity * 0.96);
+            float lum = clamp(max(totalRgb.r, max(totalRgb.g, totalRgb.b)), 0.0, 1.0);
+            return float4(totalRgb, lum);
+        }
+
+        float3 sampleEnvCubemap(
+            float3 dir,
+            float roughness,
+            float3 ambPrimary,
+            float3 ambAccent,
+            float ambStr
+        ) {
+            float3 d = normalize(dir);
+            float3 ad = abs(d);
+            float rough = clamp(roughness, 0.02, 0.95);
+            float blurW = mix(0.032, 0.40, rough);
+            float hdrDamp = 1.0 - rough * 0.52;
+
+            // 6-face major-axis cubemap UV projection (+X, -X, +Y, -Y, +Z, -Z)
+            float2 faceUv;
+            float faceTag = 0.0; // 0: horizon side, 1: +Y ceiling, -1: -Y floor
+            if (ad.y >= ad.x && ad.y >= ad.z) {
+                faceUv = d.xz / max(ad.y, 0.0001);
+                faceTag = (d.y >= 0.0) ? 1.0 : -1.0;
+            } else if (ad.x >= ad.y && ad.x >= ad.z) {
+                faceUv = float2(d.z / max(ad.x, 0.0001), d.y / max(ad.x, 0.0001));
+                faceTag = 0.0;
+            } else {
+                faceUv = float2(d.x / max(ad.z, 0.0001), d.y / max(ad.z, 0.0001));
+                faceTag = 0.25;
+            }
+
+            // Studio skylight -> horizon -> obsidian studio desk gradient
+            float elev = clamp(d.y, -1.0, 1.0);
+            float skyBlend = smoothstep(-blurW, blurW, elev);
+            float3 skyCol = mix(float3(0.24, 0.30, 0.40), ambAccent * 0.58 + float3(0.18, 0.22, 0.28), 0.46 * ambStr);
+            float3 floorCol = mix(float3(0.022, 0.026, 0.036), ambPrimary * 0.16, 0.42 * ambStr);
+            float3 envCol = mix(floorCol, skyCol, skyBlend);
+
+            // Signature crisp studio horizon reflection band (liquid chrome / glass meniscus)
+            float horizonBand = exp(-abs(elev) / mix(0.048, 0.22, rough)) * hdrDamp;
+            float3 horizonTint = mix(float3(0.92, 0.96, 1.00), mix(ambPrimary, ambAccent, 0.45), 0.32 * ambStr);
+            envCol += horizonTint * horizonBand * 0.68;
+
+            // Dual overhead studio softboxes on +Y cubemap face
+            if (faceTag > 0.5) {
+                float strip1 = exp(-pow(abs(abs(faceUv.x) - 0.36) / mix(0.10, 0.34, rough), 2.0));
+                float stripLen = smoothstep(0.95 + blurW, 0.55 - blurW * 0.4, abs(faceUv.y));
+                float centerKey = exp(-dot(faceUv, faceUv) / mix(0.16, 0.65, rough));
+                float3 softboxWarm = float3(1.18, 1.13, 1.06) * strip1 * stripLen * hdrDamp;
+                float3 zenithGlow = mix(float3(0.76, 0.90, 1.05), ambAccent, 0.30 * ambStr) * centerKey * 0.52 * hdrDamp;
+                envCol += softboxWarm + zenithGlow;
+            } else if (faceTag < -0.5) {
+                // Ground bounce pool on -Y cubemap face
+                float floorBounce = exp(-dot(faceUv, faceUv) * 1.4);
+                envCol += mix(float3(0.04, 0.05, 0.07), ambPrimary * 0.22, 0.50 * ambStr) * floorBounce;
+            } else {
+                // Side/Front studio vertical rim light strips on +-X and +-Z faces
+                float sideStrip = exp(-pow(abs(abs(faceUv.x) - 0.42) / mix(0.12, 0.36, rough), 2.0));
+                float vertMask = smoothstep(-0.22, 0.68, faceUv.y);
+                float3 sideTint = mix(float3(0.78, 0.90, 1.00), ambAccent, 0.38 * ambStr);
+                envCol += sideTint * sideStrip * vertMask * 0.48 * hdrDamp;
+            }
+
+            return clamp(envCol, 0.0, 1.8);
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 p = fragCoord - cardCenter;
+            float r = min(cornerRadius, min(cardHalfSize.x, cardHalfSize.y));
+            float voicePulse = clamp(audioLevel, 0.0, 1.0);
+            float activeEnergy = clamp(max(voiceEnergy, voicePulse * 1.15), 0.0, 1.0);
+            float refrScale = clamp(refractionIntensity, 0.0, 2.5);
+            float audioRefrGain = clamp(audioRefractionMultiplier, 0.0, 2.5);
+            float audioRefrEnergy = clamp(activeEnergy * audioRefrGain, 0.0, 2.2);
+            float morphGlow = clamp(morphEnergy, 0.0, 1.0);
+
+            float rawDist = sdRoundBox(p, cardHalfSize, r);
+            float viscousWave = sin(p.x * 0.045 - time * 8.5) * cos(p.y * 0.055 + time * 6.8);
+            float dist = rawDist + viscousWave * (morphGlow * 2.2 + audioRefrEnergy * 0.65);
+
+            float dropletWeight = 1.0 - smoothstep(0.05, 0.45, stageProgress);
+            float askBarWeight = smoothstep(0.08, 0.46, stageProgress) * (1.0 - smoothstep(0.55, 0.92, stageProgress));
+            float expandedWeight = smoothstep(0.55, 0.94, stageProgress);
+
+            // --- REAL-TIME AMBIENT WALLPAPER & BACKDROP COLOR ADAPTATION ---
+            // (Backdrop corner palette is pre-sampled on CPU once per frame/capture and blended into livePrimary/liveAccent)
+            float3 livePrimary = ambientPrimary;
+            float3 liveAccent = ambientAccent;
+            float ambStr = clamp(ambientStrength, 0.0, 1.0);
+            float tintPhase = 0.5 + 0.5 * sin(time * 0.65 + (p.x / max(cardHalfSize.x, 1.0)) * 1.45);
+            float3 dynamicAmbient = mix(livePrimary, liveAccent, tintPhase);
+
+            float2 safeTilt = clamp(envTilt, float2(-1.0), float2(1.0));
+            float parallaxScale = clamp(parallaxDepth, 0.0, 2.5);
+
+            float4 rippleDelta = evalTouchRipple(fragCoord, ripple0, resolution) +
+                                 evalTouchRipple(fragCoord, ripple1, resolution);
+            float2 rippleShift = rippleDelta.xy;
+            float rippleCa = clamp(rippleDelta.z, 0.0, 1.5);
+            float rippleGlint = clamp(rippleDelta.w, 0.0, 1.2);
+
+            // --- EXTERIOR: FOCUSED CAUSTIC LIGHT POOL + SOFT AMBIENT SHADOW ---
+            float2 normOut = p / max(cardHalfSize, float2(1.0));
+            float shiftedOutX = normOut.x - safeTilt.x * 0.22 * parallaxScale;
+            float belowMask = smoothstep(0.08, 0.86, normOut.y - safeTilt.y * 0.06 * parallaxScale) *
+                exp(-(shiftedOutX * shiftedOutX) * 1.75);
+            if (dist >= 1.0) {
+                float causticHalo = exp(-dist * 0.055) * belowMask *
+                    (0.38 * dropletWeight + 0.15 * askBarWeight + 0.28 * activeEnergy + 0.22 * morphGlow);
+                float3 causticTint = mix(float3(0.74, 0.90, 1.0), dynamicAmbient, 0.62 * ambStr);
+                float3 causticCore = mix(causticTint, float3(1.0, 0.98, 0.95), exp(-dist * 0.12));
+
+                float extRippleGlow = rippleGlint * exp(-dist * 0.032) * 0.34;
+                float shadowMask = 1.0 - belowMask * 0.78;
+                float shadowAlpha = exp(-dist * 0.068) * mix(0.26, 0.42, clamp(stageProgress, 0.0, 1.0)) * shadowMask;
+
+                float outAlpha = clamp(causticHalo + shadowAlpha + extRippleGlow, 0.0, 0.88);
+                float3 outRgb = min(causticCore * causticHalo + mix(float3(0.86, 0.96, 1.0), dynamicAmbient, 0.45 * ambStr) * extRippleGlow, float3(outAlpha));
+                return half4(half3(outRgb), half(outAlpha));
+            }
+
+            float eps = 1.0;
+            float dx = sdRoundBox(p + float2(eps, 0.0), cardHalfSize, r) -
+                       sdRoundBox(p - float2(eps, 0.0), cardHalfSize, r);
+            float dy = sdRoundBox(p + float2(0.0, eps), cardHalfSize, r) -
+                       sdRoundBox(p - float2(0.0, eps), cardHalfSize, r);
+            float2 sdfNormal = float2(dx, dy);
+            sdfNormal = sdfNormal / max(length(sdfNormal), 0.0001);
+
+            float2 normP = p / max(cardHalfSize, float2(1.0));
+
+            // 3D Convex Dome Normal Profile with fluid viscous morph surface-tension ripples
+            float rimWidth = mix(cardHalfSize.y * 0.80, 40.0, clamp(stageProgress, 0.0, 1.0));
+            float depthFromEdge = clamp(-dist / max(rimWidth, 1.0), 0.0, 1.0);
+            float domeProfile = pow(max(1.0 - depthFromEdge, 0.0001), mix(1.48, 2.15, clamp(stageProgress, 0.0, 1.0)));
+
+            float microRipple = (
+                sin(time * 2.6 + normP.x * 3.8 - normP.y * 2.4) * (0.022 + audioRefrEnergy * 0.105) +
+                cos(time * 6.4 - normP.x * 5.2 + normP.y * 3.6) * (morphGlow * 0.115)
+            ) * clamp(0.25 + 0.75 * refrScale, 0.0, 2.5);
+            float2 tiltXY = sdfNormal * clamp(domeProfile * mix(0.92, 0.78, clamp(stageProgress, 0.0, 1.0)) + microRipple * domeProfile, 0.0, 0.96);
+            tiltXY = clamp(tiltXY + rippleShift * 0.015, float2(-0.96), float2(0.96));
+            float tiltZ = sqrt(max(1.0 - dot(tiltXY, tiltXY), 0.04));
+            float3 glassNormal = normalize(float3(tiltXY.x, tiltXY.y, tiltZ));
+
+            // Precompute crisp smoked-obsidian darkMask & photoTopMask so blacks stay pure & unmuddied
+            float dropletDark = (1.0 - smoothstep(-0.30, 0.22, normP.y)) * 0.99;
+            float askBarDark = (1.0 - smoothstep(-0.08, 0.72, normP.y)) * 0.96;
+            float expandedDark = (1.0 - smoothstep(0.42, 0.93, normP.y)) * 0.975;
+
+            float darkMask = clamp(
+                dropletWeight * dropletDark +
+                askBarWeight * askBarDark +
+                expandedWeight * expandedDark,
+                0.0,
+                0.99
+            );
+
+            float photoTopMask = (hasRefPhoto > 0.5 && dropletWeight > 0.02)
+                ? (1.0 - smoothstep(0.14, 0.33, normP.y)) * dropletWeight
+                : 0.0;
+
+            float nCenter = clamp(refractionIndex, 1.0, 2.4);
+            float dispScale = clamp(dispersionIntensity, 0.0, 3.5);
+            float effectiveDisp = dispScale + rippleCa * 0.95;
+            float3 refracted = float3(0.0);
+
+            if (darkMask < 0.985 && photoTopMask < 0.985 && (hasBackdrop > 0.5 || darkMask < 0.98)) {
+                float bendGain = clamp(((nCenter - 1.0) / 0.46) * refrScale, 0.0, 3.2);
+                float baseThickness = mix(cardHalfSize.y * 0.66, 36.0, clamp(stageProgress, 0.0, 1.0)) *
+                    (1.0 + audioRefrEnergy * 0.22 + morphGlow * 0.16) * refrScale;
+                float thicknessMid = baseThickness * (0.35 + 0.65 * bendGain);
+
+                float edgeRimBand = pow(max(1.0 - depthFromEdge, 0.0001), 3.1);
+                float rimWrapDepth = mix(44.0, 22.0, clamp(stageProgress, 0.0, 1.0));
+                float2 rimWrapMid = -sdfNormal * edgeRimBand * rimWrapDepth * bendGain;
+
+                float lowerWindow = (dropletWeight + askBarWeight * 0.55 + expandedWeight * 0.38) *
+                    smoothstep(-0.04, 0.68, normP.y) * smoothstep(0.04, 0.38, depthFromEdge);
+                float cornerCurlY = pow(abs(normP.x), 2.4) * 24.0;
+                float2 lensMagBase = float2(-normP.x * 13.0, 15.0 * (1.0 - normP.y * 0.50) + cornerCurlY) * lowerWindow;
+                float2 lensMagnifyMid = lensMagBase * bendGain;
+                float2 parallaxShift = float2(-safeTilt.x, safeTilt.y) *
+                    (mix(18.0, 14.0, clamp(stageProgress, 0.0, 1.0)) * parallaxScale *
+                     (0.65 + 0.35 * bendGain) * (0.68 + 0.32 * (1.0 - depthFromEdge)));
+                float2 baseShiftMid = rimWrapMid + lensMagnifyMid + rippleShift * (0.65 + 0.45 * bendGain) + parallaxShift;
+
+                float2 offMid = snellOffset(glassNormal, 1.0 / max(nCenter, 1.00), thicknessMid);
+                if (hasBackdrop < 0.5) {
+                    refracted = sampleBackdrop(fragCoord + offMid + baseShiftMid);
+                } else {
+                    float frostInput = clamp(frostBlurIntensity, 0.0, 1.0);
+                    float scatterPx = clamp(gaussianScatter, 0.0, 24.0);
+                    float frostGate = smoothstep(0.0, 0.06, frostInput);
+                    float dropletFrost = frostInput * 0.85;
+                    float askFrost = frostInput * mix(0.90, 0.58, smoothstep(0.10, 0.85, normP.y));
+                    float expandedFrost = clamp(frostInput * mix(0.68, 0.24, smoothstep(0.28, 0.95, normP.y)), 0.0, 0.86);
+                    float frostFactor = clamp(
+                        dropletWeight * dropletFrost + askBarWeight * askFrost + expandedWeight * expandedFrost,
+                        0.0, 0.96
+                    ) * frostGate;
+
+                    float3 dispFrostSample = float3(0.0);
+                    if (effectiveDisp < 0.025 || frostFactor > 0.92) {
+                        refracted = sampleBackdrop(fragCoord + offMid + baseShiftMid);
+                        dispFrostSample = refracted;
+                    } else {
+                        // Cauchy dispersion: n(lambda) = n_d + B * (1/lambda^2 - 1/lambda_d^2)
+                        float iorScaling = 0.65 + 0.35 * (max(nCenter - 1.0, 0.08) / 0.46);
+                        float cauchyB = 0.0165 * effectiveDisp * iorScaling;
+                        float edgePrismBoost = 1.0 + edgeRimBand * 1.45 * (1.0 - max(glassNormal.z, 0.0));
+
+                        float n0 = evalCauchyIor(nCenter, cauchyB, 0.656);
+                        float n1 = evalCauchyIor(nCenter, cauchyB, 0.610);
+                        float n2 = evalCauchyIor(nCenter, cauchyB, 0.570);
+                        float n3 = evalCauchyIor(nCenter, cauchyB, 0.532);
+                        float n4 = evalCauchyIor(nCenter, cauchyB, 0.486);
+                        float n5 = evalCauchyIor(nCenter, cauchyB, 0.450);
+                        float n6 = evalCauchyIor(nCenter, cauchyB, 0.415);
+
+                        float2 dOff0 = evalDispersiveOffset(glassNormal, sdfNormal, n0, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float2 dOff1 = evalDispersiveOffset(glassNormal, sdfNormal, n1, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float2 dOff2 = evalDispersiveOffset(glassNormal, sdfNormal, n2, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float2 dOff3 = evalDispersiveOffset(glassNormal, sdfNormal, n3, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float2 dOff4 = evalDispersiveOffset(glassNormal, sdfNormal, n4, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float2 dOff5 = evalDispersiveOffset(glassNormal, sdfNormal, n5, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float2 dOff6 = evalDispersiveOffset(glassNormal, sdfNormal, n6, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+
+                        float3 s0 = sampleBackdrop(fragCoord + dOff0);
+                        float3 s1 = sampleBackdrop(fragCoord + dOff1);
+                        float3 s2 = sampleBackdrop(fragCoord + dOff2);
+                        float3 s3 = sampleBackdrop(fragCoord + dOff3);
+                        float3 s4 = sampleBackdrop(fragCoord + dOff4);
+                        float3 s5 = sampleBackdrop(fragCoord + dOff5);
+                        float3 s6 = sampleBackdrop(fragCoord + dOff6);
+
+                        // Energy-conserving CIE-inspired 7-channel RGB reconstruction (each channel sum == 1.0)
+                        float red   = s0.r * 0.42 + s1.r * 0.38 + s2.r * 0.16 + s6.r * 0.04;
+                        float green = s1.g * 0.14 + s2.g * 0.30 + s3.g * 0.36 + s4.g * 0.16 + s5.g * 0.04;
+                        float blue  = s3.b * 0.06 + s4.b * 0.26 + s5.b * 0.40 + s6.b * 0.28;
+                        refracted = float3(red, green, blue);
+                        dispFrostSample = (s0 + s2 + s3 + s4 + s6) * 0.20;
+                    }
+
+                    if (frostFactor > 0.01) {
+                        float angleJitter = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715)))) * 1.570796;
+                        float effectiveSigma = scatterPx * (0.45 + 0.85 * frostInput);
+                        float3 gaussianSample = (effectiveSigma > 0.15)
+                            ? sampleGaussianFrost(fragCoord + offMid + baseShiftMid, effectiveSigma, angleJitter)
+                            : dispFrostSample;
+                        float3 milkyScatter = gaussianSample * (1.0 - frostFactor * 0.04) +
+                            mix(float3(0.025, 0.028, 0.036), dynamicAmbient * 0.08, 0.25 * ambStr) * frostFactor * (1.0 - darkMask * 0.85);
+                        refracted = mix(refracted, milkyScatter, frostFactor);
+                    }
+                }
+
+                float luma = dot(refracted, float3(0.299, 0.587, 0.114));
+                refracted = mix(float3(luma), refracted, 1.18);
+            }
+
+            float3 standardObsidian = mix(
+                float3(0.004, 0.005, 0.007),
+                livePrimary * 0.035 + liveAccent * 0.018,
+                0.28 * ambStr
+            );
+            float3 expandedObsidian = mix(
+                float3(0.005, 0.006, 0.009),
+                livePrimary * 0.020 + liveAccent * 0.012,
+                0.18 * ambStr
+            );
+            float3 obsidianTint = mix(standardObsidian, expandedObsidian, expandedWeight);
+            float3 glassBody = mix(refracted, obsidianTint, darkMask);
+
+            // Subsurface wallpaper-adaptive optical tint wash only inside translucent glass walls (never washing pure black top)
+            float glassClarity = 1.0 - darkMask * 0.88;
+            float edgeTintFactor = pow(max(1.0 - depthFromEdge, 0.0001), 2.3) *
+                (0.08 + 0.09 * activeEnergy) * ambStr * glassClarity;
+            glassBody += dynamicAmbient * edgeTintFactor;
+
+            // --- EXACT COPY-PASTED PHOTO TOP DOME + ANIMATED PRISM WAVES (v in 0.184..0.425, zero text!) ---
+            float energy = clamp(0.45 + audioRefrEnergy * 0.95 + morphGlow * 0.65, 0.45, 1.75);
+            float waveZone = smoothstep(-0.34, -0.08, normP.y) * (1.0 - smoothstep(0.14, 0.34, normP.y));
+
+            if (photoTopMask > 0.01) {
+                float2 baseRefUv = float2(0.500 + normP.x * 0.141, 0.367 + normP.y * 0.183);
+                float rX = (sin(normP.x * 5.2 - time * 2.3) * 0.0044 + cos(normP.y * 8.5 + time * 1.9) * 0.0022) * waveZone * energy;
+                float rY = (sin(normP.x * 4.6 - time * 2.6) * 0.0115 + cos(normP.x * 7.4 + time * 1.8) * 0.0068) * waveZone * energy;
+                float2 refParallax = float2(-safeTilt.x * 0.0075, safeTilt.y * 0.0055) * parallaxScale * waveZone;
+                float2 animRefUv = clamp(baseRefUv + float2(rX, rY) + rippleShift * 0.00048 + refParallax, float2(0.001), float2(0.999));
+                float3 photoGlass = float3(refPhoto.eval(animRefUv * max(refPhotoSize, float2(1.0))).rgb);
+                // Blend subtle real-time wallpaper tint over the photo glass edges when hovered over vibrant apps
+                photoGlass = mix(photoGlass, photoGlass * (0.82 + livePrimary * 0.36), 0.24 * ambStr);
+                glassBody = mix(glassBody, photoGlass, photoTopMask);
+            }
+
+            // Animated flowing multi-wave rainbow highlights traveling across the photo wave band
+            float flareVis = clamp(dropletWeight + activeEnergy * 0.65 + morphGlow * 0.45, 0.0, 1.0);
+            float shiftedFlareX = normP.x - safeTilt.x * 0.12 * parallaxScale;
+            float arcY = -0.02 + 0.13 * (shiftedFlareX * shiftedFlareX);
+            float dyFlare = (normP.y - safeTilt.y * 0.08 * parallaxScale) - arcY;
+            float xEnv = smoothstep(0.98, 0.16, abs(normP.x)) * waveZone;
+
+            float yAmber  = -0.046 + sin(normP.x * 4.6 - time * 2.4) * (0.032 * energy) + cos(normP.x * 7.2 + time * 1.7) * (0.009 * energy);
+            float yWhite  =  0.000 + cos(normP.x * 5.8 + time * 2.0) * (0.026 * energy) + sin(normP.x * 8.4 - time * 1.9) * (0.008 * energy);
+            float yCyan   =  0.048 + sin(normP.x * 5.2 - time * 2.7 + 1.4) * (0.034 * energy) + cos(normP.x * 7.8 + time * 2.1) * (0.009 * energy);
+            float yCobalt =  0.096 + cos(normP.x * 4.2 + time * 2.1 + 2.6) * (0.028 * energy) + sin(normP.x * 6.6 - time * 1.6) * (0.008 * energy);
+
+            float gAmber  = exp(-abs(dyFlare - yAmber)  / 0.036) * xEnv;
+            float gWhite  = exp(-abs(dyFlare - yWhite)  / 0.026) * xEnv;
+            float gWhiteCore = exp(-abs(dyFlare - yWhite) / 0.012) * xEnv;
+            float gCyan   = exp(-abs(dyFlare - yCyan)   / 0.038) * xEnv;
+            float gCobalt = exp(-abs(dyFlare - yCobalt) / 0.042) * xEnv;
+
+            float shimmer = 0.74 + 0.26 * sin(normP.x * 4.0 - time * 2.7 + activeEnergy * 2.5);
+            float3 prismWaves = (float3(1.00, 0.58, 0.18) * gAmber  * 0.44) +
+                                (float3(1.00, 0.99, 0.97) * (gWhite * 0.46 + gWhiteCore * 0.34)) +
+                                (float3(0.24, 0.86, 1.00) * gCyan   * 0.46) +
+                                (float3(0.20, 0.46, 1.00) * gCobalt * 0.36);
+            prismWaves = mix(prismWaves, prismWaves * (0.76 + liveAccent * 0.52), 0.28 * ambStr);
+
+            float prismDispGain = 0.28 + 0.72 * clamp(dispScale, 0.0, 2.2);
+            glassBody += prismWaves * flareVis * shimmer * (0.85 + 0.50 * audioRefrEnergy) * prismDispGain;
+
+            // Separate active voice wave ribbons along the lower meniscus when speaking/morphing
+            float waveVis = clamp(audioRefrEnergy * 0.92 + morphGlow * 0.50, 0.0, 1.25);
+            float waveLum = 0.0;
+            if (waveVis > 0.02) {
+                float wt = time * (1.2 + activeEnergy * 1.4);
+                float wAmp = 0.058 + audioRefrEnergy * 0.075 + morphGlow * 0.04;
+                float3 w1 = evalMeniscusWave(normP, wt, wAmp,        3.4,  1.8, 0.00,  0.42, mix(float3(0.22, 0.90, 1.00), liveAccent, 0.22 * ambStr));
+                float3 w2 = evalMeniscusWave(normP, wt, wAmp * 0.92, 4.1, -1.5, 1.57,  0.50, float3(0.58, 0.36, 1.00));
+                float3 w3 = evalMeniscusWave(normP, wt, wAmp * 0.95, 4.7,  2.1, 3.14,  0.58, float3(1.00, 0.34, 0.68));
+                float3 w4 = evalMeniscusWave(normP, wt, wAmp * 0.85, 2.9, -1.2, 4.71,  0.66, mix(float3(1.00, 0.72, 0.38), livePrimary, 0.24 * ambStr));
+                float3 sumWaves = (w1 + w2 + w3 + w4) * waveVis;
+                waveLum = clamp(max(sumWaves.r, max(sumWaves.g, sumWaves.b)), 0.0, 1.0);
+                float innerMeniscusGlow = 0.35 + 0.65 * pow(max(1.0 - depthFromEdge, 0.0001), 1.8);
+                glassBody += sumWaves * innerMeniscusGlow * 0.66;
+            }
+
+            // Real-Time 16-Band Gemini Live Audio Waveform Particle Visualizer embedded inside the glass
+            float avgSpecEnergy = dot(spec0 + spec1 + spec2 + spec3, float4(0.0625));
+            float particleActivity = clamp(max(activeEnergy * 0.92, max(avgSpecEnergy * 1.75, voicePulse * 0.90)) * (0.20 + 0.80 * audioRefrGain), 0.0, 1.40);
+            float particleYCenter = dropletWeight * 0.24 + askBarWeight * 0.54 + expandedWeight * 0.82;
+            float particleHalfH = dropletWeight * 0.42 + askBarWeight * 0.28 + expandedWeight * 0.16;
+            float4 particleWave = float4(0.0);
+            if (particleActivity > 0.015 || morphGlow > 0.02) {
+                particleWave = evalAudioParticleField(
+                    normP,
+                    particleYCenter,
+                    particleHalfH,
+                    time,
+                    clamp(particleActivity + morphGlow * 0.35, 0.0, 1.35),
+                    spec0,
+                    spec1,
+                    spec2,
+                    spec3,
+                    livePrimary,
+                    liveAccent,
+                    ambStr,
+                    prismDispGain
+                );
+                float particleClarityMask = mix(0.25 + 0.75 * glassClarity, 0.95, dropletWeight * 0.75);
+                glassBody += particleWave.rgb * particleClarityMask * 0.88;
+            }
+            float particleLum = particleWave.a;
+
+            // Crisp Silver-Chrome + Real-Time 3D Environment Cubemap, Dynamic Viewing-Angle Fresnel Rim & Specular Pass
+            float rimStroke = smoothstep(-2.4, -0.16, dist);
+            float bottomRimMask = smoothstep(-0.30, 0.74, sdfNormal.y);
+            float sideRimMask = abs(sdfNormal.x) * smoothstep(-0.35, 0.52, normP.y) * 0.58;
+
+            float3 worldN = normalize(float3(glassNormal.x, -glassNormal.y, glassNormal.z));
+            float viewTiltWeight = 0.34 + 0.12 * parallaxScale;
+            float3 viewVec = normalize(float3(-normP.x * 0.24 + safeTilt.x * viewTiltWeight, normP.y * 0.18 - safeTilt.y * viewTiltWeight, 1.0));
+            float3 reflDir = reflect(-viewVec, worldN);
+
+            float specGain = clamp(specularIntensity, 0.0, 2.5);
+            float envGain = clamp(envReflectionIntensity, 0.0, 2.5);
+            float envRoughness = clamp(frostBlurIntensity * 0.68 + expandedWeight * 0.12, 0.03, 0.90);
+
+            float3 envDome = sampleEnvCubemap(reflDir, envRoughness, livePrimary, liveAccent, ambStr);
+            float3 envBevel = sampleEnvCubemap(reflDir, envRoughness * 0.32, livePrimary, liveAccent, ambStr);
+
+            float ndv = clamp(dot(worldN, viewVec), 0.001, 1.0);
+            float edgeCauchyB = 0.0165 * effectiveDisp * (0.65 + 0.35 * (max(nCenter - 1.0, 0.08) / 0.46));
+            float nRedEdge = evalCauchyIor(nCenter, edgeCauchyB, 0.656);
+            float nBlueEdge = evalCauchyIor(nCenter, edgeCauchyB, 0.450);
+            float f0R = clamp(pow((nRedEdge - 1.0) / (nRedEdge + 1.0), 2.0), 0.020, 0.22);
+            float f0G = clamp(pow((nCenter - 1.0) / (nCenter + 1.0), 2.0), 0.025, 0.22);
+            float f0B = clamp(pow((nBlueEdge - 1.0) / (nBlueEdge + 1.0), 2.0), 0.025, 0.24);
+            float schlickPow = pow(max(1.0 - ndv, 0.0001), 5.0);
+            float3 f0Rgb = float3(f0R, f0G, f0B);
+            float3 schlickFresnelRgb = f0Rgb + (float3(1.0) - f0Rgb) * schlickPow;
+            float schlickFresnel = dot(schlickFresnelRgb, float3(0.299, 0.587, 0.114));
+
+            float viewHorizLen = length(viewVec.xy);
+            float2 viewHorizDir = (viewHorizLen > 0.001) ? (viewVec.xy / viewHorizLen) : float2(0.0, 0.0);
+            float bevelAlign = -dot(normalize(worldN.xy + float2(0.0001)), viewHorizDir) * clamp(viewHorizLen * 2.4, 0.0, 1.0);
+            float2 dynFresnelRim = evalDynamicFresnelRim(ndv, nCenter, dist, glassClarity, bevelAlign);
+
+            float bevelMetalMask = smoothstep(-5.8, -0.32, dist) * (0.40 + 0.60 * bottomRimMask + 0.42 * sideRimMask);
+            float anisoBrush = 0.86 + 0.14 * sin((normP.x * (-sdfNormal.y) + normP.y * sdfNormal.x) * 26.0);
+
+            float3 lightKeyDir = normalize(float3(-0.44 + sin(time * 0.42) * 0.18 + safeTilt.x * 0.45, 0.72 - safeTilt.y * 0.38, 0.54));
+            float3 lightRimDir = normalize(float3(0.56 + cos(time * 0.48) * 0.16 - safeTilt.x * 0.35, -0.44 - safeTilt.y * 0.30, 0.68));
+            float3 halfKey = normalize(lightKeyDir + viewVec);
+            float3 halfRim = normalize(lightRimDir + viewVec);
+
+            float sharpExp = mix(116.0, 14.0, envRoughness);
+            float broadExp = mix(22.0, 5.0, envRoughness);
+            float ndhKey = max(dot(worldN, halfKey), 0.0001);
+            float ndhRim = max(dot(worldN, halfRim), 0.0001);
+            float specKey = pow(ndhKey, sharpExp) * (1.0 - envRoughness * 0.45) * 1.10 + pow(ndhKey, broadExp) * 0.22;
+            float specRim = pow(ndhRim, sharpExp * 0.80) * (1.0 - envRoughness * 0.40) * 0.82 + pow(ndhRim, broadExp) * 0.16;
+
+            float3 iridShift = float3(
+                0.96 + 0.08 * sin((1.0 - ndv) * 6.0),
+                0.97 + 0.06 * sin((1.0 - ndv) * 6.0 + 2.1),
+                1.00 + 0.08 * sin((1.0 - ndv) * 6.0 + 4.2)
+            );
+            float bevelCrystalMask = clamp(0.16 + 0.84 * glassClarity, 0.16, 1.0);
+            float3 cubemapGlass = envDome * (schlickFresnelRgb * 0.48 * envGain * glassClarity) * mix(float3(1.0), iridShift, clamp(dispScale * 0.35, 0.0, 0.65));
+            float3 cubemapMetal = envBevel * (bevelMetalMask * bevelCrystalMask * (0.44 + 0.56 * schlickFresnelRgb) * envGain * anisoBrush);
+            float specInteriorWeight = 0.06 + 0.72 * glassClarity;
+            float3 specularLight = (
+                float3(1.00, 0.98, 0.95) * specKey +
+                mix(float3(0.76, 0.93, 1.00), liveAccent, 0.35 * ambStr) * specRim
+            ) * (0.24 * specInteriorWeight + 0.78 * schlickFresnel * bevelCrystalMask + 0.92 * bevelMetalMask * bevelCrystalMask) * specGain;
+
+            float3 silverRim = mix(
+                float3(0.98, 0.96, 0.94),
+                float3(0.86, 0.94, 1.0),
+                smoothstep(-0.4, 0.6, sdfNormal.y)
+            );
+            float3 ambientRim = mix(livePrimary, liveAccent, 0.50 + 0.50 * sin(time * 0.68 + normP.x * 2.2));
+            float3 rimTint = mix(silverRim, mix(silverRim, ambientRim, 0.65), 0.38 * ambStr);
+            float topRimWeight = mix(0.12, 0.07, expandedWeight);
+            float rimSweepPhase = atan(normP.y, normP.x) - time * (1.6 + activeEnergy * 2.2 + morphGlow * 3.2);
+            float bevelTravelGlint = pow(max(0.5 + 0.5 * cos(rimSweepPhase), 0.0001), 6.0) *
+                (0.14 + 0.34 * activeEnergy + 0.42 * morphGlow) * bevelCrystalMask;
+            float outerFresnelBoost = dynFresnelRim.x * (0.28 + 0.72 * bottomRimMask + sideRimMask * 0.65);
+            float innerDepthBoost = dynFresnelRim.y * (0.28 + 0.72 * bottomRimMask);
+            float rimGain = rimStroke * (topRimWeight + 0.86 * bottomRimMask + sideRimMask * (0.35 + 0.65 * glassClarity) + bevelTravelGlint) +
+                            (outerFresnelBoost * 0.78 + innerDepthBoost * 0.52) * clamp(0.45 + 0.55 * specGain, 0.45, 1.45);
+            float edgeDispSplit = clamp(dispScale * 0.12, 0.0, 0.38) * rimStroke * (1.0 - ndv) * bevelCrystalMask;
+            float3 chromaticRimEdge = float3(
+                1.0 + edgeDispSplit * (0.75 - sdfNormal.x * 0.55),
+                1.0 - edgeDispSplit * 0.18,
+                1.0 + edgeDispSplit * (0.95 + sdfNormal.x * 0.55)
+            );
+            float3 rippleCaustic = mix(float3(0.86, 0.96, 1.0), dynamicAmbient, 0.45 * ambStr) * (rippleGlint * 0.34);
+
+            float3 litBody = mix(glassBody, glassBody * (0.94 + envDome * 0.18), clamp(envGain * 0.30 * glassClarity, 0.0, 0.35));
+            float3 finalColor = litBody + cubemapGlass + cubemapMetal + specularLight + rimTint * chromaticRimEdge * rimGain * 0.84 + rippleCaustic + float3(oledDither(fragCoord));
+            finalColor = clamp(finalColor, 0.0, 1.0);
+
+            // Live transparent lower crystal glass lens when no captured backdrop is bound
+            float prismLum = clamp((gAmber + gWhite + gCyan + gCobalt) * flareVis, 0.0, 1.0);
+            float cubemapLum = clamp((schlickFresnel * 0.55 * envGain * glassClarity) + (specKey + specRim) * 0.40 * specGain * bevelCrystalMask, 0.0, 0.85);
+            float bodyAlpha = 1.0;
+            if (hasBackdrop < 0.5) {
+                float liveSeeThrough = smoothstep(0.18, 0.52, normP.y) * (1.0 - expandedWeight * 0.22);
+                float featureVisibility = clamp(prismLum * 0.95 + waveLum * 0.90 + particleLum * 0.92 + rimGain * 0.95 + cubemapLum * 0.82 + rippleGlint * 0.32 + 0.16, 0.16, 1.0);
+                bodyAlpha = mix(1.0, featureVisibility, liveSeeThrough);
+            }
+
+            // Seamless subpixel boundary AA blending into exterior shadow/caustic halo (zero seam!)
+            float edgeFactor = 1.0 - smoothstep(-1.0, 1.0, dist);
+            float bodyOutAlpha = edgeFactor * bodyAlpha;
+            if (dist > -1.0) {
+                float extDist = max(dist, 0.0);
+                float causticHalo = exp(-extDist * 0.055) * belowMask *
+                    (0.38 * dropletWeight + 0.15 * askBarWeight + 0.25 * activeEnergy + 0.18 * morphGlow);
+                float3 causticTint = mix(float3(0.74, 0.90, 1.0), dynamicAmbient, 0.62 * ambStr);
+                float3 causticCore = mix(causticTint, float3(1.0, 0.98, 0.95), exp(-extDist * 0.12));
+                float shadowAlpha = exp(-extDist * 0.068) * mix(0.26, 0.42, clamp(stageProgress, 0.0, 1.0)) * (1.0 - belowMask * 0.78);
+                float extAlpha = clamp(causticHalo + shadowAlpha, 0.0, 0.88);
+                float3 extRgb = min(causticCore * causticHalo, float3(extAlpha));
+                float3 blendedRgb = mix(extRgb, finalColor * bodyAlpha, edgeFactor);
+                float blendedAlpha = mix(extAlpha, bodyAlpha, edgeFactor);
+                return half4(half3(clamp(blendedRgb, 0.0, blendedAlpha)), half(blendedAlpha));
+            }
+            return half4(half3(finalColor * bodyOutAlpha), half(bodyOutAlpha));
+        }
+    """
+
+    /**
+     * Exact Copy-Pasted Reference Photo Wave Animator AGSL Shader.
+     */
+    const val PHOTO_WAVE_AGSL: String = """
+        uniform shader photo;
+        uniform float2 resolution;
+        uniform float4 photoRect;
+        uniform float time;
+        uniform float audioLevel;
+        uniform float opacity;
+        uniform float3 ambientPrimary;
+        uniform float3 ambientAccent;
+        uniform float refractionIndex;
+        uniform float dispersionIntensity;
+        uniform float frostBlurIntensity;
+        uniform float gaussianScatter;
+        uniform float specularIntensity;
+        uniform float envReflectionIntensity;
+        uniform float2 envTilt;
+        uniform float parallaxDepth;
+        uniform float refractionIntensity;
+        uniform float audioRefractionMultiplier;
+        uniform float4 ripple0;
+        uniform float4 ripple1;
+        uniform float4 spec0;
+        uniform float4 spec1;
+        uniform float4 spec2;
+        uniform float4 spec3;
+
+        float photoDither(float2 fragCoord) {
+            float n = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715))));
+            return (n - 0.5) / 255.0;
+        }
+
+        float3 evalPhoto(float2 uvPoint, float2 rectOrigin, float2 rectSize) {
+            float2 px = clamp(rectOrigin + clamp(uvPoint, float2(0.001), float2(0.999)) * rectSize, float2(0.5), resolution - float2(0.5));
+            return float3(photo.eval(px).rgb);
+        }
+
+        float evalPhotoCauchyIor(float nD, float cauchyB, float lambdaUm) {
+            float invSqDelta = (1.0 / max(lambdaUm * lambdaUm, 0.05)) - 2.89660;
+            return clamp(nD + cauchyB * invSqDelta, 1.00, 2.65);
+        }
+
+        float2 evalPhotoFresnelRim(
+            float ndv,
+            float ior,
+            float dropR,
+            float lowerCrystalMask,
+            float bevelAlign
+        ) {
+            float c = clamp(ndv, 0.001, 1.0);
+            float f0 = clamp(pow((ior - 1.0) / (ior + 1.0), 2.0), 0.020, 0.24);
+            float schlick = f0 + (1.0 - f0) * pow(max(1.0 - c, 0.0001), 5.0);
+            float sinTheta = sqrt(max(1.0 - c * c, 0.0));
+            float innerDepthF = smoothstep(0.35, 1.00, sinTheta * (ior / 1.46));
+
+            float outerBand = smoothstep(0.78, 0.96, dropR) * (1.0 - smoothstep(0.96, 1.03, dropR));
+            float innerBand = smoothstep(0.56, 0.84, dropR) * (1.0 - smoothstep(0.84, 0.97, dropR)) * lowerCrystalMask;
+            float angleSweep = 0.62 + 0.38 * clamp(bevelAlign, -0.35, 1.0);
+
+            return float2(
+                schlick * outerBand * angleSweep,
+                innerDepthF * innerBand * angleSweep
+            );
+        }
+
+        float2 photoHash21(float2 p) {
+            float3 p3 = fract(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.xx + p3.yz) * p3.zy);
+        }
+
+        float samplePhotoSpectrumBand(float u, float4 s0, float4 s1, float4 s2, float4 s3) {
+            float idx = clamp(u, 0.0, 1.0) * 15.0;
+            float4 w0 = max(1.0 - abs(float4(0.0, 1.0, 2.0, 3.0) - idx), 0.0);
+            float4 w1 = max(1.0 - abs(float4(4.0, 5.0, 6.0, 7.0) - idx), 0.0);
+            float4 w2 = max(1.0 - abs(float4(8.0, 9.0, 10.0, 11.0) - idx), 0.0);
+            float4 w3 = max(1.0 - abs(float4(12.0, 13.0, 14.0, 15.0) - idx), 0.0);
+            return dot(s0, w0) + dot(s1, w1) + dot(s2, w2) + dot(s3, w3);
+        }
+
+        float3 evalPhotoParticleField(
+            float2 dp,
+            float dropR,
+            float t,
+            float activity,
+            float4 s0,
+            float4 s1,
+            float4 s2,
+            float4 s3,
+            float3 tint
+        ) {
+            float dropInside = 1.0 - smoothstep(0.86, 1.02, dropR);
+            float bandEnv = smoothstep(-0.28, 0.08, dp.y) * (1.0 - smoothstep(0.55, 0.92, dp.y)) * dropInside;
+            if (bandEnv <= 0.005) {
+                return float3(0.0);
+            }
+            float uDir = clamp(dp.x * 0.48 + 0.50, 0.0, 1.0);
+            float uFreq = mix(uDir, clamp(abs(dp.x) * 0.92, 0.0, 1.0), 0.20);
+            float bandAmp = samplePhotoSpectrumBand(uFreq, s0, s1, s2, s3);
+
+            float yRel = (dp.y - 0.22) / 0.42;
+            float waveAmp = (0.06 + bandAmp * 0.40 + activity * 0.14) * smoothstep(0.96, 0.55, abs(dp.x));
+            float waveY = sin(dp.x * (7.5 + uFreq * 10.0) - t * (3.1 + uFreq * 2.6)) * waveAmp;
+            float dSpine = abs(yRel - waveY);
+            float spine = exp(-dSpine / 0.052) * (0.24 + bandAmp * 0.90) + exp(-dSpine / 0.16) * (0.12 + bandAmp * 0.36);
+
+            float3 cSpec = (uFreq < 0.5)
+                ? mix(float3(1.00, 0.62, 0.22), float3(0.28, 0.92, 1.00), uFreq * 2.0)
+                : mix(float3(0.28, 0.92, 1.00), float3(0.95, 0.44, 0.88), (uFreq - 0.5) * 2.0);
+            float3 colWave = mix(cSpec, tint, 0.22);
+
+            float3 pAccum = colWave * spine * 0.52;
+            for (int layer = 0; layer < 2; layer++) {
+                float fl = float(layer);
+                float cols = 16.0 + fl * 10.0;
+                float rows = 2.0 + fl;
+                float2 gUv = float2(dp.x * cols * 0.5 + cols * 0.5, (yRel + 0.80) * 0.55 * rows);
+                float2 cid = floor(gUv);
+                float2 cloc = fract(gUv) - float2(0.5);
+                for (int ox = -1; ox <= 1; ox++) {
+                    float2 nid = cid + float2(float(ox), 0.0);
+                    float cellU = clamp((nid.x + 0.5) / cols, 0.0, 1.0);
+                    float cellBand = samplePhotoSpectrumBand(mix(cellU, abs(cellU * 2.0 - 1.0), 0.20), s0, s1, s2, s3);
+                    if (cellBand + activity * 0.25 <= 0.02) {
+                        continue;
+                    }
+                    float2 rnd = photoHash21(nid + float2(fl * 13.7, fl * 7.3));
+                    float2 jit = float2(
+                        (rnd.x - 0.5) * 0.54 + sin(t * (2.0 + rnd.x * 2.6) + rnd.y * 6.283) * 0.15,
+                        (rnd.y - 0.5) * 0.50 + cos(t * (1.8 + rnd.y * 2.2) + rnd.x * 6.283) * (0.14 + cellBand * 0.34)
+                    );
+                    float2 diff = cloc - float2(float(ox), 0.0) - jit;
+                    float distSq = dot(diff, diff);
+                    if (distSq >= 0.42) {
+                        continue;
+                    }
+                    float pRad = 0.082 + cellBand * 0.13 + activity * 0.04;
+                    float spark = exp(-distSq / max(pRad * pRad, 0.004));
+                    float3 pTint = mix(float3(0.28, 0.92, 1.00), float3(1.00, 0.48, 0.82), cellU);
+                    pAccum += mix(pTint, float3(1.0), 0.45) * spark * (0.20 + cellBand * 1.10) * (1.0 - fl * 0.25);
+                }
+            }
+            return pAccum * bandEnv * (0.12 + activity * 0.92);
+        }
+
+        float4 evalPhotoTouchRipple(float2 fragCoord, float4 rp, float2 res) {
+            if (rp.w <= 0.005 || rp.z <= 0.0 || rp.z >= 1.0) {
+                return float4(0.0);
+            }
+            float2 delta = fragCoord - rp.xy;
+            float dist = length(delta);
+            float2 dir = (dist > 0.5) ? (delta / dist) : float2(0.0, 0.0);
+            float maxR = max(max(res.x, res.y) * 0.88, 360.0);
+            float waveR = rp.z * maxR;
+            float band = max(28.0, min(res.x, res.y) * 0.14);
+            float d = (dist - waveR) / band;
+            float env = exp(-(d * d) * 1.85) * (1.0 - smoothstep(0.52, 1.0, rp.z)) * rp.w;
+            float slope = cos(d * 4.4) * env;
+            float ca = abs(sin(d * 4.4)) * env;
+            float glint = pow(max(sin(d * 4.4 + 0.55), 0.0), 2.6) * env;
+            return float4(dir.x * slope * 26.0, dir.y * slope * 26.0, ca, glint);
+        }
+
+        float3 samplePhotoEnvCubemap(float3 dir, float roughness, float3 ambPrimary, float3 ambAccent) {
+            float3 d = normalize(dir);
+            float3 ad = abs(d);
+            float rough = clamp(roughness, 0.02, 0.95);
+            float blurW = mix(0.032, 0.38, rough);
+            float hdrDamp = 1.0 - rough * 0.50;
+
+            float2 faceUv;
+            float faceTag = 0.0;
+            if (ad.y >= ad.x && ad.y >= ad.z) {
+                faceUv = d.xz / max(ad.y, 0.0001);
+                faceTag = (d.y >= 0.0) ? 1.0 : -1.0;
+            } else {
+                faceUv = float2((ad.x >= ad.z ? d.z : d.x) / max(max(ad.x, ad.z), 0.0001), d.y / max(max(ad.x, ad.z), 0.0001));
+                faceTag = 0.0;
+            }
+
+            float elev = clamp(d.y, -1.0, 1.0);
+            float3 skyCol = mix(float3(0.24, 0.32, 0.44), ambAccent * 0.55 + float3(0.20), 0.45);
+            float3 floorCol = mix(float3(0.03, 0.035, 0.05), ambPrimary * 0.16, 0.40);
+            float3 envCol = mix(floorCol, skyCol, smoothstep(-blurW, blurW, elev));
+
+            float horizonBand = exp(-abs(elev) / mix(0.05, 0.22, rough)) * hdrDamp;
+            envCol += mix(float3(0.94, 0.97, 1.0), ambAccent, 0.22) * horizonBand * 0.65;
+
+            if (faceTag > 0.5) {
+                float strip1 = exp(-pow(abs(abs(faceUv.x) - 0.36) / mix(0.11, 0.34, rough), 2.0));
+                float stripLen = smoothstep(0.95 + blurW, 0.55 - blurW * 0.4, abs(faceUv.y));
+                envCol += float3(1.16, 1.12, 1.05) * strip1 * stripLen * hdrDamp;
+            } else if (faceTag == 0.0) {
+                float sideStrip = exp(-pow(abs(abs(faceUv.x) - 0.42) / mix(0.12, 0.36, rough), 2.0));
+                envCol += mix(float3(0.80, 0.92, 1.0), ambAccent, 0.35) * sideStrip * smoothstep(-0.2, 0.7, faceUv.y) * 0.46 * hdrDamp;
+            }
+            return clamp(envCol, 0.0, 1.6);
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 safePhotoSize = max(photoRect.zw, float2(1.0));
+            float2 uv = (fragCoord - photoRect.xy) / safePhotoSize;
+
+            float2 dropCenter = float2(0.500, 0.366);
+            float2 dropRadii = float2(0.141, 0.183);
+            float2 dp = (uv - dropCenter) / dropRadii;
+            float dropR = length(dp);
+
+            float waveBandMask = smoothstep(-0.34, -0.10, dp.y) * (1.0 - smoothstep(0.14, 0.36, dp.y));
+            float radialMask = smoothstep(1.0, 0.72, dropR);
+            float refrScale = clamp(refractionIntensity, 0.0, 2.5);
+            float audioRefrGain = clamp(audioRefractionMultiplier, 0.0, 2.5);
+            float audioRefrEnergy = clamp(audioLevel * audioRefrGain, 0.0, 1.85);
+            float energy = clamp(0.45 + audioRefrEnergy * 0.95, 0.45, 1.75);
+
+            float bendGain = clamp(((refractionIndex - 1.0) / 0.46) * refrScale, 0.0, 3.2);
+            float dispScale = clamp(dispersionIntensity, 0.0, 3.5);
+            float lensWarp = ((bendGain - 1.0) * 0.032 * refrScale + (refrScale - 1.0) * 0.016 + audioRefrEnergy * 0.018 * refrScale) *
+                smoothstep(1.02, 0.18, dropR) * (1.0 - smoothstep(1.0, 1.06, dropR));
+            float2 warpDelta = dp * lensWarp * dropRadii;
+
+            float rippleX = (sin(dp.x * 5.4 - time * 2.2) * 0.0044 + cos(dp.y * 9.0 + time * 1.9) * 0.0022) * waveBandMask * radialMask * energy;
+            float rippleY = (sin(dp.x * 4.8 - time * 2.5) * 0.0115 + cos(dp.x * 7.6 + time * 1.8) * 0.0068) * waveBandMask * radialMask * energy;
+
+            float rimMask = smoothstep(0.78, 0.95, dropR) * (1.0 - smoothstep(0.95, 1.03, dropR)) * smoothstep(-0.1, 0.55, dp.y);
+            float rimShift = sin(atan(dp.y, dp.x) * 4.0 - time * 2.0) * 0.0018 * rimMask * energy;
+
+            float2 safeTilt = clamp(envTilt, float2(-1.0), float2(1.0));
+            float parallaxScale = clamp(parallaxDepth, 0.0, 2.5);
+            float2 parallaxUvShift = float2(-safeTilt.x, safeTilt.y) *
+                (16.0 * parallaxScale * (0.65 + 0.35 * bendGain) * smoothstep(1.04, 0.25, dropR)) / safePhotoSize;
+
+            float4 touchRp = evalPhotoTouchRipple(fragCoord, ripple0, resolution) +
+                             evalPhotoTouchRipple(fragCoord, ripple1, resolution);
+            float2 touchUvShift = (touchRp.xy * (0.72 + 0.35 * bendGain)) / safePhotoSize;
+            float touchCa = clamp(touchRp.z, 0.0, 1.5);
+            float touchGlint = clamp(touchRp.w, 0.0, 1.2);
+
+            float2 sampleUv = clamp(uv + warpDelta + float2(rippleX + rimShift, rippleY) + touchUvShift + parallaxUvShift, float2(0.001), float2(0.999));
+            float nCenter = clamp(refractionIndex, 1.0, 2.4);
+            float effectiveDisp = dispScale + touchCa * 0.95;
+            float3 baseColor;
+            if ((dropR > 1.06 || effectiveDisp < 0.025) && touchCa < 0.015) {
+                baseColor = evalPhoto(sampleUv, photoRect.xy, safePhotoSize);
+            } else {
+                float edgeMask = (dropR <= 1.06)
+                    ? smoothstep(1.05, 0.30, dropR) * (0.28 + 1.45 * smoothstep(0.45, 0.96, dropR) * (1.0 - smoothstep(0.96, 1.05, dropR)))
+                    : 0.0;
+                float iorScaling = 0.65 + 0.35 * (max(nCenter - 1.0, 0.08) / 0.46);
+                float cauchyB = 0.0165 * effectiveDisp * iorScaling;
+                float2 radialDir = (dropR > 0.001) ? (dp / dropR) : float2(0.0);
+                float2 domeCaVec = radialDir * dropRadii * (0.0115 * edgeMask);
+                float2 touchDir = (length(touchRp.xy) > 0.01) ? normalize(touchRp.xy) : float2(0.707, 0.707);
+                float2 rippleCaVec = (touchDir * touchCa * 9.5) / safePhotoSize;
+
+                float n0 = evalPhotoCauchyIor(nCenter, cauchyB, 0.656);
+                float n1 = evalPhotoCauchyIor(nCenter, cauchyB, 0.610);
+                float n2 = evalPhotoCauchyIor(nCenter, cauchyB, 0.570);
+                float n3 = evalPhotoCauchyIor(nCenter, cauchyB, 0.532);
+                float n4 = evalPhotoCauchyIor(nCenter, cauchyB, 0.486);
+                float n5 = evalPhotoCauchyIor(nCenter, cauchyB, 0.450);
+                float n6 = evalPhotoCauchyIor(nCenter, cauchyB, 0.415);
+
+                float2 dispDeltaVec = domeCaVec + rippleCaVec;
+                // Normalized Cauchy wavelength deflection relative to helium d-line (negative for red, positive for blue/violet)
+                float d0 = clamp((n0 - nCenter) * 18.0, -1.5, 2.5);
+                float d1 = clamp((n1 - nCenter) * 18.0, -1.5, 2.5);
+                float d2 = clamp((n2 - nCenter) * 18.0, -1.5, 2.5);
+                float d3 = clamp((n3 - nCenter) * 18.0, -1.5, 2.5);
+                float d4 = clamp((n4 - nCenter) * 18.0, -1.5, 2.5);
+                float d5 = clamp((n5 - nCenter) * 18.0, -1.5, 2.5);
+                float d6 = clamp((n6 - nCenter) * 18.0, -1.5, 2.5);
+
+                float3 p0 = evalPhoto(sampleUv + dispDeltaVec * d0, photoRect.xy, safePhotoSize);
+                float3 p1 = evalPhoto(sampleUv + dispDeltaVec * d1, photoRect.xy, safePhotoSize);
+                float3 p2 = evalPhoto(sampleUv + dispDeltaVec * d2, photoRect.xy, safePhotoSize);
+                float3 p3 = evalPhoto(sampleUv + dispDeltaVec * d3, photoRect.xy, safePhotoSize);
+                float3 p4 = evalPhoto(sampleUv + dispDeltaVec * d4, photoRect.xy, safePhotoSize);
+                float3 p5 = evalPhoto(sampleUv + dispDeltaVec * d5, photoRect.xy, safePhotoSize);
+                float3 p6 = evalPhoto(sampleUv + dispDeltaVec * d6, photoRect.xy, safePhotoSize);
+
+                float rCh = p0.r * 0.42 + p1.r * 0.38 + p2.r * 0.16 + p6.r * 0.04;
+                float gCh = p1.g * 0.14 + p2.g * 0.30 + p3.g * 0.36 + p4.g * 0.16 + p5.g * 0.04;
+                float bCh = p3.b * 0.06 + p4.b * 0.26 + p5.b * 0.40 + p6.b * 0.28;
+                baseColor = float3(rCh, gCh, bCh);
+            }
+
+            float frostInput = clamp(frostBlurIntensity, 0.0, 1.0);
+            float scatterPx = clamp(gaussianScatter, 0.0, 24.0);
+            float lowerGlassMask = smoothstep(1.02, 0.78, dropR) * smoothstep(-0.08, 0.26, dp.y);
+            float photoFrostFactor = clamp(lowerGlassMask * frostInput * 0.85, 0.0, 0.85) * smoothstep(0.0, 0.06, frostInput);
+            if (photoFrostFactor > 0.01) {
+                float effectiveSigma = scatterPx * (0.45 + 0.85 * frostInput);
+                if (effectiveSigma > 0.15) {
+                    float angle = fract(52.9829189 * fract(dot(fragCoord, float2(0.06711056, 0.00583715)))) * 1.570796;
+                    float2 uvStep = float2(effectiveSigma / safePhotoSize.x, effectiveSigma / safePhotoSize.y);
+                    float cA = cos(angle);
+                    float sA = sin(angle);
+                    float3 blurCol = baseColor * 0.28 +
+                        evalPhoto(sampleUv + float2(cA, sA) * uvStep, photoRect.xy, safePhotoSize) * 0.18 +
+                        evalPhoto(sampleUv - float2(cA, sA) * uvStep, photoRect.xy, safePhotoSize) * 0.18 +
+                        evalPhoto(sampleUv + float2(-sA, cA) * uvStep, photoRect.xy, safePhotoSize) * 0.18 +
+                        evalPhoto(sampleUv - float2(-sA, cA) * uvStep, photoRect.xy, safePhotoSize) * 0.18;
+                    baseColor = mix(baseColor, blurCol + float3(0.018, 0.020, 0.026) * photoFrostFactor, photoFrostFactor);
+                }
+            }
+
+            // Real-time ambient tint sampled smoothly around the droplet edges
+            float3 wallSampleL = float3(photo.eval(clamp(photoRect.xy + float2(0.28, 0.40) * safePhotoSize, float2(0.5), resolution - float2(0.5))).rgb);
+            float3 wallSampleR = float3(photo.eval(clamp(photoRect.xy + float2(0.72, 0.40) * safePhotoSize, float2(0.5), resolution - float2(0.5))).rgb);
+            float3 liveWallpaperTint = mix((wallSampleL + wallSampleR) * 0.5, mix(ambientPrimary, ambientAccent, 0.5 + 0.5 * sin(time * 0.55 + dp.x)), 0.45);
+
+            float2 dpWave = dp - safeTilt * float2(0.11, -0.07) * parallaxScale;
+            float bandEnv = smoothstep(0.98, 0.15, abs(dp.x)) * waveBandMask * radialMask;
+            float arcCenter = -0.02 + 0.13 * (dpWave.x * dpWave.x);
+
+            float yAmber  = arcCenter - 0.046 + sin(dpWave.x * 4.6 - time * 2.4) * (0.032 * energy) + cos(dpWave.x * 7.2 + time * 1.7) * (0.009 * energy);
+            float yWhite  = arcCenter         + cos(dpWave.x * 5.8 + time * 2.0) * (0.026 * energy) + sin(dpWave.x * 8.4 - time * 1.9) * (0.008 * energy);
+            float yCyan   = arcCenter + 0.048 + sin(dpWave.x * 5.2 - time * 2.7 + 1.4) * (0.034 * energy) + cos(dpWave.x * 7.8 + time * 2.1) * (0.009 * energy);
+            float yCobalt = arcCenter + 0.096 + cos(dpWave.x * 4.2 + time * 2.1 + 2.6) * (0.028 * energy) + sin(dpWave.x * 6.6 - time * 1.6) * (0.008 * energy);
+
+            float gAmber  = exp(-abs(dpWave.y - yAmber)  / 0.036) * bandEnv;
+            float gWhite  = exp(-abs(dpWave.y - yWhite)  / 0.026) * bandEnv;
+            float gWhiteCore = exp(-abs(dpWave.y - yWhite) / 0.012) * bandEnv;
+            float gCyan   = exp(-abs(dpWave.y - yCyan)   / 0.038) * bandEnv;
+            float gCobalt = exp(-abs(dpWave.y - yCobalt) / 0.042) * bandEnv;
+
+            float sweep = 0.72 + 0.28 * sin(dpWave.x * 3.8 - time * 2.8);
+            float waveDispGain = 0.28 + 0.72 * clamp(dispScale, 0.0, 2.2);
+            float3 animatedWaves = ((float3(1.00, 0.60, 0.20) * gAmber  * 0.38) +
+                                    (float3(1.00, 0.99, 0.97) * (gWhite * 0.42 + gWhiteCore * 0.30)) +
+                                    (float3(0.26, 0.86, 1.00) * gCyan   * 0.40) +
+                                    (float3(0.22, 0.48, 1.00) * gCobalt * 0.32)) * waveDispGain;
+
+            float rimGlint = pow(max(0.5 + 0.5 * sin(dp.x * 3.0 - time * 2.4), 0.0001), 4.0) * rimMask * (0.42 + 0.38 * audioLevel);
+            float3 dynamicRimColor = mix(float3(0.95, 0.98, 1.0), liveWallpaperTint, 0.46);
+
+            // Real-Time 3D Cubemap & Specular Pass on the Droplet Dome & Metallic Rim
+            float domeMask = smoothstep(1.03, 0.88, dropR);
+            float2 domeNxy = dp * smoothstep(0.25, 0.98, dropR) * 0.84 + touchRp.xy * 0.012;
+            float domeNz = sqrt(max(1.0 - dot(domeNxy, domeNxy), 0.08));
+            float3 worldN = normalize(float3(domeNxy.x, -domeNxy.y, domeNz));
+            float viewTiltWeight = 0.34 + 0.12 * parallaxScale;
+            float3 viewVec = normalize(float3(-dp.x * 0.22 + safeTilt.x * viewTiltWeight, dp.y * 0.18 - safeTilt.y * viewTiltWeight, 1.0));
+            float3 reflDir = reflect(-viewVec, worldN);
+
+            float specGain = clamp(specularIntensity, 0.0, 2.5);
+            float envGain = clamp(envReflectionIntensity, 0.0, 2.5);
+            float envRoughness = clamp(frostBlurIntensity * 0.65, 0.04, 0.88);
+            float3 envCol = samplePhotoEnvCubemap(reflDir, envRoughness, ambientPrimary, ambientAccent);
+
+            float ndv = clamp(dot(worldN, viewVec), 0.001, 1.0);
+            float f0Glass = clamp(pow((refractionIndex - 1.0) / (refractionIndex + 1.0), 2.0), 0.025, 0.18);
+            float schlickFresnel = f0Glass + (1.0 - f0Glass) * pow(max(1.0 - ndv, 0.0001), 5.0);
+
+            float3 lightKeyDir = normalize(float3(-0.44 + sin(time * 0.42) * 0.18 + safeTilt.x * 0.45, 0.72 - safeTilt.y * 0.38, 0.54));
+            float3 lightRimDir = normalize(float3(0.56 + cos(time * 0.48) * 0.16 - safeTilt.x * 0.35, -0.44 - safeTilt.y * 0.30, 0.68));
+            float3 halfKey = normalize(lightKeyDir + viewVec);
+            float3 halfRim = normalize(lightRimDir + viewVec);
+            float sharpExp = mix(112.0, 14.0, envRoughness);
+            float specKey = pow(max(dot(worldN, halfKey), 0.0001), sharpExp) * (1.0 - envRoughness * 0.45);
+            float specRim = pow(max(dot(worldN, halfRim), 0.0001), sharpExp * 0.82) * (1.0 - envRoughness * 0.40);
+
+            float lowerCrystalMask = smoothstep(-0.22, 0.35, dp.y);
+            float viewHorizLen = length(viewVec.xy);
+            float2 viewHorizDir = (viewHorizLen > 0.001) ? (viewVec.xy / viewHorizLen) : float2(0.0, 0.0);
+            float bevelAlign = -dot(normalize(worldN.xy + float2(0.0001)), viewHorizDir) * clamp(viewHorizLen * 2.4, 0.0, 1.0);
+            float2 photoDynRim = evalPhotoFresnelRim(ndv, nCenter, dropR, lowerCrystalMask, bevelAlign);
+
+            float3 envOverlay = envCol * domeMask * (schlickFresnel * 0.46 * lowerCrystalMask + rimMask * 0.44) * envGain;
+            float3 specOverlay = (
+                float3(1.00, 0.98, 0.95) * specKey * 0.95 +
+                mix(float3(0.76, 0.93, 1.00), liveWallpaperTint, 0.35) * specRim * 0.75
+            ) * domeMask * (0.20 * lowerCrystalMask + 0.72 * schlickFresnel * lowerCrystalMask + 0.92 * rimMask) * specGain;
+
+            float3 photoFresnelRimCol = mix(float3(0.92, 0.96, 1.00), liveWallpaperTint, 0.35) *
+                (photoDynRim.x * (0.25 + 0.75 * lowerCrystalMask) * 0.62 + photoDynRim.y * 0.42) *
+                clamp(0.45 + 0.55 * specGain, 0.45, 1.45);
+
+            float avgPhotoSpec = dot(spec0 + spec1 + spec2 + spec3, float4(0.0625));
+            float photoParticleActivity = clamp(max(audioLevel * 0.95, avgPhotoSpec * 1.75) * (0.20 + 0.80 * audioRefrGain), 0.0, 1.40);
+            float3 photoParticles = float3(0.0);
+            if (photoParticleActivity > 0.015) {
+                photoParticles = evalPhotoParticleField(
+                    dp,
+                    dropR,
+                    time,
+                    photoParticleActivity,
+                    spec0,
+                    spec1,
+                    spec2,
+                    spec3,
+                    liveWallpaperTint
+                );
+            }
+
+            float3 touchGlintCol = mix(float3(0.88, 0.97, 1.0), liveWallpaperTint, 0.42) * (touchGlint * 0.28);
+            float3 outRgb = clamp(baseColor + animatedWaves * sweep * (0.75 + 0.55 * audioRefrEnergy) + photoParticles + dynamicRimColor * rimGlint + envOverlay + specOverlay + photoFresnelRimCol + touchGlintCol + float3(photoDither(fragCoord)), 0.0, 1.0);
+            float a = clamp(opacity, 0.0, 1.0);
+            return half4(half3(outRgb * a), half(a));
+        }
+    """
+
+    @Volatile
+    private var sharedRefBitmap: Bitmap? = null
+
+    fun peekSharedRefPhoto(): Bitmap? =
+        sharedRefBitmap?.takeIf { !it.isRecycled }
+
+    fun getOrLoadSharedRefPhoto(context: Context): Bitmap? {
+        val existing = sharedRefBitmap
+        if (existing != null && !existing.isRecycled) return existing
+        return synchronized(this) {
+            val cached = sharedRefBitmap
+            if (cached != null && !cached.isRecycled) {
+                cached
+            } else {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeResource(context.resources, R.drawable.ref_liquid_glass_lockscreen, boundsOpts)
+                var sample = 1
+                while (boundsOpts.outWidth / sample > 1280) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inScaled = false
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeResource(context.resources, R.drawable.ref_liquid_glass_lockscreen, decodeOpts)
+                    ?.also { sharedRefBitmap = it }
+            }
+        }
+    }
+
+    class Controller {
+        val runtimeShader: RuntimeShader = RuntimeShader(AGSL_SOURCE)
+
+        private val fallbackBitmap: Bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.rgb(42, 34, 28))
+        }
+        private val fallbackShader: BitmapShader =
+            BitmapShader(fallbackBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+
+        private var refBitmap: Bitmap? = peekSharedRefPhoto()
+        private var refShader: BitmapShader = if (refBitmap != null && refBitmap?.isRecycled == false) {
+            BitmapShader(refBitmap!!, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        } else {
+            fallbackShader
+        }
+
+        private var lastBoundBitmap: Bitmap? = null
+        private var activeBackdropShader: BitmapShader = fallbackShader
+        private val shaderMatrix = Matrix()
+
+        init {
+            runtimeShader.setInputShader("backdrop", fallbackShader)
+            bindRefPhoto(refBitmap)
+            runtimeShader.setFloatUniform("hasBackdrop", 0f)
+            runtimeShader.setFloatUniform("morphEnergy", 0f)
+            runtimeShader.setFloatUniform("voiceEnergy", 0f)
+            runtimeShader.setFloatUniform("ambientPrimary", 0.85f, 0.69f, 0.51f)
+            runtimeShader.setFloatUniform("ambientAccent", 0.24f, 0.89f, 1.00f)
+            runtimeShader.setFloatUniform("ambientStrength", 0.88f)
+            runtimeShader.setFloatUniform("refractionIndex", 1.46f)
+            runtimeShader.setFloatUniform("dispersionIntensity", 1.0f)
+            runtimeShader.setFloatUniform("frostBlurIntensity", 0.36f)
+            runtimeShader.setFloatUniform("gaussianScatter", 4.5f)
+            runtimeShader.setFloatUniform("specularIntensity", 1.05f)
+            runtimeShader.setFloatUniform("envReflectionIntensity", 0.90f)
+            runtimeShader.setFloatUniform("envTilt", 0f, 0f)
+            runtimeShader.setFloatUniform("parallaxDepth", 1.00f)
+            runtimeShader.setFloatUniform("refractionIntensity", 1.00f)
+            runtimeShader.setFloatUniform("audioRefractionMultiplier", 1.00f)
+            runtimeShader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec0", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec1", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
+        }
+
+        fun bindRefPhoto(bitmap: Bitmap?) {
+            if (bitmap != null && !bitmap.isRecycled) {
+                if (refBitmap !== bitmap) {
+                    refBitmap = bitmap
+                    refShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                runtimeShader.setInputShader("refPhoto", refShader)
+                runtimeShader.setFloatUniform(
+                    "refPhotoSize",
+                    bitmap.width.toFloat().coerceAtLeast(1f),
+                    bitmap.height.toFloat().coerceAtLeast(1f)
+                )
+                runtimeShader.setFloatUniform("hasRefPhoto", 1f)
+            } else {
+                refBitmap = null
+                refShader = fallbackShader
+                runtimeShader.setInputShader("refPhoto", fallbackShader)
+                runtimeShader.setFloatUniform("refPhotoSize", 2f, 2f)
+                runtimeShader.setFloatUniform("hasRefPhoto", 0f)
+            }
+        }
+
+        fun updateUniforms(
+            canvasSize: Size,
+            cardCenter: Offset,
+            cardHalfSize: Offset,
+            cornerRadius: Float,
+            stageProgress: Float,
+            morphEnergy: Float,
+            voiceEnergy: Float,
+            time: Float,
+            audioLevel: Float,
+            backdrop: Bitmap?,
+            backdropOffsetInScreen: Offset = Offset.Zero,
+            backdropScale: Float = 1f,
+            ambientPrimaryR: Float = 0.85f,
+            ambientPrimaryG: Float = 0.69f,
+            ambientPrimaryB: Float = 0.51f,
+            ambientAccentR: Float = 0.24f,
+            ambientAccentG: Float = 0.89f,
+            ambientAccentB: Float = 1.00f,
+            ambientStrength: Float = 0.88f,
+            refractionIndex: Float = 1.46f,
+            dispersionIntensity: Float = 1.0f,
+            frostBlurIntensity: Float = 0.36f,
+            gaussianScatter: Float = 4.5f,
+            specularIntensity: Float = 1.05f,
+            envReflectionIntensity: Float = 0.90f,
+            envTilt: Offset = Offset.Zero,
+            parallaxDepth: Float = 1.00f,
+            refractionIntensity: Float = 1.00f,
+            audioRefractionMultiplier: Float = 1.00f,
+            ripple0: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
+            ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
+            spectrumBands: FloatArray = ZERO_SPECTRUM
+        ) {
+            if (backdrop != null && !backdrop.isRecycled) {
+                if (lastBoundBitmap !== backdrop) {
+                    activeBackdropShader = BitmapShader(
+                        backdrop,
+                        Shader.TileMode.CLAMP,
+                        Shader.TileMode.CLAMP
+                    )
+                    lastBoundBitmap = backdrop
+                }
+                shaderMatrix.reset()
+                if (backdropScale != 1f) {
+                    shaderMatrix.postScale(backdropScale, backdropScale)
+                }
+                if (backdropOffsetInScreen != Offset.Zero) {
+                    shaderMatrix.postTranslate(-backdropOffsetInScreen.x, -backdropOffsetInScreen.y)
+                }
+                activeBackdropShader.setLocalMatrix(shaderMatrix)
+                runtimeShader.setInputShader("backdrop", activeBackdropShader)
+                runtimeShader.setFloatUniform("hasBackdrop", 1f)
+            } else {
+                if (lastBoundBitmap != null) {
+                    lastBoundBitmap = null
+                    activeBackdropShader = fallbackShader
+                    runtimeShader.setInputShader("backdrop", fallbackShader)
+                }
+                runtimeShader.setFloatUniform("hasBackdrop", 0f)
+            }
+
+            runtimeShader.setFloatUniform("resolution", canvasSize.width.coerceAtLeast(1f), canvasSize.height.coerceAtLeast(1f))
+            runtimeShader.setFloatUniform("cardCenter", cardCenter.x, cardCenter.y)
+            runtimeShader.setFloatUniform("cardHalfSize", cardHalfSize.x.coerceAtLeast(1f), cardHalfSize.y.coerceAtLeast(1f))
+            runtimeShader.setFloatUniform("cornerRadius", cornerRadius.coerceAtLeast(1f))
+            runtimeShader.setFloatUniform("stageProgress", stageProgress.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("morphEnergy", morphEnergy.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("voiceEnergy", voiceEnergy.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("time", time)
+            runtimeShader.setFloatUniform("audioLevel", audioLevel.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("ambientPrimary", ambientPrimaryR, ambientPrimaryG, ambientPrimaryB)
+            runtimeShader.setFloatUniform("ambientAccent", ambientAccentR, ambientAccentG, ambientAccentB)
+            runtimeShader.setFloatUniform("ambientStrength", ambientStrength.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
+            runtimeShader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
+            runtimeShader.setFloatUniform("frostBlurIntensity", frostBlurIntensity.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("gaussianScatter", gaussianScatter.coerceIn(0f, 24f))
+            runtimeShader.setFloatUniform("specularIntensity", specularIntensity.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("envReflectionIntensity", envReflectionIntensity.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("envTilt", envTilt.x.coerceIn(-1f, 1f), envTilt.y.coerceIn(-1f, 1f))
+            runtimeShader.setFloatUniform("parallaxDepth", parallaxDepth.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("audioRefractionMultiplier", audioRefractionMultiplier.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
+            runtimeShader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
+            setSpectrumUniforms(runtimeShader, spectrumBands)
+        }
+    }
+
+    class PhotoWaveController {
+        val runtimeShader: RuntimeShader = RuntimeShader(PHOTO_WAVE_AGSL)
+
+        private var lastPhotoBitmap: Bitmap? = null
+        private var photoShader: BitmapShader? = null
+        private val matrix = Matrix()
+
+        init {
+            runtimeShader.setFloatUniform("ambientPrimary", 0.85f, 0.69f, 0.51f)
+            runtimeShader.setFloatUniform("ambientAccent", 0.24f, 0.89f, 1.00f)
+            runtimeShader.setFloatUniform("refractionIndex", 1.46f)
+            runtimeShader.setFloatUniform("dispersionIntensity", 1.0f)
+            runtimeShader.setFloatUniform("frostBlurIntensity", 0.36f)
+            runtimeShader.setFloatUniform("gaussianScatter", 4.5f)
+            runtimeShader.setFloatUniform("specularIntensity", 1.05f)
+            runtimeShader.setFloatUniform("envReflectionIntensity", 0.90f)
+            runtimeShader.setFloatUniform("envTilt", 0f, 0f)
+            runtimeShader.setFloatUniform("parallaxDepth", 1.00f)
+            runtimeShader.setFloatUniform("refractionIntensity", 1.00f)
+            runtimeShader.setFloatUniform("audioRefractionMultiplier", 1.00f)
+            runtimeShader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec0", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec1", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
+            runtimeShader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
+        }
+
+        fun updateUniforms(
+            canvasSize: Size,
+            photo: Bitmap,
+            drawLeft: Float,
+            drawTop: Float,
+            drawWidth: Float,
+            drawHeight: Float,
+            time: Float,
+            audioLevel: Float,
+            opacity: Float,
+            ambientPrimaryR: Float = 0.85f,
+            ambientPrimaryG: Float = 0.69f,
+            ambientPrimaryB: Float = 0.51f,
+            ambientAccentR: Float = 0.24f,
+            ambientAccentG: Float = 0.89f,
+            ambientAccentB: Float = 1.00f,
+            refractionIndex: Float = 1.46f,
+            dispersionIntensity: Float = 1.0f,
+            frostBlurIntensity: Float = 0.36f,
+            gaussianScatter: Float = 4.5f,
+            specularIntensity: Float = 1.05f,
+            envReflectionIntensity: Float = 0.90f,
+            envTilt: Offset = Offset.Zero,
+            parallaxDepth: Float = 1.00f,
+            refractionIntensity: Float = 1.00f,
+            audioRefractionMultiplier: Float = 1.00f,
+            ripple0: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
+            ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
+            spectrumBands: FloatArray = ZERO_SPECTRUM
+        ) {
+            if (lastPhotoBitmap !== photo && !photo.isRecycled) {
+                photoShader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                lastPhotoBitmap = photo
+            }
+            val activeShader = photoShader ?: return
+            matrix.reset()
+            val sx = drawWidth / photo.width.coerceAtLeast(1)
+            val sy = drawHeight / photo.height.coerceAtLeast(1)
+            matrix.postScale(sx, sy)
+            matrix.postTranslate(drawLeft, drawTop)
+            activeShader.setLocalMatrix(matrix)
+
+            runtimeShader.setInputShader("photo", activeShader)
+            runtimeShader.setFloatUniform(
+                "resolution",
+                canvasSize.width.coerceAtLeast(1f),
+                canvasSize.height.coerceAtLeast(1f)
+            )
+            runtimeShader.setFloatUniform("photoRect", drawLeft, drawTop, drawWidth.coerceAtLeast(1f), drawHeight.coerceAtLeast(1f))
+            runtimeShader.setFloatUniform("time", time)
+            runtimeShader.setFloatUniform("audioLevel", audioLevel.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("opacity", opacity.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("ambientPrimary", ambientPrimaryR, ambientPrimaryG, ambientPrimaryB)
+            runtimeShader.setFloatUniform("ambientAccent", ambientAccentR, ambientAccentG, ambientAccentB)
+            runtimeShader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
+            runtimeShader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
+            runtimeShader.setFloatUniform("frostBlurIntensity", frostBlurIntensity.coerceIn(0f, 1f))
+            runtimeShader.setFloatUniform("gaussianScatter", gaussianScatter.coerceIn(0f, 24f))
+            runtimeShader.setFloatUniform("specularIntensity", specularIntensity.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("envReflectionIntensity", envReflectionIntensity.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("envTilt", envTilt.x.coerceIn(-1f, 1f), envTilt.y.coerceIn(-1f, 1f))
+            runtimeShader.setFloatUniform("parallaxDepth", parallaxDepth.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("audioRefractionMultiplier", audioRefractionMultiplier.coerceIn(0f, 2.5f))
+            runtimeShader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
+            runtimeShader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
+            setSpectrumUniforms(runtimeShader, spectrumBands)
+        }
+    }
+
+    private val ZERO_SPECTRUM: FloatArray = FloatArray(16)
+
+    private fun setSpectrumUniforms(shader: RuntimeShader, bands: FloatArray) {
+        fun b(idx: Int): Float = if (idx < bands.size) bands[idx].coerceIn(0f, 1f) else 0f
+        shader.setFloatUniform("spec0", b(0), b(1), b(2), b(3))
+        shader.setFloatUniform("spec1", b(4), b(5), b(6), b(7))
+        shader.setFloatUniform("spec2", b(8), b(9), b(10), b(11))
+        shader.setFloatUniform("spec3", b(12), b(13), b(14), b(15))
+    }
+}

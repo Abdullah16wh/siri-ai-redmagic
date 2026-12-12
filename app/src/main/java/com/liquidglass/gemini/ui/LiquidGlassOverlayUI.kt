@@ -1,0 +1,1260 @@
+package com.liquidglass.gemini.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.ui.theme.ChromeSilver
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.EmeraldLive
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.PlusJakartaSansFontFamily
+import com.example.ui.theme.PrismAmber
+import com.example.ui.theme.PrismCyan
+import com.example.ui.theme.PrismViolet
+import com.example.ui.theme.SpaceGroteskFontFamily
+import com.liquidglass.gemini.live.AudioSpectrumAnalyzer
+import com.liquidglass.gemini.model.AiEngineMode
+import com.liquidglass.gemini.model.GeminiWidgetAction
+import com.liquidglass.gemini.model.GeminiWidgetType
+import com.liquidglass.gemini.model.OverlayMode
+import com.liquidglass.gemini.model.OverlayUiState
+import com.liquidglass.gemini.model.RichWidgetData
+import com.liquidglass.gemini.model.VoiceSessionState
+import com.liquidglass.gemini.shader.LiquidGlassShader
+import com.liquidglass.gemini.shader.TouchRippleController
+import com.liquidglass.gemini.system.rememberEnvironmentTiltState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val MORPH_DAMPING_RATIO = 0.64f
+private const val MORPH_STIFFNESS = 340f
+
+/**
+ * 3-Stage Viscous Morphing Liquid Glass Gemini Overlay UI.
+ *
+ * Uses continuous spring-physics morph progress (`stageProgress`) paired with kinetic morph energy
+ * (`morphEnergy`) and living Siri/Gemini aurora harmonics fed directly into [LiquidGlassShader]:
+ *  1. **Compact Wide Droplet (`152dp × 114dp`, `57dp` radius)**
+ *  2. **"Search or Ask" Pill (`378dp × 114dp`, `56dp` radius)**
+ *  3. **Expanded Gemini Glass Card (`382dp × 258dp`, `38dp` radius)**
+ */
+@Composable
+fun LiquidGlassOverlayUI(
+    state: OverlayUiState,
+    onTapToggle: () -> Unit,
+    onLongPressVoice: () -> Unit,
+    onSwipeDownCapture: () -> Unit,
+    onSearchQueryChange: (String) -> Unit = {},
+    onSubmitQuery: (String) -> Unit = {},
+    onInputFocusChanged: (Boolean) -> Unit = {},
+    onWidgetAction: (GeminiWidgetAction) -> Unit = {},
+    modifier: Modifier = Modifier,
+    backdropOriginOverride: Offset? = null,
+    stageOriginInRoot: Offset = Offset.Zero,
+    backdropScale: Float = 1f,
+    applyGeometryOffsets: Boolean = true,
+    animateClock: Boolean = true,
+    rippleController: TouchRippleController? = null,
+    captureLocalTaps: Boolean = true
+) {
+    val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+
+    val morphSpringDp = remember {
+        spring<Dp>(dampingRatio = MORPH_DAMPING_RATIO, stiffness = MORPH_STIFFNESS)
+    }
+    val morphSpringFloat = remember {
+        spring<Float>(dampingRatio = MORPH_DAMPING_RATIO, stiffness = MORPH_STIFFNESS)
+    }
+
+    val smoothSpectrumBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
+    val latestTargetSpectrum = rememberUpdatedState(state.audioSpectrum)
+    if (!animateClock) {
+        for (i in 0 until AudioSpectrumAnalyzer.BAND_COUNT) {
+            smoothSpectrumBands[i] = state.audioSpectrum.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+        }
+    }
+
+    var shaderTime by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animateClock) {
+        if (!animateClock) return@LaunchedEffect
+        var startNanos = 0L
+        var prevNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (startNanos == 0L) {
+                    startNanos = frameNanos
+                    prevNanos = frameNanos
+                }
+                val dt = (frameNanos - prevNanos) / 1_000_000_000f
+                prevNanos = frameNanos
+                shaderTime = (frameNanos - startNanos) / 1_000_000_000f
+                AudioSpectrumAnalyzer.smoothSpectrumStep(
+                    current = smoothSpectrumBands,
+                    target = latestTargetSpectrum.value,
+                    dtSeconds = dt
+                )
+            }
+        }
+    }
+
+    val activeRippleController = rippleController ?: remember { TouchRippleController() }
+    var rippleTickNanos by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(activeRippleController, activeRippleController.rippleEpoch) {
+        var now = System.nanoTime()
+        if (!activeRippleController.hasActiveRipples(now)) return@LaunchedEffect
+        rippleTickNanos = now
+        while (activeRippleController.hasActiveRipples(now)) {
+            withFrameNanos {
+                now = System.nanoTime()
+                rippleTickNanos = now
+            }
+        }
+    }
+
+    val isLiveVoice = state.voiceState == VoiceSessionState.LISTENING ||
+        state.voiceState == VoiceSessionState.SPEAKING ||
+        state.voiceState == VoiceSessionState.CONNECTING ||
+        state.voiceState == VoiceSessionState.THINKING
+
+    val isThinkingOrConnecting = state.voiceState == VoiceSessionState.CONNECTING ||
+        state.voiceState == VoiceSessionState.THINKING
+
+    val smoothedAudioLevel by animateFloatAsState(
+        targetValue = if (isThinkingOrConnecting && state.audioLevel < 0.18f) {
+            0.22f
+        } else {
+            state.audioLevel.coerceIn(0f, 1f)
+        },
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
+        label = "audio_level"
+    )
+
+    val voiceEnergy by animateFloatAsState(
+        targetValue = if (isLiveVoice) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+        label = "voice_energy"
+    )
+
+    val targetStage = when (state.mode) {
+        OverlayMode.COMPACT_DROPLET -> 0.0f
+        OverlayMode.ASK_BAR -> 0.5f
+        OverlayMode.EXPANDED_CARD -> 1.0f
+    }
+
+    val stageProgress by animateFloatAsState(
+        targetValue = targetStage,
+        animationSpec = morphSpringFloat,
+        label = "stage_progress"
+    )
+
+    val smoothAmbPrimary by animateColorAsState(
+        targetValue = Color(state.ambientPrimaryArgb),
+        animationSpec = spring(stiffness = 180f),
+        label = "overlay_ambient_primary"
+    )
+    val smoothAmbAccent by animateColorAsState(
+        targetValue = Color(state.ambientAccentArgb),
+        animationSpec = spring(stiffness = 180f),
+        label = "overlay_ambient_accent"
+    )
+
+    // Real-time kinetic ripple energy proportional to spring distance-to-target
+    val morphEnergy = (abs(stageProgress - targetStage) * 2.6f).coerceIn(0f, 1f)
+
+    val shaderController = remember { LiquidGlassShader.Controller() }
+    LaunchedEffect(context) {
+        if (LiquidGlassShader.peekSharedRefPhoto() == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                LiquidGlassShader.getOrLoadSharedRefPhoto(context)
+            }
+            shaderController.bindRefPhoto(loaded)
+        } else {
+            shaderController.bindRefPhoto(LiquidGlassShader.peekSharedRefPhoto())
+        }
+    }
+    val shaderBrush = remember(shaderController) { ShaderBrush(shaderController.runtimeShader) }
+    val envTiltState = rememberEnvironmentTiltState(enabled = animateClock)
+    var cardPositionInRoot by remember { mutableStateOf(Offset.Zero) }
+    var swipeAccumulator by remember { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val availableWidth = maxWidth
+        val scale = state.geometry.scale.coerceIn(0.75f, 1.35f)
+
+        val compactWidth = (156.dp * scale).coerceAtMost(availableWidth - 16.dp)
+        val compactHeight = 118.dp * scale
+        val compactRadius = 59.dp * scale
+
+        val askBarWidth = 378.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
+        val askBarHeight = 114.dp
+        val askBarRadius = 56.dp
+
+        val expandedWidth = 382.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
+        val hasRichWidget = state.richWidget != null
+        val expandedHeight = remember(state.transcriptText, hasRichWidget) {
+            computeExpandedCardHeightDp(
+                transcriptText = state.transcriptText,
+                hasRichWidget = hasRichWidget
+            ).dp
+        }
+        val expandedRadius = 40.dp
+
+        val targetWidth = when (state.mode) {
+            OverlayMode.COMPACT_DROPLET -> compactWidth
+            OverlayMode.ASK_BAR -> askBarWidth
+            OverlayMode.EXPANDED_CARD -> expandedWidth
+        }
+        val targetHeight = when (state.mode) {
+            OverlayMode.COMPACT_DROPLET -> compactHeight
+            OverlayMode.ASK_BAR -> askBarHeight
+            OverlayMode.EXPANDED_CARD -> expandedHeight
+        }
+        val targetRadius = when (state.mode) {
+            OverlayMode.COMPACT_DROPLET -> compactRadius
+            OverlayMode.ASK_BAR -> askBarRadius
+            OverlayMode.EXPANDED_CARD -> expandedRadius
+        }
+
+        val animatedWidth by animateDpAsState(
+            targetValue = targetWidth,
+            animationSpec = morphSpringDp,
+            label = "card_width"
+        )
+        val animatedHeight by animateDpAsState(
+            targetValue = targetHeight,
+            animationSpec = morphSpringDp,
+            label = "card_height"
+        )
+        val animatedRadius by animateDpAsState(
+            targetValue = targetRadius,
+            animationSpec = morphSpringDp,
+            label = "card_radius"
+        )
+
+        val sideHalo = 20.dp
+        val topHalo = 6.dp
+        val bottomHalo = 34.dp
+        val isCompact = state.mode == OverlayMode.COMPACT_DROPLET
+        val offsetX = if (applyGeometryOffsets && isCompact) state.geometry.offsetX.dp else 0.dp
+        val offsetY = if (applyGeometryOffsets) state.geometry.offsetY.dp else 0.dp
+
+        // Continuous crossfade weights so UI elements flow in/out gracefully with the liquid morph
+        val askAlpha = (1f - abs(stageProgress - 0.5f) / 0.30f).coerceIn(0f, 1f)
+        val expandedAlpha = ((stageProgress - 0.62f) / 0.32f).coerceIn(0f, 1f)
+
+        val hostView = LocalView.current
+        val windowLocation = remember { IntArray(2) }
+        var cachedHostScreenOrigin by remember { mutableStateOf(Offset.Zero) }
+        val timeProvider = remember { { shaderTime } }
+
+        Box(
+            modifier = Modifier
+                .offset(x = offsetX, y = offsetY)
+                .graphicsLayer {
+                    scaleX = 1f + morphEnergy * 0.024f
+                    scaleY = 1f - morphEnergy * 0.016f
+                }
+                .size(
+                    width = animatedWidth + sideHalo * 2,
+                    height = animatedHeight + topHalo + bottomHalo
+                )
+                .onGloballyPositioned { coords ->
+                    cardPositionInRoot = coords.positionInRoot()
+                    if (stageOriginInRoot == Offset.Zero) {
+                        hostView.getLocationOnScreen(windowLocation)
+                        cachedHostScreenOrigin = Offset(
+                            windowLocation[0].toFloat(),
+                            windowLocation[1].toFloat()
+                        )
+                    }
+                }
+                .testTag("liquid_glass_overlay_card")
+                .then(
+                    if (captureLocalTaps) {
+                        Modifier.pointerInput(activeRippleController) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                activeRippleController.trigger(down.position.x, down.position.y)
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .pointerInput(onTapToggle, onLongPressVoice) {
+                    detectTapGestures(
+                        onTap = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTapToggle()
+                        },
+                        onLongPress = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPressVoice()
+                        }
+                    )
+                }
+                .pointerInput(onSwipeDownCapture) {
+                    detectVerticalDragGestures(
+                        onDragStart = { swipeAccumulator = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            swipeAccumulator += dragAmount
+                        },
+                        onDragEnd = {
+                            if (swipeAccumulator > 54f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSwipeDownCapture()
+                            }
+                            swipeAccumulator = 0f
+                        },
+                        onDragCancel = { swipeAccumulator = 0f }
+                    )
+                },
+            contentAlignment = Alignment.TopCenter
+        ) {
+            // AGSL Spectral Dispersion & Optical Liquid Glass Layer
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val sidePx = with(density) { sideHalo.toPx() }
+                val topPx = with(density) { topHalo.toPx() }
+                val cardW = (size.width - sidePx * 2f).coerceAtLeast(4f)
+                val cardH = with(density) { animatedHeight.toPx() }.coerceAtLeast(4f)
+                val radiusPx = with(density) { animatedRadius.toPx() }
+
+                val backdropOrigin = when {
+                    backdropOriginOverride != null -> backdropOriginOverride
+                    stageOriginInRoot != Offset.Zero -> cardPositionInRoot - stageOriginInRoot
+                    else -> cachedHostScreenOrigin + cardPositionInRoot
+                }
+
+                val rippleOriginOffset = if (stageOriginInRoot != Offset.Zero) {
+                    cardPositionInRoot - stageOriginInRoot
+                } else {
+                    Offset.Zero
+                }
+                val rippleNowNanos = rippleTickNanos
+                val (ripple0, ripple1) = activeRippleController.sampleSlots(
+                    nowNanos = if (rippleNowNanos != 0L) rippleNowNanos else System.nanoTime(),
+                    originOffset = rippleOriginOffset
+                )
+
+                shaderController.updateUniforms(
+                    canvasSize = size,
+                    cardCenter = Offset(size.width * 0.5f, topPx + cardH * 0.5f),
+                    cardHalfSize = Offset(cardW * 0.5f, cardH * 0.5f),
+                    cornerRadius = radiusPx,
+                    stageProgress = stageProgress,
+                    morphEnergy = morphEnergy,
+                    voiceEnergy = voiceEnergy,
+                    time = timeProvider(),
+                    audioLevel = smoothedAudioLevel,
+                    backdrop = state.backdropBitmap,
+                    backdropOffsetInScreen = backdropOrigin,
+                    backdropScale = backdropScale,
+                    ambientPrimaryR = smoothAmbPrimary.red,
+                    ambientPrimaryG = smoothAmbPrimary.green,
+                    ambientPrimaryB = smoothAmbPrimary.blue,
+                    ambientAccentR = smoothAmbAccent.red,
+                    ambientAccentG = smoothAmbAccent.green,
+                    ambientAccentB = smoothAmbAccent.blue,
+                    refractionIndex = state.geometry.refractionIndex,
+                    dispersionIntensity = state.geometry.dispersionIntensity,
+                    frostBlurIntensity = state.geometry.frostBlurIntensity,
+                    gaussianScatter = state.geometry.gaussianScatter,
+                    specularIntensity = state.geometry.specularIntensity,
+                    envReflectionIntensity = state.geometry.envReflectionIntensity,
+                    envTilt = envTiltState.value,
+                    parallaxDepth = state.geometry.parallaxDepth,
+                    refractionIntensity = state.geometry.refractionIntensity,
+                    audioRefractionMultiplier = state.geometry.audioRefractionMultiplier,
+                    ripple0 = ripple0,
+                    ripple1 = ripple1,
+                    spectrumBands = smoothSpectrumBands
+                )
+                drawRect(brush = shaderBrush)
+            }
+
+            // Inner Foreground Content smoothly melting inside the SDF liquid boundary
+            Box(
+                modifier = Modifier
+                    .padding(top = topHalo)
+                    .size(width = animatedWidth, height = animatedHeight)
+                    .clip(RoundedCornerShape(animatedRadius))
+            ) {
+                // Stage 1: Compact Droplet Live Activity Timer readout when a timer is active or just finished
+                val compactTimerAlpha = (1f - stageProgress * 3.4f).coerceIn(0f, 1f)
+                val activeTimer = state.richWidget?.takeIf {
+                    it.type == GeminiWidgetType.TIMER && (it.isActive || it.badge == "Done")
+                }
+                if (compactTimerAlpha > 0.01f && activeTimer != null) {
+                    CompactDropletTimerBadge(
+                        widget = activeTimer,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = compactTimerAlpha
+                                val s = 0.88f + compactTimerAlpha * 0.12f
+                                scaleX = s
+                                scaleY = s
+                            }
+                    )
+                }
+
+                // Stage 2: "Search or Ask" Liquid Glass Pill with live Siri Oval Spectrum Orb
+                if (askAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = askAlpha
+                                val s = 0.90f + askAlpha * 0.10f
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - askAlpha) * -10f
+                            }
+                    ) {
+                        SearchOrAskBarContent(
+                            query = state.searchQuery,
+                            voiceState = state.voiceState,
+                            engineMode = state.engineMode,
+                            audioLevel = smoothedAudioLevel,
+                            audioSpectrum = state.audioSpectrum,
+                            animateClock = animateClock,
+                            ambientPrimary = smoothAmbPrimary,
+                            ambientAccent = smoothAmbAccent,
+                            onQueryChange = onSearchQueryChange,
+                            onSubmitQuery = onSubmitQuery,
+                            onFocusChanged = onInputFocusChanged,
+                            onMicClick = onLongPressVoice
+                        )
+                    }
+                }
+
+                // Stage 3: Expanded Gemini Glass Card + Nested Frosted Sub-Card Pill
+                if (expandedAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = expandedAlpha
+                                val s = 0.92f + expandedAlpha * 0.08f
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - expandedAlpha) * 18f
+                            }
+                    ) {
+                        ExpandedGlassCardContent(
+                            state = state,
+                            audioLevel = smoothedAudioLevel,
+                            timeProvider = timeProvider,
+                            animateClock = animateClock,
+                            ambientPrimary = smoothAmbPrimary,
+                            ambientAccent = smoothAmbAccent,
+                            onToggleVoice = onLongPressVoice,
+                            onRefreshCapture = onSwipeDownCapture,
+                            onCollapse = onTapToggle,
+                            onWidgetAction = onWidgetAction
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class SiriWaveSpec(
+    val color: Color,
+    val freq: Float,
+    val speed: Float,
+    val phaseOffset: Float,
+    val baselineFrac: Float,
+    val ampMul: Float
+)
+
+private val SIRI_WAVE_SPECS = listOf(
+    SiriWaveSpec(Color(0xFF26E8FF), 1.15f, 3.6f, 0.00f, -0.14f, 0.92f),
+    SiriWaveSpec(Color(0xFF8F5BFF), 1.45f, -3.1f, 1.57f, -0.045f, 0.86f),
+    SiriWaveSpec(Color(0xFFFF4DA6), 1.75f, 4.1f, 3.14f, 0.045f, 0.88f),
+    SiriWaveSpec(Color(0xFFFFAA55), 0.90f, -2.7f, 4.71f, 0.14f, 0.80f)
+)
+
+/**
+ * Multi-Harmonic 144Hz Fluid Siri / Gemini Wave Ribbon (Zero-Allocation DrawScope Pipeline).
+ * Draws 4 clearly separated, silky quadratic-spline sine wave ribbons with bright inner
+ * filament spines driven directly by live spectrum bands.
+ */
+@Composable
+private fun SiriWaveRibbon(
+    timeProvider: () -> Float,
+    audioLevel: Float,
+    audioSpectrum: List<Float> = emptyList(),
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val wavePaths = remember { List(SIRI_WAVE_SPECS.size) { Path() } }
+    val strokePx = remember(density) { (1.55f * density.density).coerceIn(2.0f, 4.8f) }
+    val auraStroke = remember(strokePx) {
+        Stroke(width = strokePx * 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+    val bodyStroke = remember(strokePx) {
+        Stroke(width = strokePx * 1.05f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+    val spineStroke = remember(strokePx) {
+        Stroke(width = strokePx * 0.38f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    }
+    val auraColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.24f) } }
+    val bodyColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.96f) } }
+    val spineColor = remember { Color.White.copy(alpha = 0.72f) }
+
+    Canvas(modifier = modifier) {
+        val phase = timeProvider()
+        val w = size.width
+        val h = size.height
+        val midY = h * 0.5f
+        val energy = (0.28f + audioLevel * 0.72f).coerceIn(0.28f, 1.0f)
+
+        val steps = 64
+        val twoPi = 2f * PI.toFloat()
+
+        for (wIdx in SIRI_WAVE_SPECS.indices) {
+            val spec = SIRI_WAVE_SPECS[wIdx]
+            val path = wavePaths[wIdx]
+            path.reset()
+
+            val bandSlice = if (audioSpectrum.size >= 16) {
+                val start = wIdx * 4
+                ((audioSpectrum[start] + audioSpectrum[start + 1] + audioSpectrum[start + 2] + audioSpectrum[start + 3]) * 0.25f)
+                    .coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val trackEnergy = (energy * 0.65f + bandSlice * 0.55f).coerceIn(0.28f, 1.15f)
+            val maxAmp = (h * 0.31f) * trackEnergy * spec.ampMul
+            val trackY = midY + h * spec.baselineFrac
+
+            var prevX = 0f
+            var prevY = trackY
+
+            for (i in 0..steps) {
+                val u = i.toFloat() / steps
+                val x = u * w
+                val sEnv = sin(u * PI).toFloat()
+                val taper = sEnv * sEnv * sEnv
+                val yOff = (
+                    sin(u * twoPi * spec.freq + phase * spec.speed + spec.phaseOffset) +
+                        0.32f * cos(u * twoPi * spec.freq * 1.65f - phase * spec.speed * 0.76f + spec.phaseOffset * 1.3f)
+                    ) * maxAmp * taper
+                val y = trackY + yOff
+                if (i == 0) {
+                    path.moveTo(x, y)
+                } else {
+                    path.quadraticTo(prevX, prevY, (prevX + x) * 0.5f, (prevY + y) * 0.5f)
+                }
+                prevX = x
+                prevY = y
+            }
+            path.lineTo(w, trackY)
+
+            drawPath(
+                path = path,
+                color = auraColors[wIdx],
+                style = auraStroke
+            )
+            drawPath(
+                path = path,
+                color = bodyColors[wIdx],
+                style = bodyStroke
+            )
+            drawPath(
+                path = path,
+                color = spineColor,
+                style = spineStroke
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchOrAskBarContent(
+    query: String,
+    voiceState: VoiceSessionState,
+    engineMode: AiEngineMode,
+    audioLevel: Float,
+    audioSpectrum: List<Float>,
+    animateClock: Boolean,
+    ambientPrimary: Color,
+    ambientAccent: Color,
+    onQueryChange: (String) -> Unit,
+    onSubmitQuery: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onMicClick: () -> Unit
+) {
+    val isLive = voiceState == VoiceSessionState.LISTENING ||
+        voiceState == VoiceSessionState.SPEAKING ||
+        voiceState == VoiceSessionState.CONNECTING ||
+        voiceState == VoiceSessionState.THINKING
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.Top
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    cursorBrush = SolidColor(PrismCyan),
+                    textStyle = TextStyle(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color.White.copy(alpha = 0.95f),
+                        letterSpacing = (-0.2).sp
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (query.isNotBlank()) {
+                                onSubmitQuery(query.trim())
+                            }
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ask_bar_text_input")
+                        .onFocusChanged { focusState ->
+                            onFocusChanged(focusState.isFocused)
+                        },
+                    decorationBox = { innerTextField ->
+                        if (query.isEmpty()) {
+                            Text(
+                                text = when {
+                                    isLive && engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Siri · Gemini Intelligence…"
+                                    isLive -> "Listening to Gemini…"
+                                    engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Ask Gemini Intelligence"
+                                    else -> "Search or Ask"
+                                },
+                                fontFamily = PlusJakartaSansFontFamily,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Normal,
+                                letterSpacing = (-0.2).sp,
+                                color = if (isLive) {
+                                    PrismCyan.copy(alpha = 0.94f)
+                                } else {
+                                    Color(0xFFC2C8D4).copy(alpha = 0.85f)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        innerTextField()
+                    }
+                )
+            }
+
+            IconButton(
+                onClick = onMicClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("ask_bar_mic_button")
+            ) {
+                if (isLive) {
+                    LiquidMetalOrbIcon(
+                        size = 28.dp,
+                        audioLevel = (audioLevel + 0.25f).coerceIn(0.25f, 1f),
+                        spectrumBands = audioSpectrum,
+                        isActive = true,
+                        showSpectrum = true,
+                        animateClock = animateClock,
+                        ambientPrimary = ambientPrimary,
+                        ambientAccent = ambientAccent,
+                        contentDescriptionText = "Gemini Live audio spectrum oval orb",
+                        testTagName = "ask_bar_live_orb"
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Mic,
+                        contentDescription = stringResource(R.string.cd_mic_action),
+                        tint = Color(0xFFC2C8D4).copy(alpha = 0.85f),
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal sealed interface GlassTextBlock {
+    data class Paragraph(val text: String) : GlassTextBlock
+    data class Bullet(val text: String) : GlassTextBlock
+    data class Numbered(val number: String, val leadIn: String?, val body: String) : GlassTextBlock
+}
+
+private val NUMBERED_BLOCK_REGEX = Regex("""^(\d+)[.)]\s+(.+)$""")
+private val BULLET_BLOCK_REGEX = Regex("""^[•\-*]\s+(.+)$""")
+
+internal fun parseGlassResponseBlocks(text: String): List<GlassTextBlock> {
+    val lines = text.replace("\r\n", "\n").lines()
+    val result = mutableListOf<GlassTextBlock>()
+
+    for (raw in lines) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) continue
+        val numMatch = NUMBERED_BLOCK_REGEX.matchEntire(trimmed)
+        if (numMatch != null) {
+            val num = numMatch.groupValues[1]
+            val content = numMatch.groupValues[2].trim()
+            val colonIdx = content.indexOf(':')
+            if (colonIdx in 2..36) {
+                val lead = content.substring(0, colonIdx + 1)
+                val rest = content.substring(colonIdx + 1).trimStart()
+                result.add(GlassTextBlock.Numbered(number = num, leadIn = lead, body = rest))
+            } else {
+                result.add(GlassTextBlock.Numbered(number = num, leadIn = null, body = content))
+            }
+            continue
+        }
+        val bulletMatch = BULLET_BLOCK_REGEX.matchEntire(trimmed)
+        if (bulletMatch != null) {
+            result.add(GlassTextBlock.Bullet(bulletMatch.groupValues[1].trim()))
+            continue
+        }
+        result.add(GlassTextBlock.Paragraph(trimmed))
+    }
+    return result
+}
+
+internal fun computeExpandedCardHeightDp(transcriptText: String, hasRichWidget: Boolean): Int {
+    val clean = transcriptText.trim()
+    if (clean.isEmpty()) return if (hasRichWidget) 248 else 188
+    val blocks = parseGlassResponseBlocks(clean)
+    var estimatedLines = 0
+    for (block in blocks) {
+        val charLen = when (block) {
+            is GlassTextBlock.Paragraph -> block.text.length
+            is GlassTextBlock.Bullet -> block.text.length + 4
+            is GlassTextBlock.Numbered -> (block.leadIn?.length ?: 0) + block.body.length + 5
+        }
+        estimatedLines += ((charLen + 33) / 34).coerceAtLeast(1)
+    }
+    val paragraphGaps = (blocks.size - 1).coerceAtLeast(0)
+    return if (hasRichWidget) {
+        (164 + estimatedLines * 20 + paragraphGaps * 4).coerceIn(258, 326)
+    } else {
+        when {
+            estimatedLines <= 3 && blocks.size <= 1 -> 188
+            else -> (102 + estimatedLines * 20 + paragraphGaps * 7).coerceIn(206, 364)
+        }
+    }
+}
+
+@Composable
+private fun FormattedGlassResponseText(
+    text: String,
+    isPlaceholder: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val blocks = remember(text) { parseGlassResponseBlocks(text) }
+    val primaryColor = Color.White.copy(alpha = if (isPlaceholder) 0.68f else 0.96f)
+    val secondaryColor = Color.White.copy(alpha = if (isPlaceholder) 0.56f else 0.84f)
+    val indexColor = Color.White.copy(alpha = 0.50f)
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        blocks.forEach { block ->
+            when (block) {
+                is GlassTextBlock.Paragraph -> {
+                    Text(
+                        text = block.text,
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = 15.5.sp,
+                        lineHeight = 21.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = primaryColor
+                    )
+                }
+                is GlassTextBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier.padding(start = 2.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Text(
+                            text = "•",
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 15.5.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = secondaryColor
+                        )
+                        Text(
+                            text = block.text,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 15.5.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = primaryColor
+                        )
+                    }
+                }
+                is GlassTextBlock.Numbered -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = block.number,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = indexColor,
+                            modifier = Modifier.width(14.dp)
+                        )
+                        val annotated: AnnotatedString = remember(block) {
+                            buildAnnotatedString {
+                                if (!block.leadIn.isNullOrBlank()) {
+                                    withStyle(
+                                        SpanStyle(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                    ) {
+                                        append(block.leadIn)
+                                        if (block.body.isNotEmpty()) append(" ")
+                                    }
+                                }
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.Normal,
+                                        color = secondaryColor
+                                    )
+                                ) {
+                                    append(block.body)
+                                }
+                            }
+                        }
+                        Text(
+                            text = annotated,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 15.sp,
+                            lineHeight = 20.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedGlassCardContent(
+    state: OverlayUiState,
+    audioLevel: Float,
+    timeProvider: () -> Float,
+    animateClock: Boolean,
+    ambientPrimary: Color,
+    ambientAccent: Color,
+    onToggleVoice: () -> Unit,
+    onRefreshCapture: () -> Unit,
+    onCollapse: () -> Unit,
+    onWidgetAction: (GeminiWidgetAction) -> Unit = {}
+) {
+    val isLive = state.voiceState == VoiceSessionState.LISTENING ||
+        state.voiceState == VoiceSessionState.SPEAKING ||
+        state.voiceState == VoiceSessionState.CONNECTING ||
+        state.voiceState == VoiceSessionState.THINKING
+
+    val hasWidget = state.richWidget != null
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 22.dp,
+                end = 22.dp,
+                top = 20.dp,
+                bottom = if (hasWidget) 12.dp else 8.dp
+            ),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // Streaming & Formatted Gemini Response Text Area starting directly in upper smoked glass
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.TopStart
+        ) {
+            val isPlaceholder = state.transcriptText.isBlank()
+            val displayText = state.transcriptText.ifBlank {
+                stringResource(R.string.overlay_ready_prompt)
+            }
+            FormattedGlassResponseText(
+                text = displayText,
+                isPlaceholder = isPlaceholder
+            )
+        }
+
+        // Animated Nested Frosted Sub-Card Pill supporting ALL Gemini Widget types
+        AnimatedVisibility(
+            visible = state.richWidget != null,
+            enter = fadeIn(spring(stiffness = 380f)) +
+                slideInVertically(spring(dampingRatio = 0.72f, stiffness = 360f)) { it / 3 } +
+                scaleIn(spring(dampingRatio = 0.74f, stiffness = 360f), initialScale = 0.94f),
+            exit = fadeOut(spring(stiffness = 440f)) +
+                slideOutVertically { it / 4 } +
+                scaleOut(targetScale = 0.94f)
+        ) {
+            state.richWidget?.let { activeWidget ->
+                Column {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AnimatedContent(
+                        targetState = activeWidget,
+                        contentKey = { "${it.type}_${it.leftCode}_${it.title}" },
+                        transitionSpec = {
+                            (fadeIn(spring(stiffness = 380f)) +
+                                scaleIn(spring(dampingRatio = 0.75f, stiffness = 380f), initialScale = 0.96f))
+                                .togetherWith(fadeOut(spring(stiffness = 460f)))
+                        },
+                        label = "gemini_widget_swap"
+                    ) { widget ->
+                        NestedFrostedWidgetPill(
+                            widget = widget,
+                            ambientPrimary = ambientPrimary,
+                            ambientAccent = ambientAccent,
+                            onAction = onWidgetAction
+                        )
+                    }
+                }
+            }
+        }
+
+        // Minimal translucent lower-rim control bar + center glass grabber pill (matching reference shots)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (hasWidget) 22.dp else 30.dp)
+                .padding(top = if (hasWidget) 4.dp else 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (isLive) {
+                    LiquidMetalOrbIcon(
+                        size = 18.dp,
+                        audioLevel = (audioLevel + 0.25f).coerceIn(0.25f, 1f),
+                        spectrumBands = state.audioSpectrum,
+                        isActive = true,
+                        showSpectrum = true,
+                        animateClock = animateClock,
+                        ambientPrimary = ambientPrimary,
+                        ambientAccent = ambientAccent,
+                        contentDescriptionText = "Gemini Live audio spectrum oval orb",
+                        testTagName = "expanded_card_live_orb"
+                    )
+                    SiriWaveRibbon(
+                        timeProvider = timeProvider,
+                        audioLevel = (audioLevel + 0.3f).coerceIn(0.3f, 1f),
+                        audioSpectrum = state.audioSpectrum,
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(14.dp)
+                    )
+                } else {
+                    IconButton(
+                        onClick = onRefreshCapture,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("overlay_refresh_capture_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.cd_capture_action),
+                            tint = Color.White.copy(alpha = 0.45f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            // Sleek centered bottom grabber handle inside the crystal meniscus edge
+            Box(
+                modifier = Modifier
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.44f))
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(
+                    onClick = onToggleVoice,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag("overlay_mic_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = if (isLive) Icons.Outlined.Mic else Icons.Rounded.MicOff,
+                        contentDescription = stringResource(R.string.cd_mic_action),
+                        tint = if (isLive) PrismCyan else Color.White.copy(alpha = 0.48f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onCollapse,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag("overlay_collapse_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Collapse overlay",
+                        tint = Color.White.copy(alpha = 0.48f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean Minimal Frosted Sub-Card Pill (`74dp` height, `24dp` radius) inside the Expanded Glass Card,
+ * featuring dark smoked translucent glass, top specular rim, and specialized Gemini widget renderers.
+ */
+@Composable
+fun NestedFrostedWidgetPill(
+    widget: RichWidgetData,
+    modifier: Modifier = Modifier,
+    ambientPrimary: Color = Color(0xFFD8AF82),
+    ambientAccent: Color = PrismCyan,
+    onAction: (GeminiWidgetAction) -> Unit = {}
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(74.dp)
+            .testTag("nested_frosted_widget_pill")
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF101218).copy(alpha = 0.50f),
+                        Color(0xFF0A0B0F).copy(alpha = 0.62f)
+                    )
+                )
+            )
+            .border(
+                width = 0.85.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.22f),
+                        Color.White.copy(alpha = 0.04f)
+                    )
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+    ) {
+        GeminiRichWidgetBody(
+            widget = widget,
+            ambientPrimary = ambientPrimary,
+            ambientAccent = ambientAccent,
+            onAction = onAction
+        )
+    }
+}
+
+@Composable
+private fun CompactDropletTimerBadge(
+    widget: RichWidgetData,
+    modifier: Modifier = Modifier
+) {
+    val isDone = widget.durationSeconds <= 0 || widget.badge.equals("Done", ignoreCase = true)
+    val isUrgent = widget.isActive && widget.durationSeconds in 1..15
+    val accent = when {
+        isDone -> EmeraldLive
+        isUrgent -> CrimsonAlert
+        else -> PrismCyan
+    }
+    val progress = (widget.progress ?: if (isDone) 1f else 0.75f).coerceIn(0f, 1f)
+    val animProg by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = spring(stiffness = 280f),
+        label = "compact_timer_prog"
+    )
+    val timeText = widget.primaryValue.ifBlank { widget.leftScore }.ifBlank { "00:00" }
+
+    Box(
+        modifier = modifier
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("compact_droplet_timer_badge"),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color(0xFF090B10).copy(alpha = 0.42f))
+                .border(0.75.dp, accent.copy(alpha = 0.45f), CircleShape)
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Canvas(modifier = Modifier.size(16.dp)) {
+                val stroke = 2.1.dp.toPx()
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.16f),
+                    style = Stroke(width = stroke)
+                )
+                drawArc(
+                    color = accent,
+                    startAngle = -90f,
+                    sweepAngle = if (isDone) 360f else 360f * animProg,
+                    useCenter = false,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                )
+            }
+            Text(
+                text = if (isDone) "Done" else timeText,
+                style = TextStyle(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFeatureSettings = "tnum",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDone) EmeraldLive else Color.White
+                ),
+                maxLines = 1
+            )
+        }
+    }
+}
+

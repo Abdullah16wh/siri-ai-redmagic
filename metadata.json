@@ -1,0 +1,6 @@
+{
+  "name": "LiquidGlassGemini",
+  "description": "Android 13+ AGSL liquid-glass optical refraction overlay and Gemini Live voice assistant with screen-aware context and personal photo recall.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
