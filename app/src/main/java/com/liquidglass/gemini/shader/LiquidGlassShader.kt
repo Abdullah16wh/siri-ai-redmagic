@@ -598,11 +598,8 @@ object LiquidGlassShader {
             float3 obsidianTint = mix(standardObsidian, expandedObsidian, expandedWeight);
             float3 glassBody = mix(refracted, obsidianTint, darkMask);
 
-            // Subsurface wallpaper-adaptive optical tint wash only inside translucent glass walls (never washing pure black top)
+            // Keep side glass walls neutral crystal (zero colored tint wash on the sides)
             float glassClarity = 1.0 - darkMask * 0.88;
-            float edgeTintFactor = pow(max(1.0 - depthFromEdge, 0.0001), 2.3) *
-                (0.08 + 0.09 * activeEnergy) * ambStr * glassClarity;
-            glassBody += dynamicAmbient * edgeTintFactor;
 
             // --- EXACT COPY-PASTED PHOTO TOP DOME + ANIMATED PRISM WAVES (v in 0.184..0.425, zero text!) ---
             float energy = clamp(0.45 + audioRefrEnergy * 0.95 + morphGlow * 0.65, 0.45, 1.75);
@@ -648,33 +645,16 @@ object LiquidGlassShader {
             float prismDispGain = 0.28 + 0.72 * clamp(dispScale, 0.0, 2.2);
             glassBody += prismWaves * flareVis * shimmer * (0.85 + 0.50 * audioRefrEnergy) * prismDispGain;
 
-            // Separate active voice wave ribbons along the lower meniscus when speaking/morphing
-            float waveVis = clamp(audioRefrEnergy * 0.92 + morphGlow * 0.50, 0.0, 1.25);
+            // Keep lower glass crystal-clear under the Siri AI dome (no wavy meniscus or filament strings)
             float waveLum = 0.0;
-            if (waveVis > 0.02) {
-                float wt = time * (1.2 + activeEnergy * 1.4);
-                float wAmp = 0.058 + audioRefrEnergy * 0.075 + morphGlow * 0.04;
-                float3 w1 = evalMeniscusWave(normP, wt, wAmp,        3.4,  1.8, 0.00,  0.42, mix(float3(0.22, 0.90, 1.00), liveAccent, 0.22 * ambStr));
-                float3 w2 = evalMeniscusWave(normP, wt, wAmp * 0.92, 4.1, -1.5, 1.57,  0.50, float3(0.58, 0.36, 1.00));
-                float3 w3 = evalMeniscusWave(normP, wt, wAmp * 0.95, 4.7,  2.1, 3.14,  0.58, float3(1.00, 0.34, 0.68));
-                float3 w4 = evalMeniscusWave(normP, wt, wAmp * 0.85, 2.9, -1.2, 4.71,  0.66, mix(float3(1.00, 0.72, 0.38), livePrimary, 0.24 * ambStr));
-                float3 sumWaves = (w1 + w2 + w3 + w4) * waveVis;
-                waveLum = clamp(max(sumWaves.r, max(sumWaves.g, sumWaves.b)), 0.0, 1.0);
-                float innerMeniscusGlow = 0.35 + 0.65 * pow(max(1.0 - depthFromEdge, 0.0001), 1.8);
-                glassBody += sumWaves * innerMeniscusGlow * 0.66;
-            }
-
-            // Real-Time 16-Band Gemini Live Audio Waveform Particle Visualizer embedded inside the glass
             float avgSpecEnergy = dot(spec0 + spec1 + spec2 + spec3, float4(0.0625));
             float particleActivity = clamp(max(activeEnergy * 0.92, max(avgSpecEnergy * 1.75, voicePulse * 0.90)) * (0.20 + 0.80 * audioRefrGain), 0.0, 1.40);
-            float particleYCenter = dropletWeight * 0.24 + askBarWeight * 0.54 + expandedWeight * 0.82;
-            float particleHalfH = dropletWeight * 0.42 + askBarWeight * 0.28 + expandedWeight * 0.16;
             float4 particleWave = float4(0.0);
-            if (particleActivity > 0.015 || morphGlow > 0.02) {
+            if (false && (particleActivity > 0.015 || morphGlow > 0.02)) {
                 particleWave = evalAudioParticleField(
                     normP,
-                    particleYCenter,
-                    particleHalfH,
+                    0.50,
+                    0.25,
                     time,
                     clamp(particleActivity + morphGlow * 0.35, 0.0, 1.35),
                     spec0,
@@ -686,8 +666,6 @@ object LiquidGlassShader {
                     ambStr,
                     prismDispGain
                 );
-                float particleClarityMask = mix(0.25 + 0.75 * glassClarity, 0.95, dropletWeight * 0.75);
-                glassBody += particleWave.rgb * particleClarityMask * 0.88;
             }
             float particleLum = particleWave.a;
 
@@ -755,27 +733,21 @@ object LiquidGlassShader {
             ) * (0.24 * specInteriorWeight + 0.78 * schlickFresnel * bevelCrystalMask + 0.92 * bevelMetalMask * bevelCrystalMask) * specGain;
 
             float3 silverRim = mix(
-                float3(0.98, 0.96, 0.94),
-                float3(0.86, 0.94, 1.0),
+                float3(0.98, 0.98, 0.99),
+                float3(0.92, 0.95, 0.98),
                 smoothstep(-0.4, 0.6, sdfNormal.y)
             );
-            float3 ambientRim = mix(livePrimary, liveAccent, 0.50 + 0.50 * sin(time * 0.68 + normP.x * 2.2));
-            float3 rimTint = mix(silverRim, mix(silverRim, ambientRim, 0.65), 0.38 * ambStr);
+            float3 rimTint = silverRim;
             float topRimWeight = mix(0.12, 0.07, expandedWeight);
             float rimSweepPhase = atan(normP.y, normP.x) - time * (1.6 + activeEnergy * 2.2 + morphGlow * 3.2);
             float bevelTravelGlint = pow(max(0.5 + 0.5 * cos(rimSweepPhase), 0.0001), 6.0) *
-                (0.14 + 0.34 * activeEnergy + 0.42 * morphGlow) * bevelCrystalMask;
-            float outerFresnelBoost = dynFresnelRim.x * (0.28 + 0.72 * bottomRimMask + sideRimMask * 0.65);
+                (0.12 + 0.28 * activeEnergy + 0.36 * morphGlow) * bevelCrystalMask;
+            float outerFresnelBoost = dynFresnelRim.x * (0.28 + 0.72 * bottomRimMask + sideRimMask * 0.35);
             float innerDepthBoost = dynFresnelRim.y * (0.28 + 0.72 * bottomRimMask);
-            float rimGain = rimStroke * (topRimWeight + 0.86 * bottomRimMask + sideRimMask * (0.35 + 0.65 * glassClarity) + bevelTravelGlint) +
-                            (outerFresnelBoost * 0.78 + innerDepthBoost * 0.52) * clamp(0.45 + 0.55 * specGain, 0.45, 1.45);
-            float edgeDispSplit = clamp(dispScale * 0.12, 0.0, 0.38) * rimStroke * (1.0 - ndv) * bevelCrystalMask;
-            float3 chromaticRimEdge = float3(
-                1.0 + edgeDispSplit * (0.75 - sdfNormal.x * 0.55),
-                1.0 - edgeDispSplit * 0.18,
-                1.0 + edgeDispSplit * (0.95 + sdfNormal.x * 0.55)
-            );
-            float3 rippleCaustic = mix(float3(0.86, 0.96, 1.0), dynamicAmbient, 0.45 * ambStr) * (rippleGlint * 0.34);
+            float rimGain = rimStroke * (topRimWeight + 0.82 * bottomRimMask + sideRimMask * (0.22 + 0.35 * glassClarity) + bevelTravelGlint) +
+                            (outerFresnelBoost * 0.72 + innerDepthBoost * 0.46) * clamp(0.45 + 0.55 * specGain, 0.45, 1.45);
+            float3 chromaticRimEdge = float3(1.0);
+            float3 rippleCaustic = float3(0.92, 0.96, 1.0) * (rippleGlint * 0.30);
 
             float3 litBody = mix(glassBody, glassBody * (0.94 + envDome * 0.18), clamp(envGain * 0.30 * glassClarity, 0.0, 0.35));
             float3 finalColor = litBody + cubemapGlass + cubemapMetal + specularLight + rimTint * chromaticRimEdge * rimGain * 0.84 + rippleCaustic + float3(oledDither(fragCoord));
@@ -1216,11 +1188,11 @@ object LiquidGlassShader {
                     spec2,
                     spec3,
                     liveWallpaperTint
-                );
+                ) * 0.0;
             }
 
-            float3 touchGlintCol = mix(float3(0.88, 0.97, 1.0), liveWallpaperTint, 0.42) * (touchGlint * 0.28);
-            float3 outRgb = clamp(baseColor + animatedWaves * sweep * (0.75 + 0.55 * audioRefrEnergy) + photoParticles + dynamicRimColor * rimGlint + envOverlay + specOverlay + photoFresnelRimCol + touchGlintCol + float3(photoDither(fragCoord)), 0.0, 1.0);
+            float3 touchGlintCol = float3(0.92, 0.96, 1.0) * (touchGlint * 0.24);
+            float3 outRgb = clamp(baseColor + photoParticles + float3(0.96, 0.98, 1.0) * rimGlint + envOverlay + specOverlay + photoFresnelRimCol + touchGlintCol + float3(photoDither(fragCoord)), 0.0, 1.0);
             return half4(half3(outRgb * a), half(a));
         }
     """

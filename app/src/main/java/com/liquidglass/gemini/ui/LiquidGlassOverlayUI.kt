@@ -74,7 +74,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -82,7 +81,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -162,7 +160,6 @@ fun LiquidGlassOverlayUI(
     rippleController: TouchRippleController? = null,
     captureLocalTaps: Boolean = true
 ) {
-    val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val density = LocalDensity.current
 
@@ -417,11 +414,9 @@ fun LiquidGlassOverlayUI(
                 .pointerInput(onTapToggle, onLongPressVoice) {
                     detectTapGestures(
                         onTap = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTapToggle()
                         },
                         onLongPress = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onLongPressVoice()
                         }
                     )
@@ -448,12 +443,10 @@ fun LiquidGlassOverlayUI(
                                 )
                             ) {
                                 OverlayMode.HALF_SHEET -> {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onSwipeDownCapture()
                                     onPullDownHalf()
                                 }
                                 OverlayMode.FULL_PAGE -> {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onSwipeDownCapture()
                                     onPullDownExpand()
                                 }
@@ -1131,14 +1124,6 @@ private fun ExpandedGlassCardContent(
                         ambientAccent = ambientAccent,
                         contentDescriptionText = "Gemini Live audio spectrum oval orb",
                         testTagName = "expanded_card_live_orb"
-                    )
-                    SiriWaveRibbon(
-                        timeProvider = timeProvider,
-                        audioLevel = (audioLevel + 0.3f).coerceIn(0.3f, 1f),
-                        audioSpectrum = state.audioSpectrum,
-                        modifier = Modifier
-                            .width(34.dp)
-                            .height(14.dp)
                     )
                 } else {
                     IconButton(

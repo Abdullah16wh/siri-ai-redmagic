@@ -85,14 +85,12 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -312,7 +310,6 @@ fun FullPageAssistantSheet(
     val isHalfSheet = state.mode == OverlayMode.HALF_SHEET
     BackHandler(onBack = onCollapse)
 
-    val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
     var showQuickActions by remember { mutableStateOf(false) }
@@ -460,7 +457,6 @@ fun FullPageAssistantSheet(
             when (action) {
                 FullPageAssistantFormatter.SheetReleaseAction.EXPAND_TO_FULL -> {
                     if (isHalfSheet) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onExpandToFull()
                     }
                     coroutineScope.launch {
@@ -481,7 +477,6 @@ fun FullPageAssistantSheet(
                     }
                 }
                 FullPageAssistantFormatter.SheetReleaseAction.COLLAPSE -> {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onCollapse()
                     coroutineScope.launch {
                         sheetHeightFraction.animateTo(
@@ -645,7 +640,6 @@ fun FullPageAssistantSheet(
 
                     IconButton(
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (isHalfSheet) onExpandToFull() else onCollapse()
                         },
                         modifier = Modifier
@@ -973,47 +967,15 @@ private fun HalfSheetWarmSmokedBackdrop(
                         .graphicsLayer { alpha = 0.28f }
                 )
             }
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFC5AC8A).copy(alpha = 0.28f), Color.Transparent),
-                        center = Offset(w * 0.94f, h * 0.82f),
-                        radius = w * 0.56f
-                    ),
-                    center = Offset(w * 0.94f, h * 0.82f),
-                    radius = w * 0.56f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF9E8462).copy(alpha = 0.24f), Color.Transparent),
-                        center = Offset(w * 0.06f, h * 0.72f),
-                        radius = w * 0.50f
-                    ),
-                    center = Offset(w * 0.06f, h * 0.72f),
-                    radius = w * 0.50f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
-                        center = Offset(w * 0.50f, h * 0.94f),
-                        radius = w * 0.60f
-                    ),
-                    center = Offset(w * 0.50f, h * 0.94f),
-                    radius = w * 0.60f
-                )
-            }
-
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.00f to Color(0xEC070709),
-                            0.68f to Color(0xDC0A0908),
-                            0.90f to Color(0xB8161310),
-                            1.00f to Color(0x9C211C17)
+                            0.00f to Color(0xEA07080B),
+                            0.68f to Color(0xD80A0B0E),
+                            0.90f to Color(0xB4121419),
+                            1.00f to Color(0x94181B22)
                         )
                     )
             )
@@ -1090,36 +1052,16 @@ private fun FullPageBottomBlurredGlowBackdrop(
                         start = Offset(0f, h * 0.25f),
                         end = Offset(w, h)
                     )
-                    val leftCaustic = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
-                        center = Offset(w * 0.12f, h * 0.84f),
-                        radius = w * 0.42f
-                    )
-                    val rightCaustic = Brush.radialGradient(
-                        colors = listOf(Color(0xFFDCE6F5).copy(alpha = 0.13f), Color.Transparent),
-                        center = Offset(w * 0.88f, h * 0.84f),
-                        radius = w * 0.42f
-                    )
                     val bottomSpecularRim = Brush.horizontalGradient(
                         0.00f to Color.Transparent,
-                        0.14f to Color.White.copy(alpha = 0.22f),
-                        0.50f to Color.White.copy(alpha = 0.42f),
-                        0.86f to Color.White.copy(alpha = 0.22f),
+                        0.14f to Color.White.copy(alpha = 0.20f),
+                        0.50f to Color.White.copy(alpha = 0.36f),
+                        0.86f to Color.White.copy(alpha = 0.20f),
                         1.00f to Color.Transparent
                     )
                     onDrawBehind {
                         drawRect(brush = crystalVeil)
                         drawRect(brush = diagonalSheen)
-                        drawCircle(
-                            brush = leftCaustic,
-                            center = Offset(w * 0.12f, h * 0.84f),
-                            radius = w * 0.42f
-                        )
-                        drawCircle(
-                            brush = rightCaustic,
-                            center = Offset(w * 0.88f, h * 0.84f),
-                            radius = w * 0.42f
-                        )
                         drawLine(
                             brush = bottomSpecularRim,
                             start = Offset(0f, h - 1.dp.toPx()),

@@ -100,4 +100,37 @@ class GeminiIntelligenceBridgeTest {
         assertTrue(snap.isGeminiActive)
         assertEquals(VoiceSessionState.THINKING, snap.voiceState)
     }
+
+    @Test
+    fun detectsLowerGeminiSheetTopAndComputesSafeMaskGeometry() {
+        val screenH = 2400
+        val screenW = 1080
+        val detectedTop = GeminiIntelligenceAnalyzer.computeLowerSheetTopPx(
+            screenHeightPx = screenH,
+            windowTopPx = 0,
+            windowBottomPx = screenH,
+            lowerNodeTopsPx = listOf(1680, 1820, 2100)
+        )
+        assertEquals(1680, detectedTop)
+
+        // Mask covers the lower sheet + side rails without invading the top 42% Liquid Glass zone
+        val geom = com.liquidglass.gemini.ui.computeGeminiMaskGeometry(
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
+            density = 3.0f,
+            detectedLowerTopPx = detectedTop
+        )
+        assertTrue(geom.sideStripWidthPx >= 84f)
+        assertTrue(geom.lowerMaskTopPx <= 1680f)
+        assertTrue(geom.lowerMaskTopPx >= screenH * 0.42f)
+
+        // Even if Gemini reports a very high node, the mask never covers our top Liquid Glass overlay
+        val clampedGeom = com.liquidglass.gemini.ui.computeGeminiMaskGeometry(
+            screenWidthPx = screenW,
+            screenHeightPx = screenH,
+            density = 3.0f,
+            detectedLowerTopPx = 200
+        )
+        assertEquals(screenH * 0.42f, clampedGeom.lowerMaskTopPx, 0.5f)
+    }
 }

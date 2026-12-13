@@ -120,20 +120,51 @@ jobs:
             printf 'GEMINI_API_KEY=%s\n' "${GEMINI_API_KEY}" > .env
           fi
 
-      - name: Prepare debug keystore
+      - name: Restore cached fallback debug keystore
+        uses: actions/cache@v4
+        with:
+          path: .ci-keystore
+          key: liquidglass-debug-keystore-v1
+
+      - name: Prepare persistent debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           rm -f debug.keystore
-          if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
-            if tr -d ' \t\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore && \
-               keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
-              echo "Decoded valid debug.keystore from debug.keystore.base64"
+          mkdir -p .ci-keystore
+
+          is_valid_keystore() {
+            [ -f "$1" ] && [ -s "$1" ] && \
+              keytool -list -keystore "$1" -storepass android -alias androiddebugkey >/dev/null 2>&1
+          }
+
+          if [ -n "${DEBUG_KEYSTORE_BASE64}" ]; then
+            if printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d ' \t\r\n' | base64 --decode > debug.keystore && \
+               is_valid_keystore debug.keystore; then
+              echo "Using persistent debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
             else
-              echo "Warning: debug.keystore.base64 invalid, regenerating debug.keystore"
               rm -f debug.keystore
             fi
           fi
+
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
+            if tr -d ' \t\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore && \
+               is_valid_keystore debug.keystore; then
+              echo "Using persistent debug.keystore from repository debug.keystore.base64"
+            else
+              echo "Warning: debug.keystore.base64 invalid, checking cached keystore"
+              rm -f debug.keystore
+            fi
+          fi
+
+          if [ ! -f debug.keystore ] && is_valid_keystore .ci-keystore/debug.keystore; then
+            cp .ci-keystore/debug.keystore debug.keystore
+            echo "Restored persistent debug.keystore from GitHub Actions cache"
+          fi
+
           if [ ! -f debug.keystore ]; then
+            echo "Generating new persistent debug.keystore and caching for future APK updates"
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -144,6 +175,10 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+
+          cp debug.keystore .ci-keystore/debug.keystore
+          echo "Active APK signing certificate:"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "Alias name:|SHA256:" || true
 
       - name: Check optional release signing secrets
         id: release_signing
@@ -164,19 +199,24 @@ jobs:
         env:
           INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
-          VERSION_NAME="${VERSION_NAME:-1.0}"
+          BASE_VERSION="1.0"
+          APP_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          APP_VERSION_NAME="${BASE_VERSION}.${GITHUB_RUN_NUMBER}"
 
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           elif [ -n "${INPUT_RELEASE_TAG}" ]; then
             TAG="${INPUT_RELEASE_TAG}"
           else
-            TAG="v${VERSION_NAME}.${GITHUB_RUN_NUMBER}"
+            TAG="v${APP_VERSION_NAME}"
           fi
 
-          echo "version_name=${VERSION_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "APP_VERSION_CODE=${APP_VERSION_CODE}" >> "${GITHUB_ENV}"
+          echo "APP_VERSION_NAME=${APP_VERSION_NAME}" >> "${GITHUB_ENV}"
+          echo "version_code=${APP_VERSION_CODE}" >> "${GITHUB_OUTPUT}"
+          echo "version_name=${APP_VERSION_NAME}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved APK versionCode=${APP_VERSION_CODE}, versionName=${APP_VERSION_NAME}, tag=${TAG}"
 
       - name: Select Gradle command
         id: gradle_cmd

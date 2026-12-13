@@ -217,6 +217,7 @@ fun Modifier.liquidGlassWell(
  * Studio obsidian backdrop with subtle gyroscope-reactive luminous chromatic caustics
  * so every translucent Liquid Glass panel visibly refracts ambient light and depth.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun LiquidGlassAmbientCanvas(
     primaryTint: Color,
@@ -224,80 +225,18 @@ fun LiquidGlassAmbientCanvas(
     animateTilt: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val tiltState = rememberEnvironmentTiltState(enabled = animateTilt)
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianVoid)
             .drawWithCache {
-                val c1 = Offset(size.width * 0.24f, size.height * 0.12f)
-                val r1 = (size.width * 0.88f).coerceAtLeast(1f)
-                val b1 = Brush.radialGradient(
-                    colors = listOf(
-                        accentTint.copy(alpha = 0.13f),
-                        IndigoTrack.copy(alpha = 0.07f),
-                        Color.Transparent
-                    ),
-                    center = c1,
-                    radius = r1
+                val topSheen = Brush.verticalGradient(
+                    0.00f to Color.White.copy(alpha = 0.045f),
+                    0.32f to Color.Transparent,
+                    1.00f to Color.Transparent
                 )
-
-                val c2 = Offset(size.width * 0.84f, size.height * 0.34f)
-                val r2 = (size.width * 0.76f).coerceAtLeast(1f)
-                val b2 = Brush.radialGradient(
-                    colors = listOf(
-                        primaryTint.copy(alpha = 0.10f),
-                        PrismAmber.copy(alpha = 0.05f),
-                        Color.Transparent
-                    ),
-                    center = c2,
-                    radius = r2
-                )
-
-                val c3 = Offset(size.width * 0.48f, size.height * 0.76f)
-                val r3 = (size.width * 0.92f).coerceAtLeast(1f)
-                val b3 = Brush.radialGradient(
-                    colors = listOf(
-                        AppleBlue.copy(alpha = 0.09f),
-                        PrismMagenta.copy(alpha = 0.045f),
-                        Color.Transparent
-                    ),
-                    center = c3,
-                    radius = r3
-                )
-
-                val arcPath = Path().apply {
-                    moveTo(-size.width * 0.12f, size.height * 0.38f)
-                    quadraticTo(
-                        size.width * 0.46f,
-                        size.height * 0.24f,
-                        size.width * 1.12f,
-                        size.height * 0.48f
-                    )
-                }
-                val arcBrush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        PrismCyan.copy(alpha = 0.07f),
-                        Color.White.copy(alpha = 0.05f),
-                        IndigoTrack.copy(alpha = 0.06f),
-                        Color.Transparent
-                    )
-                )
-                val arcStroke = Stroke(width = 48.dp.toPx(), cap = StrokeCap.Round)
-
                 onDrawBehind {
-                    val tilt = tiltState.value
-                    val shiftX = tilt.x * size.width * 0.05f
-                    val shiftY = tilt.y * size.height * 0.035f
-                    if (shiftX != 0f || shiftY != 0f) {
-                        drawContext.transform.translate(shiftX, shiftY)
-                    }
-                    drawCircle(brush = b1, radius = r1, center = c1)
-                    drawCircle(brush = b2, radius = r2, center = c2)
-                    drawCircle(brush = b3, radius = r3, center = c3)
-                    drawPath(path = arcPath, brush = arcBrush, style = arcStroke)
+                    drawRect(brush = topSheen)
                 }
             }
     )

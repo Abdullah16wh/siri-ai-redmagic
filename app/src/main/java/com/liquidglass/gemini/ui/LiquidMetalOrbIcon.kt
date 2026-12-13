@@ -234,19 +234,11 @@ private const val LIQUID_METAL_ORB_AGSL = """
             float3 barTint = prismSweep(0.02 + (float(barIdx) / 15.0) * 0.72 + time * 0.04);
             float barIntensity = 0.36 + 0.88 * barVal;
 
-            // Delicate mirrored spectral envelope contour tracing across the peaks
-            float contourTaper = sqrt(max(1.0 - sp.x * sp.x * 1.12, 0.08));
-            float contourH = mix(0.06, 0.54 * contourTaper, clamp(smoothSpec * 0.90 + audioLevel * 0.12, 0.0, 1.0));
-            float contourDist = min(abs(sp.y - contourH), abs(sp.y + contourH));
-            float contourLine = exp(-contourDist / max(pixelAa * 1.8, 0.009)) * (0.28 + 0.62 * smoothSpec);
-            float3 contourTint = prismSweep(0.02 + uSpec * 0.72 + time * 0.04);
-
             float chamberMask = smoothstep(0.93, 0.75, spLen) * smoothstep(0.86, 0.77, abs(sp.x));
             float3 crystalBar = (barTint * (barBody * 0.78 + barHalo * (0.24 + barVal * 0.38)) +
                                  mix(barTint, float3(1.0), 0.78) * barInnerCore * 0.58) * barIntensity;
-            float3 peakTrace = mix(contourTint, float3(1.0), 0.45) * contourLine * 0.62;
 
-            spectrumLayer = (crystalBar + peakTrace) * chamberMask * spectrumMix;
+            spectrumLayer = crystalBar * chamberMask * spectrumMix;
         }
 
         // --- 4 SEPARATE, CRISP MULTI-HARMONIC FREQUENCY-REACTIVE SIRI WAVE RIBBONS ---

@@ -1,11 +1,6 @@
 package com.liquidglass.gemini.system
 
 import android.content.Context
-import android.os.SystemClock
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import com.liquidglass.gemini.model.HapticPatternStyle
 import com.liquidglass.gemini.model.OverlayMode
 import com.liquidglass.gemini.model.VoiceCustomizationConfig
@@ -49,390 +44,36 @@ data class HapticPulseSpec(
 }
 
 /**
- * Hardware-aware haptic engine that translates Gemini Live voice session states, overlay
- * morph transitions, 16-band FFT spectrum dynamics, and the Siri oval orb wave phase into
- * crisp custom vibration waveforms and Android 13+ primitive compositions.
+ * No-op haptic coordinator (vibration is disabled across the app).
+ * Retains pure-math companion helpers for deterministic unit tests.
  */
+@Suppress("UNUSED_PARAMETER")
 class OrbHapticEngine(context: Context) {
 
-    private val vibrator: Vibrator? = try {
-        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-    } catch (_: Exception) {
-        null
-    }
+    fun resetTracking() = Unit
 
-    private val hasVibrator: Boolean = vibrator?.hasVibrator() == true
-    private val hasAmplitudeControl: Boolean = vibrator?.hasAmplitudeControl() == true
+    fun cancelAll() = Unit
 
-    private val supportsLowTick: Boolean
-    private val supportsTick: Boolean
-    private val supportsQuickRise: Boolean
-    private val supportsQuickFall: Boolean
-    private val supportsSpin: Boolean
-
-    init {
-        val supportFlags = if (hasVibrator && vibrator != null) {
-            try {
-                vibrator.arePrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
-                    VibrationEffect.Composition.PRIMITIVE_TICK,
-                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
-                    VibrationEffect.Composition.PRIMITIVE_QUICK_FALL,
-                    VibrationEffect.Composition.PRIMITIVE_SPIN
-                )
-            } catch (_: Exception) {
-                BooleanArray(5) { false }
-            }
-        } else {
-            BooleanArray(5) { false }
-        }
-        supportsLowTick = supportFlags.getOrElse(0) { false }
-        supportsTick = supportFlags.getOrElse(1) { false }
-        supportsQuickRise = supportFlags.getOrElse(2) { false }
-        supportsQuickFall = supportFlags.getOrElse(3) { false }
-        supportsSpin = supportFlags.getOrElse(4) { false }
-    }
-
-    private val touchAttributes = VibrationAttributes.Builder()
-        .setUsage(VibrationAttributes.USAGE_TOUCH)
-        .build()
-
-    private val mediaSyncAttributes = VibrationAttributes.Builder()
-        .setUsage(VibrationAttributes.USAGE_MEDIA)
-        .build()
-
-    @Volatile
-    private var lastFramePulseMs: Long = 0L
-
-    @Volatile
-    private var lastAudioEnergy: Float = 0f
-
-    @Volatile
-    private var lastVoiceState: VoiceSessionState = VoiceSessionState.IDLE
-
-    fun resetTracking() {
-        lastAudioEnergy = 0f
-        lastFramePulseMs = 0L
-    }
-
-    fun cancelAll() {
-        resetTracking()
-        if (!hasVibrator) return
-        try {
-            vibrator?.cancel()
-        } catch (_: Exception) {
-        }
-    }
-
-    /**
-     * Tactile cue synced with Gemini Live state transitions (ignition, listening halo,
-     * thinking aurora spin, speaking bloom, idle settle, or attention alert).
-     */
     fun onVoiceStateTransition(
         nextState: VoiceSessionState,
         config: VoiceCustomizationConfig
-    ) {
-        val previous = lastVoiceState
-        lastVoiceState = nextState
-        if (previous == nextState) return
-        if (!isHapticsActive(config) || !hasVibrator) {
-            if (nextState == VoiceSessionState.IDLE) resetTracking()
-            return
-        }
+    ) = Unit
 
-        val scale = config.hapticIntensity.coerceIn(0.15f, 1.0f)
-        when (nextState) {
-            VoiceSessionState.CONNECTING -> {
-                if (supportsQuickRise && supportsLowTick) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.58f * scale).coerceIn(0.12f, 1f))
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.68f * scale).coerceIn(0.15f, 1f), 26)
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(
-                        timings = longArrayOf(18L, 20L, 28L),
-                        amplitudes = scaledAmps(intArrayOf(55, 115, 175), scale),
-                        attrs = touchAttributes
-                    )
-                }
-            }
-            VoiceSessionState.LISTENING -> {
-                if (supportsLowTick && supportsTick) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.65f * scale).coerceIn(0.15f, 1f))
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (0.82f * scale).coerceIn(0.18f, 1f), 42)
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(
-                        timings = longArrayOf(16L, 34L, 22L),
-                        amplitudes = scaledAmps(intArrayOf(120, 0, 185), scale),
-                        attrs = touchAttributes
-                    )
-                }
-            }
-            VoiceSessionState.THINKING -> {
-                if (supportsSpin) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_SPIN, (0.60f * scale).coerceIn(0.15f, 1f))
-                        .compose()
-                    vibrateSafely(comp, mediaSyncAttributes)
-                } else {
-                    vibrateWaveform(
-                        timings = longArrayOf(20L, 32L, 24L, 32L, 18L),
-                        amplitudes = scaledAmps(intArrayOf(85, 0, 140, 0, 95), scale),
-                        attrs = mediaSyncAttributes
-                    )
-                }
-            }
-            VoiceSessionState.SPEAKING -> {
-                if (supportsQuickRise) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.64f * scale).coerceIn(0.15f, 1f))
-                        .compose()
-                    vibrateSafely(comp, mediaSyncAttributes)
-                } else {
-                    vibrateWaveform(
-                        timings = longArrayOf(16L, 18L, 24L),
-                        amplitudes = scaledAmps(intArrayOf(80, 150, 105), scale),
-                        attrs = mediaSyncAttributes
-                    )
-                }
-            }
-            VoiceSessionState.IDLE -> {
-                resetTracking()
-                if (previous != VoiceSessionState.ERROR) {
-                    if (supportsQuickFall) {
-                        val comp = VibrationEffect.startComposition()
-                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_FALL, (0.48f * scale).coerceIn(0.10f, 1f))
-                            .compose()
-                        vibrateSafely(comp, touchAttributes)
-                    } else {
-                        vibrateWaveform(
-                            timings = longArrayOf(22L, 18L),
-                            amplitudes = scaledAmps(intArrayOf(110, 48), scale),
-                            attrs = touchAttributes
-                        )
-                    }
-                }
-            }
-            VoiceSessionState.ERROR -> {
-                resetTracking()
-                vibrateWaveform(
-                    timings = longArrayOf(20L, 34L, 20L, 34L, 24L),
-                    amplitudes = scaledAmps(intArrayOf(175, 0, 175, 0, 115), scale),
-                    attrs = touchAttributes
-                )
-            }
-        }
-    }
-
-    /**
-     * Liquid meniscus snap synced to the 3-stage droplet/ask-bar/card morph.
-     */
     fun onOverlayModeChanged(
         mode: OverlayMode,
         config: VoiceCustomizationConfig
-    ) {
-        if (!isHapticsActive(config) || !hasVibrator) return
-        val scale = config.hapticIntensity.coerceIn(0.15f, 1.0f)
-        when (mode) {
-            OverlayMode.COMPACT_DROPLET -> {
-                if (supportsLowTick) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.48f * scale).coerceIn(0.12f, 1f))
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(longArrayOf(14L), scaledAmps(intArrayOf(95), scale), touchAttributes)
-                }
-            }
-            OverlayMode.ASK_BAR -> {
-                if (supportsQuickRise) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.56f * scale).coerceIn(0.14f, 1f))
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(longArrayOf(16L, 20L), scaledAmps(intArrayOf(90, 155), scale), touchAttributes)
-                }
-            }
-            OverlayMode.EXPANDED_CARD -> {
-                if (supportsLowTick && supportsTick) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.55f * scale).coerceIn(0.14f, 1f))
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (0.72f * scale).coerceIn(0.16f, 1f), 28)
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(longArrayOf(18L, 26L, 22L), scaledAmps(intArrayOf(105, 0, 170), scale), touchAttributes)
-                }
-            }
-            OverlayMode.HALF_SHEET -> {
-                if (supportsQuickRise && supportsLowTick) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.52f * scale).coerceIn(0.14f, 1f))
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.64f * scale).coerceIn(0.14f, 1f), 26)
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(longArrayOf(16L, 22L, 22L), scaledAmps(intArrayOf(108, 0, 165), scale), touchAttributes)
-                }
-            }
-            OverlayMode.FULL_PAGE -> {
-                if (supportsQuickRise && supportsTick) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.62f * scale).coerceIn(0.16f, 1f))
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (0.78f * scale).coerceIn(0.18f, 1f), 34)
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(longArrayOf(18L, 24L, 26L), scaledAmps(intArrayOf(115, 0, 185), scale), touchAttributes)
-                }
-            }
-        }
-    }
+    ) = Unit
 
-    /**
-     * Continuous audio-and-wave-phase haptic frame called during live Gemini Live speech,
-     * microphone listening, and Siri wave overlay pulses.
-     */
     fun onOrbWaveFrame(
         voiceState: VoiceSessionState,
         audioLevel: Float,
         spectrumBands: List<Float>,
         wavePhaseRad: Float,
         config: VoiceCustomizationConfig,
-        nowMs: Long = SystemClock.elapsedRealtime()
-    ) {
-        if (!isHapticsActive(config) || !hasVibrator) return
-        val isActiveSession = voiceState == VoiceSessionState.SPEAKING ||
-            voiceState == VoiceSessionState.LISTENING ||
-            voiceState == VoiceSessionState.THINKING ||
-            voiceState == VoiceSessionState.CONNECTING
-        if (!isActiveSession) return
+        nowMs: Long = 0L
+    ) = Unit
 
-        val cooldown = config.hapticPattern.cooldownMs.coerceAtLeast(45L)
-        if (nowMs - lastFramePulseMs < cooldown) return
-
-        val prevEnergy = lastAudioEnergy
-        val spec = computeOrbHapticPulse(
-            pattern = config.hapticPattern,
-            voiceState = voiceState,
-            audioLevel = audioLevel,
-            prevEnergy = prevEnergy,
-            spectrumBands = spectrumBands,
-            wavePhaseRad = wavePhaseRad,
-            intensity = config.hapticIntensity
-        )
-        lastAudioEnergy = audioLevel.coerceIn(0f, 1f)
-        if (spec == null) return
-
-        lastFramePulseMs = nowMs
-
-        if (spec.useDualTickPrimitives && supportsLowTick && supportsTick &&
-            config.hapticPattern == HapticPatternStyle.CRYSTAL_CADENCE
-        ) {
-            val tickAmp = (spec.peakAmplitude / 255f).coerceIn(0.14f, 1f)
-            val comp = VibrationEffect.startComposition()
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, tickAmp)
-                .compose()
-            vibrateSafely(comp, mediaSyncAttributes)
-            return
-        }
-
-        if (spec.useDualTickPrimitives && supportsLowTick && supportsTick &&
-            config.hapticPattern == HapticPatternStyle.ORB_HARMONIC &&
-            spec.waveCrestAlignment > 0.72f
-        ) {
-            val lowAmp = ((spec.peakAmplitude / 255f) * 0.86f).coerceIn(0.14f, 1f)
-            val highAmp = (spec.peakAmplitude / 255f).coerceIn(0.16f, 1f)
-            val comp = VibrationEffect.startComposition()
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, lowAmp)
-                .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, highAmp, 22)
-                .compose()
-            vibrateSafely(comp, mediaSyncAttributes)
-            return
-        }
-
-        vibrateWaveform(spec.timingsMs, spec.amplitudes, mediaSyncAttributes)
-    }
-
-    /**
-     * Immediate 220ms sample tactile signature when user picks a haptic pattern or adjusts strength.
-     */
-    fun previewPattern(pattern: HapticPatternStyle, intensity: Float) {
-        if (pattern == HapticPatternStyle.OFF || !hasVibrator) return
-        val scale = intensity.coerceIn(0.15f, 1.0f)
-        when (pattern) {
-            HapticPatternStyle.ORB_HARMONIC -> {
-                if (supportsLowTick && supportsTick && supportsQuickRise) {
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.62f * scale).coerceIn(0.15f, 1f))
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.76f * scale).coerceIn(0.18f, 1f), 28)
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (0.85f * scale).coerceIn(0.20f, 1f), 32)
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(
-                        longArrayOf(18L, 26L, 26L, 24L, 18L),
-                        scaledAmps(intArrayOf(115, 0, 200, 0, 145), scale),
-                        touchAttributes
-                    )
-                }
-            }
-            HapticPatternStyle.LIQUID_PULSE -> {
-                vibrateWaveform(
-                    longArrayOf(22L, 26L, 30L, 24L),
-                    scaledAmps(intArrayOf(75, 165, 210, 95), scale),
-                    touchAttributes
-                )
-            }
-            HapticPatternStyle.CRYSTAL_CADENCE -> {
-                if (supportsTick) {
-                    val tickScale = (0.78f * scale).coerceIn(0.18f, 1f)
-                    val comp = VibrationEffect.startComposition()
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, tickScale)
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (tickScale * 0.88f).coerceIn(0.15f, 1f), 45)
-                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (tickScale * 1.05f).coerceIn(0.18f, 1f), 45)
-                        .compose()
-                    vibrateSafely(comp, touchAttributes)
-                } else {
-                    vibrateWaveform(
-                        longArrayOf(12L, 38L, 12L, 38L, 14L),
-                        scaledAmps(intArrayOf(180, 0, 155, 0, 205), scale),
-                        touchAttributes
-                    )
-                }
-            }
-            HapticPatternStyle.OFF -> Unit
-        }
-    }
-
-    private fun isHapticsActive(config: VoiceCustomizationConfig): Boolean =
-        config.hapticSyncEnabled && config.hapticPattern != HapticPatternStyle.OFF
-
-    private fun vibrateWaveform(
-        timings: LongArray,
-        amplitudes: IntArray,
-        attrs: VibrationAttributes
-    ) {
-        if (!hasVibrator) return
-        val effect = if (hasAmplitudeControl) {
-            VibrationEffect.createWaveform(timings, amplitudes, -1)
-        } else {
-            VibrationEffect.createWaveform(timings, -1)
-        }
-        vibrateSafely(effect, attrs)
-    }
-
-    private fun vibrateSafely(effect: VibrationEffect, attrs: VibrationAttributes) {
-        try {
-            vibrator?.vibrate(effect, attrs)
-        } catch (_: Exception) {
-        }
-    }
+    fun previewPattern(pattern: HapticPatternStyle, intensity: Float) = Unit
 
     companion object {
         private fun scaledAmps(base: IntArray, scale: Float): IntArray =

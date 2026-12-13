@@ -56,7 +56,7 @@
     <string name="overlay_listening">Listening…</string>
     <string name="overlay_connecting">Connecting…</string>
     <string name="overlay_thinking">Analyzing screen…</string>
-    <string name="overlay_ready_prompt">Tap to collapse · Long-press to speak · Swipe down to capture screen</string>
+    <string name="overlay_ready_prompt">Ask Gemini</string>
     <string name="cd_chrome_orb">Animated liquid mercury Gemini chrome orb</string>
     <string name="cd_toggle_api_visibility">Toggle API key visibility</string>
     <string name="cd_close_demo">Close demo stage</string>

@@ -23,7 +23,9 @@ data class GeminiIntelligenceSnapshot(
     val latestUserPrompt: String = "",
     val latestResponseText: String = "",
     val hasEditableInput: Boolean = false,
-    val hasMicButton: Boolean = false
+    val hasMicButton: Boolean = false,
+    val lowerSheetTopPx: Int = -1,
+    val screenHeightPx: Int = 0
 )
 
 /**
@@ -277,6 +279,35 @@ object GeminiIntelligenceAnalyzer {
         if (lower.matches(Regex("^\\d{1,2}:\\d{2}(\\s?[ap]m)?$"))) return true
         return false
     }
+
+    /**
+     * Resolves the top Y coordinate (in screen px) of Google's lower Gemini Intelligence bar/sheet
+     * from the Gemini Accessibility window bounds and visible interactive nodes in the lower portion
+     * of the display. Returns -1 if no lower-sheet bound could be confidently isolated.
+     */
+    fun computeLowerSheetTopPx(
+        screenHeightPx: Int,
+        windowTopPx: Int,
+        windowBottomPx: Int,
+        lowerNodeTopsPx: List<Int>
+    ): Int {
+        if (screenHeightPx <= 0) return -1
+        val minSheetTop = (screenHeightPx * 0.42f).toInt()
+        val maxSheetTop = (screenHeightPx * 0.90f).toInt()
+
+        var bestTop = Int.MAX_VALUE
+        // If the Gemini Accessibility window itself is a bottom-anchored sheet, trust its top bound
+        if (windowTopPx in minSheetTop..maxSheetTop && windowBottomPx >= (screenHeightPx * 0.85f).toInt()) {
+            bestTop = windowTopPx
+        }
+        // Inspect interactive / text nodes placed in the lower region of the screen
+        for (nodeTop in lowerNodeTopsPx) {
+            if (nodeTop in minSheetTop..maxSheetTop && nodeTop < bestTop) {
+                bestTop = nodeTop
+            }
+        }
+        return if (bestTop == Int.MAX_VALUE) -1 else bestTop
+    }
 }
 
 /**
@@ -341,7 +372,8 @@ object GeminiIntelligenceBridge {
                 bounds.height() < (displayHeight * 0.92f).toInt()
 
             val nodes = ArrayList<GeminiIntelligenceAnalyzer.RawNodeText>(48)
-            collectRawNodes(root, depth = 0, out = nodes)
+            val lowerNodeTops = ArrayList<Int>(24)
+            collectRawNodes(root, depth = 0, out = nodes, lowerNodeTops = lowerNodeTops, displayHeight = displayHeight)
 
             val snapshot = GeminiIntelligenceAnalyzer.analyzeGeminiNodes(
                 packageName = pkg,
@@ -352,7 +384,16 @@ object GeminiIntelligenceBridge {
                 lastKnownPrompt = lastKnownPrompt
             )
             if (snapshot.isGeminiActive) {
-                return snapshot
+                val detectedTop = GeminiIntelligenceAnalyzer.computeLowerSheetTopPx(
+                    screenHeightPx = displayHeight,
+                    windowTopPx = bounds.top,
+                    windowBottomPx = bounds.bottom,
+                    lowerNodeTopsPx = lowerNodeTops
+                )
+                return snapshot.copy(
+                    lowerSheetTopPx = detectedTop,
+                    screenHeightPx = displayHeight
+                )
             }
         }
 
@@ -364,8 +405,11 @@ object GeminiIntelligenceBridge {
                 (pkg == GeminiIntelligenceAnalyzer.GEMINI_APP_PACKAGE ||
                     pkg == GeminiIntelligenceAnalyzer.GOOGLE_APP_PACKAGE)
             ) {
+                val rootBounds = android.graphics.Rect()
+                activeRoot.getBoundsInScreen(rootBounds)
                 val nodes = ArrayList<GeminiIntelligenceAnalyzer.RawNodeText>(48)
-                collectRawNodes(activeRoot, depth = 0, out = nodes)
+                val lowerNodeTops = ArrayList<Int>(24)
+                collectRawNodes(activeRoot, depth = 0, out = nodes, lowerNodeTops = lowerNodeTops, displayHeight = displayHeight)
                 val snapshot = GeminiIntelligenceAnalyzer.analyzeGeminiNodes(
                     packageName = pkg,
                     windowClassName = activeRoot.className?.toString().orEmpty(),
@@ -375,12 +419,21 @@ object GeminiIntelligenceBridge {
                     lastKnownPrompt = lastKnownPrompt
                 )
                 if (snapshot.isGeminiActive) {
-                    return snapshot
+                    val detectedTop = GeminiIntelligenceAnalyzer.computeLowerSheetTopPx(
+                        screenHeightPx = displayHeight,
+                        windowTopPx = rootBounds.top,
+                        windowBottomPx = rootBounds.bottom,
+                        lowerNodeTopsPx = lowerNodeTops
+                    )
+                    return snapshot.copy(
+                        lowerSheetTopPx = detectedTop,
+                        screenHeightPx = displayHeight
+                    )
                 }
             }
         }
 
-        return GeminiIntelligenceSnapshot(isGeminiActive = false)
+        return GeminiIntelligenceSnapshot(isGeminiActive = false, screenHeightPx = displayHeight)
     }
 
     /**
@@ -473,7 +526,9 @@ object GeminiIntelligenceBridge {
         node: AccessibilityNodeInfo,
         depth: Int,
         out: MutableList<GeminiIntelligenceAnalyzer.RawNodeText>,
-        counter: IntArray = intArrayOf(0)
+        counter: IntArray = intArrayOf(0),
+        lowerNodeTops: MutableList<Int>? = null,
+        displayHeight: Int = 0
     ) {
         if (depth > MAX_DEPTH || counter[0] >= MAX_NODES) return
         counter[0]++
@@ -484,7 +539,8 @@ object GeminiIntelligenceBridge {
         val hint = node.hintText?.toString().orEmpty()
         val cls = node.className?.toString().orEmpty()
 
-        if (text.isNotBlank() || desc.isNotBlank() || hint.isNotBlank() || node.isEditable) {
+        val isMeaningfulNode = text.isNotBlank() || desc.isNotBlank() || hint.isNotBlank() || node.isEditable
+        if (isMeaningfulNode) {
             out.add(
                 GeminiIntelligenceAnalyzer.RawNodeText(
                     text = text,
@@ -495,12 +551,19 @@ object GeminiIntelligenceBridge {
                     isClickable = node.isClickable
                 )
             )
+            if (lowerNodeTops != null && displayHeight > 0) {
+                val rect = android.graphics.Rect()
+                node.getBoundsInScreen(rect)
+                if (rect.height() > 0 && rect.top >= (displayHeight * 0.42f).toInt() && rect.bottom <= displayHeight + 64) {
+                    lowerNodeTops.add(rect.top)
+                }
+            }
         }
         val childCount = node.childCount
         for (i in 0 until childCount) {
             if (counter[0] >= MAX_NODES) break
             val child = node.getChild(i) ?: continue
-            collectRawNodes(child, depth + 1, out, counter)
+            collectRawNodes(child, depth + 1, out, counter, lowerNodeTops, displayHeight)
         }
     }
 

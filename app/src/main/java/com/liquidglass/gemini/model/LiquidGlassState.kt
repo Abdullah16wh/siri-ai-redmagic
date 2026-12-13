@@ -132,9 +132,9 @@ data class VoiceCustomizationConfig(
     val spatialSurround3d: Boolean = false,
     val eqPreset: VoiceEqPreset = VoiceEqPreset.FLAT,
     val eqBandGainsDb: List<Float> = VoiceEqPreset.FLAT.defaultGainsDb,
-    val hapticSyncEnabled: Boolean = true,
-    val hapticPattern: HapticPatternStyle = HapticPatternStyle.ORB_HARMONIC,
-    val hapticIntensity: Float = 0.72f
+    val hapticSyncEnabled: Boolean = false,
+    val hapticPattern: HapticPatternStyle = HapticPatternStyle.OFF,
+    val hapticIntensity: Float = 0.0f
 )
 
 @Immutable
@@ -648,11 +648,6 @@ class OverlayPreferences(context: Context) {
             ?.takeIf { it.size == 5 }
             ?: eqPreset.defaultGainsDb
 
-        val hapticStyleName = prefs.getString(KEY_HAPTIC_PATTERN, HapticPatternStyle.ORB_HARMONIC.name)
-        val hapticPattern = runCatching {
-            HapticPatternStyle.valueOf(hapticStyleName ?: HapticPatternStyle.ORB_HARMONIC.name)
-        }.getOrDefault(HapticPatternStyle.ORB_HARMONIC)
-
         return VoiceCustomizationConfig(
             accent = accent,
             voiceIndex = prefs.getInt(KEY_VOICE_INDEX, 6).coerceIn(1, 7),
@@ -664,9 +659,9 @@ class OverlayPreferences(context: Context) {
             spatialSurround3d = prefs.getBoolean(KEY_VOICE_SPATIAL_3D, false),
             eqPreset = eqPreset,
             eqBandGainsDb = parsedBands,
-            hapticSyncEnabled = prefs.getBoolean(KEY_HAPTIC_SYNC_ENABLED, true),
-            hapticPattern = hapticPattern,
-            hapticIntensity = prefs.getFloat(KEY_HAPTIC_INTENSITY, 0.72f).coerceIn(0.15f, 1.00f)
+            hapticSyncEnabled = false,
+            hapticPattern = HapticPatternStyle.OFF,
+            hapticIntensity = 0.0f
         )
     }
 
