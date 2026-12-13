@@ -369,6 +369,8 @@ private fun LiquidGlassConsole(
                 // 1. Minimal Top Bar
                 CompactConsoleHeader(
                     isServiceEnabled = uiState.isAccessibilityEnabled,
+                    isGeminiActive = uiState.isGeminiIntelligenceActive,
+                    onlyOnGeminiActivation = uiState.onlyShowOnGeminiActivation,
                     isVoiceLive = headerLiveActive,
                     audioLevel = headerAudioLevel,
                     audioSpectrum = headerSpectrum,
@@ -408,7 +410,7 @@ private fun LiquidGlassConsole(
                         context.startActivity(intent)
                     },
                     onLaunchGemini = {
-                        GoogleIntelligenceLauncher.launchVoiceAssistant(context)
+                        viewModel.activateGeminiIntelligenceOverlay()
                     }
                 )
 
@@ -429,14 +431,27 @@ private fun LiquidGlassConsole(
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 GeminiEngineCard(
                                     engineMode = uiState.engineMode,
+                                    onlyShowOnGeminiActivation = uiState.onlyShowOnGeminiActivation,
                                     apiKeyInput = uiState.apiKeyInput,
                                     isApiKeyConfigured = uiState.isApiKeyConfigured,
                                     isTestingGemini = uiState.isTestingGemini,
                                     isGeminiVerified = uiState.isGeminiVerified,
                                     geminiStatusMessage = uiState.geminiStatusMessage,
                                     onEngineModeSelected = viewModel::setEngineMode,
+                                    onToggleOnlyOnGeminiActivation = viewModel::setOnlyShowOnGeminiActivation,
                                     onApiKeyChanged = viewModel::onApiKeyChanged,
                                     onSaveAndVerify = viewModel::saveAndVerifyApiKey,
+                                    onOpenAssistSettings = {
+                                        val assistIntent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        runCatching { context.startActivity(assistIntent) }
+                                            .onFailure {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
+                                    },
                                     onPreviewSiriOverlay = {
                                         viewModel.openDemoStage(OverlayMode.COMPACT_DROPLET)
                                         if (!uiState.isVoicePulseActive) {
@@ -615,6 +630,8 @@ private fun LiquidGlassConsole(
 @Composable
 private fun CompactConsoleHeader(
     isServiceEnabled: Boolean,
+    isGeminiActive: Boolean,
+    onlyOnGeminiActivation: Boolean,
     isVoiceLive: Boolean,
     audioLevel: Float,
     audioSpectrum: List<Float>,
@@ -657,7 +674,7 @@ private fun CompactConsoleHeader(
                     color = Color.White
                 )
                 Text(
-                    text = "Optical Gemini Overlay · ${maxRefreshHz}Hz",
+                    text = "Gemini Intelligence Overlay · ${maxRefreshHz}Hz",
                     fontSize = 12.sp,
                     color = ChromeMuted
                 )
@@ -693,8 +710,14 @@ private fun CompactConsoleHeader(
                         .clip(CircleShape)
                         .background(statusDotColor)
                 )
+                val statusText = when {
+                    isGeminiActive -> "Gemini On"
+                    isServiceEnabled && onlyOnGeminiActivation -> "Armed"
+                    isServiceEnabled -> "Active"
+                    else -> "Setup"
+                }
                 Text(
-                    text = if (isServiceEnabled) "Active" else "Ready",
+                    text = statusText,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = ChromeSilver
@@ -1201,7 +1224,11 @@ private fun PrimaryActionBar(
             )
             Spacer(modifier = Modifier.width(7.dp))
             Text(
-                text = if (isAccessibilityEnabled) "Overlay Active" else "Enable Overlay",
+                text = if (isAccessibilityEnabled) {
+                    stringResource(R.string.primary_overlay_armed)
+                } else {
+                    stringResource(R.string.primary_enable_overlay)
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold,
@@ -1225,7 +1252,7 @@ private fun PrimaryActionBar(
             )
             Spacer(modifier = Modifier.width(7.dp))
             Text(
-                text = "Launch Gemini",
+                text = stringResource(R.string.primary_activate_gemini),
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold,
@@ -1306,14 +1333,17 @@ private fun TabItem(
 @Composable
 private fun GeminiEngineCard(
     engineMode: AiEngineMode,
+    onlyShowOnGeminiActivation: Boolean,
     apiKeyInput: String,
     isApiKeyConfigured: Boolean,
     isTestingGemini: Boolean,
     isGeminiVerified: Boolean,
     geminiStatusMessage: String?,
     onEngineModeSelected: (AiEngineMode) -> Unit,
+    onToggleOnlyOnGeminiActivation: (Boolean) -> Unit,
     onApiKeyChanged: (String) -> Unit,
     onSaveAndVerify: () -> Unit,
+    onOpenAssistSettings: () -> Unit,
     onPreviewSiriOverlay: () -> Unit
 ) {
     var keyVisible by rememberSaveable { mutableStateOf(false) }
@@ -1370,14 +1400,6 @@ private fun GeminiEngineCard(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             EngineOptionChip(
-                label = "Gemini API",
-                selected = engineMode == AiEngineMode.GEMINI_API,
-                onClick = { onEngineModeSelected(AiEngineMode.GEMINI_API) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("engine_option_gemini_api")
-            )
-            EngineOptionChip(
                 label = "Gemini Intelligence",
                 selected = isIntelMode,
                 onClick = { onEngineModeSelected(AiEngineMode.GEMINI_INTELLIGENCE) },
@@ -1385,9 +1407,57 @@ private fun GeminiEngineCard(
                     .weight(1.1f)
                     .testTag("engine_option_gemini_intelligence")
             )
+            EngineOptionChip(
+                label = "Gemini API",
+                selected = engineMode == AiEngineMode.GEMINI_API,
+                onClick = { onEngineModeSelected(AiEngineMode.GEMINI_API) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("engine_option_gemini_api")
+            )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Overlay Activation Trigger Toggle (default ON: appears only when Gemini Intelligence activates)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .liquidGlassWell(cornerRadius = 18.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.only_on_gemini_activation_title),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Text(
+                    text = stringResource(R.string.only_on_gemini_activation_subtitle),
+                    fontSize = 11.sp,
+                    color = ChromeMuted,
+                    lineHeight = 15.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Switch(
+                checked = onlyShowOnGeminiActivation,
+                onCheckedChange = onToggleOnlyOnGeminiActivation,
+                modifier = Modifier.testTag("toggle_only_on_gemini_activation"),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Color.White.copy(alpha = 0.28f),
+                    uncheckedThumbColor = ChromeMuted,
+                    uncheckedTrackColor = Color.White.copy(alpha = 0.08f)
+                )
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         AnimatedContent(
             targetState = isIntelMode,
@@ -1397,33 +1467,56 @@ private fun GeminiEngineCard(
             if (intelActive) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Routes voice and queries to native Google Gemini with the 144Hz Siri optical wave overlay.",
+                        text = stringResource(R.string.gemini_intelligence_overlay_desc),
                         fontSize = 13.sp,
                         color = ChromeMuted,
                         lineHeight = 19.sp
                     )
 
-                    LiquidGlassButton(
-                        onClick = onPreviewSiriOverlay,
-                        accentColor = null,
-                        height = 48.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("preview_siri_overlay_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Preview Siri Wave Overlay",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        LiquidGlassButton(
+                            onClick = onPreviewSiriOverlay,
+                            accentColor = null,
+                            height = 48.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preview_siri_overlay_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.button_preview_overlay),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+
+                        LiquidGlassButton(
+                            onClick = onOpenAssistSettings,
+                            accentColor = null,
+                            height = 48.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_assist_settings_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.button_assist_settings),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             } else {

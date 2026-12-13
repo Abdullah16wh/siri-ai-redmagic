@@ -259,7 +259,7 @@ data class MessageCitationData(
 @Immutable
 data class OverlayUiState(
     val mode: OverlayMode = OverlayMode.COMPACT_DROPLET,
-    val engineMode: AiEngineMode = AiEngineMode.GEMINI_API,
+    val engineMode: AiEngineMode = AiEngineMode.GEMINI_INTELLIGENCE,
     val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
     val searchQuery: String = "",
     val isInputFocused: Boolean = false,
@@ -288,7 +288,10 @@ data class OverlayUiState(
     val isHostAppForeground: Boolean = false,
     val isMicMuted: Boolean = false,
     val liveInputTranscript: String = "",
-    val isVoicePlaceholderMode: Boolean = false
+    val isVoicePlaceholderMode: Boolean = false,
+    val onlyShowOnGeminiActivation: Boolean = true,
+    val isGeminiIntelligenceActive: Boolean = false,
+    val isOverlaySummoned: Boolean = false
 )
 
 object DemoWidgets {
@@ -550,6 +553,39 @@ object OverlayRuntimeBus {
     fun setHostAppForeground(foreground: Boolean) {
         _state.update { it.copy(isHostAppForeground = foreground) }
     }
+
+    fun setOnlyShowOnGeminiActivation(enabled: Boolean) {
+        _state.update { it.copy(onlyShowOnGeminiActivation = enabled) }
+    }
+
+    fun setGeminiIntelligenceActive(active: Boolean) {
+        _state.update { it.copy(isGeminiIntelligenceActive = active) }
+    }
+
+    fun summonOverlay(
+        initialMode: OverlayMode = OverlayMode.COMPACT_DROPLET,
+        badge: String = "Gemini Intelligence"
+    ) {
+        _state.update {
+            it.copy(
+                mode = initialMode,
+                isOverlaySummoned = true,
+                statusBadge = badge
+            )
+        }
+    }
+
+    fun dismissOverlay() {
+        _state.update {
+            it.copy(
+                mode = OverlayMode.COMPACT_DROPLET,
+                isInputFocused = false,
+                isOverlaySummoned = false,
+                isGeminiIntelligenceActive = false,
+                backdropBitmap = null
+            )
+        }
+    }
 }
 
 /**
@@ -568,13 +604,20 @@ class OverlayPreferences(context: Context) {
     fun getEngineMode(): AiEngineMode {
         val stored = prefs.getString(KEY_ENGINE_MODE, null)
         if (stored != null) {
-            return runCatching { AiEngineMode.valueOf(stored) }.getOrDefault(AiEngineMode.GEMINI_API)
+            return runCatching { AiEngineMode.valueOf(stored) }.getOrDefault(AiEngineMode.GEMINI_INTELLIGENCE)
         }
         return if (getApiKey().isNotBlank()) AiEngineMode.GEMINI_API else AiEngineMode.GEMINI_INTELLIGENCE
     }
 
     fun saveEngineMode(mode: AiEngineMode) {
         prefs.edit().putString(KEY_ENGINE_MODE, mode.name).apply()
+    }
+
+    fun isOnlyShowOnGeminiActivation(): Boolean =
+        prefs.getBoolean(KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION, true)
+
+    fun saveOnlyShowOnGeminiActivation(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION, enabled).apply()
     }
 
     fun isAutoScreenContextEnabled(): Boolean =
@@ -714,5 +757,6 @@ class OverlayPreferences(context: Context) {
         private const val KEY_AUDIO_REFRACTION_MULTIPLIER = "optical_audio_refraction_multiplier"
         private const val KEY_AUTO_SCREEN_CONTEXT = "auto_screen_context_enabled"
         private const val KEY_PHOTO_CROSS_REF_ENABLED = "photo_cross_ref_enabled"
+        private const val KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION = "only_show_on_gemini_activation"
     }
 }

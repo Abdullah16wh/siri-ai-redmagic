@@ -91,19 +91,35 @@ object GoogleIntelligenceLauncher {
         }
     }
 
-    fun launchVoiceAssistant(context: Context): Boolean {
-        val candidates = listOf(
-            context.packageManager.getLaunchIntentForPackage(GEMINI_PACKAGE)
-                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            Intent(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            context.packageManager.getLaunchIntentForPackage(GOOGLE_APP_PACKAGE)
-                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    /**
+     * Activates Google's native Gemini Intelligence overlay (via package-scoped ACTION_ASSIST /
+     * ACTION_VOICE_COMMAND first, then the standalone Gemini app) without ever routing back into
+     * LiquidGlassGemini's own assist trigger activity.
+     */
+    fun launchGeminiIntelligenceOverlay(context: Context): Boolean {
+        val pm = context.packageManager
+        val explicitAssistIntents = listOf(
+            Intent(Intent.ACTION_ASSIST).setPackage(GEMINI_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Intent.ACTION_ASSIST).setPackage(GOOGLE_APP_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GEMINI_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GOOGLE_APP_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            pm.getLaunchIntentForPackage(GEMINI_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            pm.getLaunchIntentForPackage(GOOGLE_APP_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-        for (intent in candidates) {
-            if (intent != null && tryStart(context, intent)) {
+        for (intent in explicitAssistIntents) {
+            if (intent != null && intent.resolveActivity(pm) != null && tryStart(context, intent)) {
                 return true
             }
+        }
+        return false
+    }
+
+    fun launchVoiceAssistant(context: Context): Boolean {
+        if (launchGeminiIntelligenceOverlay(context)) return true
+        val fallback = Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val resolved = fallback.resolveActivity(context.packageManager)
+        if (resolved != null && resolved.packageName != context.packageName) {
+            return tryStart(context, fallback)
         }
         return false
     }
@@ -111,6 +127,9 @@ object GoogleIntelligenceLauncher {
     fun launchQuery(context: Context, query: String): Boolean {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return launchVoiceAssistant(context)
+
+        // Prefer launching Gemini Intelligence / Gemini app directly instead of plain web search
+        if (launchGeminiIntelligenceOverlay(context)) return true
 
         val searchIntent = Intent(Intent.ACTION_WEB_SEARCH).apply {
             putExtra(SearchManager.QUERY, trimmed)

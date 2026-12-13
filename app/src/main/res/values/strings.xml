@@ -169,4 +169,14 @@
     <string name="live_voice_firebase_notice">Cloud Gemini Live voice requires Firebase AI Logic (or a personal Gemini API key in Engine).</string>
     <string name="cd_live_voice_mute">Toggle microphone mute</string>
     <string name="cd_live_voice_stop">End Gemini Live voice session</string>
+
+    <string name="qs_tile_label">Liquid Glass Gemini</string>
+    <string name="primary_activate_gemini">Activate Gemini</string>
+    <string name="primary_enable_overlay">Enable Overlay</string>
+    <string name="primary_overlay_armed">Overlay Armed</string>
+    <string name="only_on_gemini_activation_title">Show Only on Gemini Activation</string>
+    <string name="only_on_gemini_activation_subtitle">Auto-appears when you activate Gemini Intelligence; stays hidden otherwise</string>
+    <string name="gemini_intelligence_overlay_desc">Automatically overlays Google Gemini Intelligence whenever you activate it, mirroring live responses and forwarding prompts in Liquid Glass.</string>
+    <string name="button_assist_settings">Assist Trigger</string>
+    <string name="button_preview_overlay">Preview Glass</string>
 </resources>

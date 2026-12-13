@@ -112,7 +112,9 @@ data class SetupUiState(
     val isPinShortcutSupported: Boolean = false,
     val screenCaptureState: ScreenCaptureSessionState = ScreenCaptureSessionState(),
     val isSharingScreenToGemini: Boolean = false,
-    val liveAudioMetrics: AudioStreamMetrics = AudioStreamMetrics()
+    val liveAudioMetrics: AudioStreamMetrics = AudioStreamMetrics(),
+    val onlyShowOnGeminiActivation: Boolean = true,
+    val isGeminiIntelligenceActive: Boolean = false
 )
 
 class SetupViewModel(application: Application) : AndroidViewModel(application) {
@@ -155,7 +157,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         val voiceState: VoiceSessionState,
         val audioLevel: Float,
         val audioSpectrum: List<Float>,
-        val screenContextApp: String
+        val screenContextApp: String,
+        val isGeminiIntelligenceActive: Boolean
     )
 
     init {
@@ -171,7 +174,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                         it.voiceState,
                         it.audioLevel,
                         it.audioSpectrum,
-                        it.screenContextApp
+                        it.screenContextApp,
+                        it.isGeminiIntelligenceActive
                     )
                 }
                 .distinctUntilChanged()
@@ -179,6 +183,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { state ->
                         state.copy(
                             isAccessibilityEnabled = state.isAccessibilityEnabled || snap.isServiceActive,
+                            isGeminiIntelligenceActive = snap.isGeminiIntelligenceActive,
                             liveVoiceState = snap.voiceState,
                             liveAudioLevel = snap.audioLevel,
                             liveAudioSpectrum = snap.audioSpectrum,
@@ -262,10 +267,12 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         val voiceConfig = preferences.getVoiceConfig()
         val autoContextEnabled = preferences.isAutoScreenContextEnabled()
         val photoCrossRefEnabled = preferences.isPhotoCrossRefEnabled()
+        val onlyOnGeminiActivation = preferences.isOnlyShowOnGeminiActivation()
         val initialStats = photoIndexer.stats.value
         OverlayRuntimeBus.updateGeometry(geometry)
         OverlayRuntimeBus.updateEngineMode(engineMode)
         OverlayRuntimeBus.updateVoiceConfig(voiceConfig)
+        OverlayRuntimeBus.setOnlyShowOnGeminiActivation(onlyOnGeminiActivation)
         OverlayRuntimeBus.setAutoScreenContextEnabled(autoContextEnabled)
         OverlayRuntimeBus.setPhotoCrossRefEnabled(photoCrossRefEnabled)
         OverlayRuntimeBus.updatePhotoIndexStats(initialStats.indexedCount)
@@ -278,6 +285,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             voiceConfig = voiceConfig,
             autoScreenContextEnabled = autoContextEnabled,
             photoCrossRefEnabled = photoCrossRefEnabled,
+            onlyShowOnGeminiActivation = onlyOnGeminiActivation,
+            isGeminiIntelligenceActive = OverlayRuntimeBus.state.value.isGeminiIntelligenceActive,
             photoEmbeddingStats = initialStats,
             permissions = readPermissionSnapshot(),
             isAccessibilityEnabled = checkAccessibilityServiceEnabled(),
@@ -291,7 +300,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 voiceState = VoiceSessionState.IDLE,
                 transcriptText = initialDemo.first,
                 statusBadge = if (engineMode == AiEngineMode.GEMINI_INTELLIGENCE) {
-                    "Siri · Gemini Intelligence"
+                    "Gemini Intelligence"
                 } else {
                     "Gemini Glass · 144Hz"
                 },
@@ -301,9 +310,39 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 voiceConfig = voiceConfig,
                 autoScreenContextEnabled = autoContextEnabled,
                 photoCrossRefEnabled = photoCrossRefEnabled,
-                indexedPhotoCount = initialStats.indexedCount
+                indexedPhotoCount = initialStats.indexedCount,
+                onlyShowOnGeminiActivation = onlyOnGeminiActivation
             )
         )
+    }
+
+    fun setOnlyShowOnGeminiActivation(enabled: Boolean) {
+        preferences.saveOnlyShowOnGeminiActivation(enabled)
+        OverlayRuntimeBus.setOnlyShowOnGeminiActivation(enabled)
+        _uiState.update { state ->
+            state.copy(
+                onlyShowOnGeminiActivation = enabled,
+                demoOverlayState = state.demoOverlayState.copy(onlyShowOnGeminiActivation = enabled)
+            )
+        }
+    }
+
+    fun activateGeminiIntelligenceOverlay() {
+        val ctx = getApplication<Application>()
+        if (!checkAccessibilityServiceEnabled()) {
+            val intent = android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            return
+        }
+        OverlayRuntimeBus.summonOverlay(
+            initialMode = OverlayMode.COMPACT_DROPLET,
+            badge = "Gemini Intelligence"
+        )
+        if (!GoogleIntelligenceLauncher.launchGeminiIntelligenceOverlay(ctx)) {
+            GoogleIntelligenceLauncher.openGeminiPlayStore(ctx)
+        }
     }
 
     fun setAutoScreenContextEnabled(enabled: Boolean) {
@@ -1135,13 +1174,10 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        OverlayRuntimeBus.update { busState ->
-            if (busState.mode == OverlayMode.COMPACT_DROPLET) {
-                busState.copy(mode = OverlayMode.ASK_BAR, statusBadge = "Overlay on Gemini")
-            } else {
-                busState
-            }
-        }
+        OverlayRuntimeBus.summonOverlay(
+            initialMode = OverlayMode.ASK_BAR,
+            badge = "Overlay on Gemini"
+        )
 
         if (!GoogleIntelligenceLauncher.openGeminiApp(ctx)) {
             GoogleIntelligenceLauncher.openGeminiPlayStore(ctx)
