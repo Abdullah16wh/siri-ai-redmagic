@@ -206,7 +206,7 @@ fun ThreadDetailOverlay(
                                     .clip(CircleShape)
                                     .liquidGlassSurface(
                                         cornerRadius = 24.dp,
-                                        tint = if (thread.isPinned) PrismAmber else Color.Transparent,
+                                        tint = Color.Transparent,
                                         elevated = thread.isPinned
                                     )
                                     .testTag("thread_detail_pin_button")
@@ -247,7 +247,7 @@ fun ThreadDetailOverlay(
                     ) {
                         LiquidGlassButton(
                             onClick = { onResumeInOverlay(thread.id) },
-                            accentColor = AppleBlue,
+                            accentColor = null,
                             height = 48.dp,
                             modifier = Modifier
                                 .weight(1.2f)
@@ -358,7 +358,7 @@ fun ThreadDetailOverlay(
                                             .clip(RoundedCornerShape(50))
                                             .liquidGlassSurface(
                                                 cornerRadius = 50.dp,
-                                                tint = PrismCyan,
+                                                tint = Color.Transparent,
                                                 elevated = true
                                             )
                                             .clickable(role = Role.Button) {
@@ -497,7 +497,7 @@ fun ThreadDetailOverlay(
                             .clip(CircleShape)
                             .liquidGlassSurface(
                                 cornerRadius = 24.dp,
-                                tint = if (canSend) AppleBlue else Color.Transparent,
+                                tint = Color.Transparent,
                                 elevated = canSend
                             )
                             .testTag("thread_send_reply_button")

@@ -88,6 +88,7 @@ import com.example.ui.theme.ChromeMuted
 import com.example.ui.theme.IndigoTrack
 import com.example.ui.theme.ObsidianCardElevated
 import com.example.ui.theme.ObsidianVoid
+import com.liquidglass.gemini.system.RenderPerfProfile
 import com.example.ui.theme.PrismAmber
 import com.example.ui.theme.PrismCyan
 import com.example.ui.theme.PrismMagenta
@@ -513,10 +514,10 @@ fun VoiceStudioScreen(
 
                 Spacer(modifier = Modifier.height(26.dp))
 
-                // Electric Blue Liquid Glass Continue CTA
+                // Crystal Liquid Glass Continue CTA
                 LiquidGlassButton(
                     onClick = onContinue,
-                    accentColor = AppleBlue,
+                    accentColor = null,
                     height = 54.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -553,13 +554,21 @@ private fun StarlightVoiceOrb(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
         label = "spatial_3d_presence"
     )
+    val isStarlightActive = energy > 0.25f
     var timeSec by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isStarlightActive) {
+        if (!RenderPerfProfile.shouldRunContinuousClock(isStarlightActive)) return@LaunchedEffect
         var startNanos = 0L
+        var lastAdvanceNanos = 0L
         while (true) {
+            val delayMs = RenderPerfProfile.frameDelayMillis(isStarlightActive)
+            if (delayMs > 0L) delay(delayMs)
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) startNanos = frameNanos
-                timeSec = (frameNanos - startNanos) / 1_000_000_000f
+                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isActivelyAnimating = isStarlightActive)) {
+                    lastAdvanceNanos = frameNanos
+                    timeSec = (frameNanos - startNanos) / 1_000_000_000f
+                }
             }
         }
     }

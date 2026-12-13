@@ -39,16 +39,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LensBlur
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Wallpaper
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,7 +60,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -74,7 +73,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -84,27 +82,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.util.Locale
-import kotlin.math.roundToInt
 import com.example.R
-import com.example.ui.theme.AppleBlue
 import com.example.ui.theme.ChromeMuted
 import com.example.ui.theme.ChromeSilver
-import com.example.ui.theme.IndigoTrack
-import com.example.ui.theme.ObsidianCard
-import com.example.ui.theme.ObsidianCardElevated
-import com.example.ui.theme.ObsidianVoid
+import com.liquidglass.gemini.model.ConversationMessage
 import com.liquidglass.gemini.model.DemoBackdropTheme
 import com.liquidglass.gemini.model.GeminiWidgetAction
 import com.liquidglass.gemini.model.OverlayMode
 import com.liquidglass.gemini.model.OverlayUiState
 import com.liquidglass.gemini.shader.BackdropRippleShader
-import com.liquidglass.gemini.shader.LiveUiRefractionParams
 import com.liquidglass.gemini.shader.TouchRippleController
-import com.liquidglass.gemini.shader.liveUiLiquidGlassRefraction
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
-import com.liquidglass.gemini.system.rememberEnvironmentTiltState
+import com.liquidglass.gemini.system.RenderPerfProfile
+import java.util.Locale
 
 /**
  * Interactive Full-Screen Optical Refraction Stage calibrated to the reference lockscreen shots.
@@ -122,7 +114,15 @@ fun DemoStageOverlay(
     onSelectMode: (OverlayMode) -> Unit,
     onTapToggle: () -> Unit,
     onLongPressVoice: () -> Unit,
+    onToggleMute: () -> Unit = {},
+    onStopLiveVoice: () -> Unit = onLongPressVoice,
     onSwipeDownCapture: () -> Unit,
+    onPullDownHalf: () -> Unit = { onSelectMode(OverlayMode.HALF_SHEET) },
+    onPullDownExpand: () -> Unit = { onSelectMode(OverlayMode.FULL_PAGE) },
+    onCollapseFullPage: () -> Unit = { onSelectMode(OverlayMode.EXPANDED_CARD) },
+    onDismissSheet: () -> Unit = { onSelectMode(OverlayMode.EXPANDED_CARD) },
+    onNewChat: () -> Unit = {},
+    threadMessages: List<ConversationMessage> = emptyList(),
     onSearchQueryChange: (String) -> Unit,
     onSubmitQuery: (String) -> Unit,
     onToggleBackdrop: () -> Unit,
@@ -148,15 +148,6 @@ fun DemoStageOverlay(
 
     val context = LocalContext.current
     val density = LocalDensity.current
-    var showOpticsPanel by rememberSaveable { mutableStateOf(false) }
-    var showAudioPanel by rememberSaveable { mutableStateOf(false) }
-    var showLiveUiLens by rememberSaveable { mutableStateOf(false) }
-    val liveLensState = rememberLiveUiGlassLensState(initialNormX = 0.50f, initialNormY = 0.44f)
-    val envTiltState = rememberEnvironmentTiltState(enabled = showLiveUiLens)
-    val (liveLensBounds, liveLensOpacity, liveLensMorphEnergy) = rememberAnimatedLensGeometry(
-        lensState = liveLensState,
-        visible = showLiveUiLens
-    )
 
     var stageOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     val rippleController = remember { TouchRippleController() }
@@ -176,6 +167,8 @@ fun DemoStageOverlay(
         rippleTickNanos = now
         try {
             while (rippleController.hasActiveRipples(now)) {
+                val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
+                if (delayMs > 0L) delay(delayMs)
                 withFrameNanos {
                     now = System.nanoTime()
                     rippleTickNanos = now
@@ -217,18 +210,23 @@ fun DemoStageOverlay(
             backdropTheme,
             statusBarTopPx
         ) {
+            val scale = if (RenderPerfProfile.isEmulator) 0.55f else 1f
+            val targetW = (widthPx * scale).toInt().coerceAtLeast(220)
+            val targetH = (heightPx * scale).toInt().coerceAtLeast(360)
+            val scaledStatusTop = statusBarTopPx * scale
+            val scaledDensity = density.density * scale
             val rendered = withContext(Dispatchers.Default) {
                 when (backdropTheme) {
                     DemoBackdropTheme.HOME_WEATHER ->
-                        renderHomeWeatherBackdrop(widthPx, heightPx, statusBarTopPx, density.density)
+                        renderHomeWeatherBackdrop(targetW, targetH, scaledStatusTop, scaledDensity)
                     DemoBackdropTheme.TITANIUM_LOCKSCREEN ->
-                        renderTitaniumReferenceLockscreen(widthPx, heightPx, statusBarTopPx, density.density)
+                        renderTitaniumReferenceLockscreen(targetW, targetH, scaledStatusTop, scaledDensity)
                     DemoBackdropTheme.PRISM_HOMESCREEN ->
-                        renderPrismHomescreenBackdrop(context, widthPx, heightPx, statusBarTopPx, density.density)
+                        renderPrismHomescreenBackdrop(context, targetW, targetH, scaledStatusTop, scaledDensity)
                     DemoBackdropTheme.MESSAGES_THREAD ->
-                        renderMessagesThreadBackdrop(widthPx, heightPx, statusBarTopPx, density.density)
+                        renderMessagesThreadBackdrop(targetW, targetH, scaledStatusTop, scaledDensity)
                     DemoBackdropTheme.MAPS_MANHATTAN ->
-                        renderMapsManhattanBackdrop(widthPx, heightPx, statusBarTopPx, density.density)
+                        renderMapsManhattanBackdrop(targetW, targetH, scaledStatusTop, scaledDensity)
                 }
             }
             value = rendered
@@ -248,34 +246,8 @@ fun DemoStageOverlay(
             overlayState.copy(backdropBitmap = stageBitmap)
         }
 
-        // Real Rendered Lockscreen / Homescreen Backdrop wrapped with Android 13+ AGSL RuntimeShader RenderEffect
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { liveLensState.containerSize = it }
-                .liveUiLiquidGlassRefraction(
-                    enabled = showLiveUiLens || liveLensOpacity > 0.01f,
-                    lensBoundsProvider = { liveLensBounds },
-                    paramsProvider = {
-                        LiveUiRefractionParams(
-                            refractionIndex = overlayState.geometry.refractionIndex,
-                            dispersionIntensity = overlayState.geometry.dispersionIntensity,
-                            frostBlurIntensity = overlayState.geometry.frostBlurIntensity,
-                            gaussianScatter = overlayState.geometry.gaussianScatter,
-                            specularIntensity = overlayState.geometry.specularIntensity,
-                            refractionIntensity = overlayState.geometry.refractionIntensity,
-                            parallaxDepth = overlayState.geometry.parallaxDepth,
-                            morphEnergy = liveLensMorphEnergy,
-                            voiceEnergy = if (isVoicePulsing) overlayState.audioLevel else 0f,
-                            lensOpacity = liveLensOpacity,
-                            ambientTint = Color(overlayState.ambientAccentArgb)
-                        )
-                    },
-                    envTiltProvider = { envTiltState.value },
-                    rippleController = rippleController,
-                    animateWaves = showLiveUiLens || liveLensOpacity > 0.01f
-                )
-        ) {
+        // Real Rendered Lockscreen / Homescreen Backdrop
+        Box(modifier = Modifier.fillMaxSize()) {
             stageBitmap?.let { bmp ->
                 if (isBackdropRippleActive) {
                     androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
@@ -305,41 +277,31 @@ fun DemoStageOverlay(
             }
         }
 
-        // Interactive draggable handle for the Android 13+ AGSL RenderEffect optical refraction lens
-        if (liveLensOpacity > 0.02f) {
-            LiveUiGlassLensHandleOverlay(
-                lensState = liveLensState,
-                bounds = liveLensBounds,
-                opacity = liveLensOpacity,
-                refractionIndex = overlayState.geometry.refractionIndex,
-                dispersionIntensity = overlayState.geometry.dispersionIntensity,
-                rippleController = rippleController,
-                onDismiss = { showLiveUiLens = false },
-                testTagPrefix = "demo_live_ui_lens"
-            )
-        }
-
-        // Live AGSL 3-Stage Morphing Liquid Glass Overlay sitting right over "Wed Apr 1" & "9:41"
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(top = 4.dp),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            LiquidGlassOverlayUI(
-                state = stateWithBackdrop,
-                onTapToggle = onTapToggle,
-                onLongPressVoice = onLongPressVoice,
-                onSwipeDownCapture = onSwipeDownCapture,
-                onSearchQueryChange = onSearchQueryChange,
-                onSubmitQuery = onSubmitQuery,
-                onWidgetAction = onWidgetAction,
-                stageOriginInRoot = stageOriginInRoot,
-                applyGeometryOffsets = true,
-                rippleController = rippleController,
-                captureLocalTaps = false
-            )
+        // Live AGSL Morphing Liquid Glass Overlay sitting right over "Wed Apr 1" & "9:41"
+        if (overlayState.mode != OverlayMode.HALF_SHEET && overlayState.mode != OverlayMode.FULL_PAGE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 4.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LiquidGlassOverlayUI(
+                    state = stateWithBackdrop,
+                    onTapToggle = onTapToggle,
+                    onLongPressVoice = onLongPressVoice,
+                    onSwipeDownCapture = onSwipeDownCapture,
+                    onPullDownHalf = onPullDownHalf,
+                    onPullDownExpand = onPullDownExpand,
+                    onSearchQueryChange = onSearchQueryChange,
+                    onSubmitQuery = onSubmitQuery,
+                    onWidgetAction = onWidgetAction,
+                    stageOriginInRoot = stageOriginInRoot,
+                    applyGeometryOffsets = true,
+                    rippleController = rippleController,
+                    captureLocalTaps = false
+                )
+            }
         }
 
         // Bottom Minimal Liquid Glass Controls Dock
@@ -372,62 +334,6 @@ fun DemoStageOverlay(
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
-                    onClick = { showLiveUiLens = !showLiveUiLens },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("demo_toggle_live_lens_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LensBlur,
-                        contentDescription = stringResource(R.string.cd_toggle_live_lens),
-                        tint = if (showLiveUiLens) com.example.ui.theme.PrismCyan else ChromeMuted
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        val next = !showAudioPanel
-                        showAudioPanel = next
-                        if (next) showOpticsPanel = false
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("demo_toggle_audio_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = stringResource(R.string.cd_toggle_audio_settings),
-                        tint = if (showAudioPanel) com.example.ui.theme.PrismCyan else ChromeMuted
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        val next = !showOpticsPanel
-                        showOpticsPanel = next
-                        if (next) showAudioPanel = false
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("demo_toggle_optics_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "Tune AGSL optical refraction and dispersion",
-                        tint = if (showOpticsPanel) IndigoTrack else ChromeMuted
-                    )
-                }
-                IconButton(
-                    onClick = onToggleBackdrop,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("demo_toggle_backdrop_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Wallpaper,
-                        contentDescription = "Switch backdrop theme",
-                        tint = ChromeSilver
-                    )
-                }
-                IconButton(
                     onClick = onClose,
                     modifier = Modifier
                         .size(48.dp)
@@ -441,143 +347,7 @@ fun DemoStageOverlay(
                 }
             }
 
-            AnimatedVisibility(visible = showAudioPanel) {
-                AudioSettingsPanel(
-                    voiceConfig = overlayState.voiceConfig,
-                    geometry = overlayState.geometry,
-                    onPitchChange = onVoicePitchChange,
-                    onSpeechSpeedChange = onVoiceSpeechSpeedChange,
-                    onRefractionIntensityChange = onRefractionIntensityChange,
-                    onAudioRefractionMultiplierChange = onAudioRefractionMultiplierChange,
-                    onReset = onResetAudioSettings,
-                    isVoicePulsing = isVoicePulsing,
-                    onToggleVoicePulse = onLongPressVoice,
-                    useWellContainer = true,
-                    testTagPrefix = "demo_audio_settings"
-                )
-            }
-
-            AnimatedVisibility(visible = showOpticsPanel) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 264.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .liquidGlassWell(cornerRadius = 20.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Optical Dispersion & Frost",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
-                        IconButton(
-                            onClick = onResetOptics,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("demo_reset_optics_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Reset optics",
-                                tint = ChromeMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_refraction_index),
-                        valueText = String.format(Locale.US, "%.2f IOR", overlayState.geometry.refractionIndex),
-                        value = overlayState.geometry.refractionIndex,
-                        valueRange = 1.00f..2.20f,
-                        onValueChange = onRefractionIndexChange,
-                        testTagName = "demo_slider_refraction_index"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_dispersion_intensity),
-                        valueText = String.format(Locale.US, "%.2fx", overlayState.geometry.dispersionIntensity),
-                        value = overlayState.geometry.dispersionIntensity,
-                        valueRange = 0.00f..3.00f,
-                        onValueChange = onDispersionIntensityChange,
-                        testTagName = "demo_slider_dispersion_intensity"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_frost_blur_intensity),
-                        valueText = "${(overlayState.geometry.frostBlurIntensity * 100f).roundToInt()}%",
-                        value = overlayState.geometry.frostBlurIntensity,
-                        valueRange = 0.00f..1.00f,
-                        onValueChange = onFrostBlurIntensityChange,
-                        testTagName = "demo_slider_frost_blur_intensity"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_gaussian_scatter),
-                        valueText = String.format(Locale.US, "%.1f px", overlayState.geometry.gaussianScatter),
-                        value = overlayState.geometry.gaussianScatter,
-                        valueRange = 0.0f..18.0f,
-                        onValueChange = onGaussianScatterChange,
-                        testTagName = "demo_slider_gaussian_scatter"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_specular_intensity),
-                        valueText = "${(overlayState.geometry.specularIntensity * 100f).roundToInt()}%",
-                        value = overlayState.geometry.specularIntensity,
-                        valueRange = 0.00f..2.00f,
-                        onValueChange = onSpecularIntensityChange,
-                        testTagName = "demo_slider_specular_intensity"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_env_reflection_intensity),
-                        valueText = "${(overlayState.geometry.envReflectionIntensity * 100f).roundToInt()}%",
-                        value = overlayState.geometry.envReflectionIntensity,
-                        valueRange = 0.00f..2.00f,
-                        onValueChange = onEnvReflectionIntensityChange,
-                        testTagName = "demo_slider_env_reflection_intensity"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_parallax_depth),
-                        valueText = "${(overlayState.geometry.parallaxDepth * 100f).roundToInt()}%",
-                        value = overlayState.geometry.parallaxDepth,
-                        valueRange = 0.00f..2.00f,
-                        onValueChange = onParallaxDepthChange,
-                        testTagName = "demo_slider_parallax_depth"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_refraction_intensity),
-                        valueText = String.format(Locale.US, "%.2fx", overlayState.geometry.refractionIntensity),
-                        value = overlayState.geometry.refractionIntensity,
-                        valueRange = 0.00f..2.50f,
-                        onValueChange = onRefractionIntensityChange,
-                        testTagName = "demo_slider_refraction_intensity"
-                    )
-
-                    DemoOpticsSliderRow(
-                        label = stringResource(R.string.slider_audio_refraction_multiplier),
-                        valueText = String.format(Locale.US, "%.2fx", overlayState.geometry.audioRefractionMultiplier),
-                        value = overlayState.geometry.audioRefractionMultiplier,
-                        valueRange = 0.00f..2.50f,
-                        onValueChange = onAudioRefractionMultiplierChange,
-                        testTagName = "demo_slider_audio_refraction_multiplier"
-                    )
-                }
-            }
-
-            // Clean 3-Stage Liquid Glass Segmented Control (Droplet | Ask | Card)
+            // Clean 4-Stage Liquid Glass Segmented Control (Droplet | Ask | Card | Full)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -610,6 +380,22 @@ fun DemoStageOverlay(
                         .weight(1f)
                         .testTag("stage_tab_card")
                 )
+                StagePillTab(
+                    label = stringResource(R.string.half_sheet_stage_label),
+                    selected = overlayState.mode == OverlayMode.HALF_SHEET,
+                    onClick = onPullDownHalf,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("stage_tab_half")
+                )
+                StagePillTab(
+                    label = stringResource(R.string.full_page_stage_label),
+                    selected = overlayState.mode == OverlayMode.FULL_PAGE,
+                    onClick = onPullDownExpand,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("stage_tab_full")
+                )
             }
 
             Row(
@@ -640,7 +426,7 @@ fun DemoStageOverlay(
 
                 LiquidGlassButton(
                     onClick = onLongPressVoice,
-                    accentColor = if (isVoicePulsing) IndigoTrack else AppleBlue,
+                    accentColor = null,
                     height = 48.dp,
                     modifier = Modifier
                         .weight(1f)
@@ -654,12 +440,56 @@ fun DemoStageOverlay(
                     )
                     Spacer(modifier = Modifier.size(6.dp))
                     Text(
-                        text = if (isVoicePulsing) "Stop Pulse" else stringResource(R.string.demo_simulate_voice),
+                        text = if (isVoicePulsing) {
+                            stringResource(R.string.live_voice_end)
+                        } else {
+                            stringResource(R.string.live_voice_start)
+                        },
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+
+                if (isVoicePulsing) {
+                    LiquidGlassButton(
+                        onClick = onToggleMute,
+                        accentColor = null,
+                        height = 48.dp,
+                        modifier = Modifier.testTag("demo_mute_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = if (overlayState.isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                            contentDescription = stringResource(R.string.cd_live_voice_mute),
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
+        }
+
+        // Pulled-down Half-Sheet & Full-Page Liquid Glass Sheet
+        AnimatedVisibility(
+            visible = overlayState.mode == OverlayMode.HALF_SHEET || overlayState.mode == OverlayMode.FULL_PAGE,
+            enter = fadeIn() + slideInVertically { -it / 5 },
+            exit = fadeOut() + slideOutVertically { -it / 5 }
+        ) {
+            FullPageAssistantSheet(
+                state = stateWithBackdrop,
+                threadMessages = threadMessages,
+                animateClock = true,
+                onCollapse = onCollapseFullPage,
+                onExpandToFull = onPullDownExpand,
+                onDismissSheet = onDismissSheet,
+                onQueryChange = onSearchQueryChange,
+                onSubmitQuery = onSubmitQuery,
+                onMicClick = onLongPressVoice,
+                onToggleMute = onToggleMute,
+                onStopLiveVoice = onStopLiveVoice,
+                onCaptureScreen = onSwipeDownCapture,
+                onNewChat = onNewChat,
+                onWidgetAction = onWidgetAction
+            )
         }
     }
 }
@@ -679,7 +509,7 @@ private fun StagePillTab(
                 if (selected) {
                     Modifier.liquidGlassSurface(
                         cornerRadius = 50.dp,
-                        tint = IndigoTrack,
+                        tint = Color.Transparent,
                         elevated = true
                     )
                 } else {
@@ -697,33 +527,6 @@ private fun StagePillTab(
             maxLines = 1
         )
     }
-}
-
-@Composable
-private fun DemoOpticsSliderRow(
-    label: String,
-    valueText: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit,
-    testTagName: String
-) {
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-    val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    VoiceCapsuleSlider(
-        label = label,
-        value = fraction,
-        valueLabel = valueText,
-        onValueChange = { nextFrac ->
-            onValueChange(
-                (valueRange.start + nextFrac * span).coerceIn(
-                    valueRange.start,
-                    valueRange.endInclusive
-                )
-            )
-        },
-        testTagName = testTagName
-    )
 }
 
 /**

@@ -2,7 +2,7 @@ name: Build & Release LiquidGlassGemini APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ '**' ]
     tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
@@ -26,15 +26,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-release:
+  build-apk:
     name: Build APK & Publish Release
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -42,52 +40,54 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Configure Android SDK & install API 36.1
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK API 36.1 & Build Tools 36.0.0
         shell: bash
         run: |
           set -euo pipefail
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          mkdir -p "${SDK_ROOT}"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
 
-          SDKMANAGER=""
-          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          else
-            FOUND=$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | head -n1 || true)
-            if [ -n "${FOUND}" ]; then
-              SDKMANAGER="${FOUND}"
-            elif command -v sdkmanager >/dev/null 2>&1; then
-              SDKMANAGER="$(command -v sdkmanager)"
-            fi
-          fi
-
-          if [ -z "${SDKMANAGER}" ]; then
-            echo "Downloading Android command-line tools..."
-            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
-            mkdir -p "${SDK_ROOT}/cmdline-tools/latest"
-            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
-            mv /tmp/cmdline-tools-extract/cmdline-tools/* "${SDK_ROOT}/cmdline-tools/latest/"
-            rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-tools-extract
-            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          fi
-
-          chmod +x "${SDKMANAGER}"
-
+          # Ensure latest cmdline-tools so sdkmanager supports minor API levels (android-36.1)
           set +o pipefail
+          yes | sdkmanager --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
+          yes | sdkmanager --sdk_root="${SDK_ROOT}" --install "cmdline-tools;latest" >/dev/null 2>&1 || true
+
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
             "platform-tools" \
             "build-tools;36.0.0" \
-            "platforms;android-36" \
-            "platforms;android-36.1"
+            "platforms;android-36"
+
+          # Install API 36.1 (try stable channel first, then beta/preview channels if needed)
+          if ! yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "platforms;android-36.1"; then
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=1 --install "platforms;android-36.1" || \
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --channel=3 --install "platforms;android-36.1"
+          fi
           yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses >/dev/null 2>&1 || true
           set -o pipefail
 
-      - name: Set up Gradle
+          if [ ! -d "${SDK_ROOT}/platforms/android-36.1" ]; then
+            echo "ERROR: platforms;android-36.1 was not installed in ${SDK_ROOT}/platforms"
+            ls -la "${SDK_ROOT}/platforms" || true
+            exit 1
+          fi
+          echo "Installed Android SDK platforms:"
+          ls -la "${SDK_ROOT}/platforms"
+
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Prepare optional .env secrets
         env:
@@ -99,10 +99,19 @@ jobs:
 
       - name: Prepare debug keystore
         run: |
+          set -euo pipefail
+          rm -f debug.keystore
           if [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
-            tr -d ' \t\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkey -v \
+            if tr -d ' \t\r\n' < debug.keystore.base64 | base64 --decode > debug.keystore && \
+               keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              echo "Decoded valid debug.keystore from debug.keystore.base64"
+            else
+              echo "Warning: debug.keystore.base64 invalid, regenerating debug.keystore"
+              rm -f debug.keystore
+            fi
+          fi
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -132,7 +141,7 @@ jobs:
         env:
           INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         run: |
-          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
           VERSION_NAME="${VERSION_NAME:-1.0}"
 
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
@@ -146,14 +155,19 @@ jobs:
           echo "version_name=${VERSION_NAME}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
 
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
-
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.liquidglass.gemini.*" --stacktrace
+      - name: Select Gradle command
+        id: gradle_cmd
+        run: |
+          if [ -f ./gradlew ] && [ -s gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x ./gradlew
+            echo "cmd=./gradlew" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Wrapper missing or incomplete; falling back to installed Gradle 9.3.1"
+            echo "cmd=gradle" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ${{ steps.gradle_cmd.outputs.cmd }} :app:assembleDebug --no-daemon --stacktrace
 
       - name: Build Signed Release APK (when signing secrets are configured)
         if: steps.release_signing.outputs.enabled == 'true'
@@ -161,20 +175,26 @@ jobs:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ${{ steps.gradle_cmd.outputs.cmd }} :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Stage release APKs & checksums
+      - name: Stage APKs & SHA-256 checksums
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
+          set -euo pipefail
           mkdir -p release-apks
 
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            "release-apks/LiquidGlassGemini-${TAG}-debug.apk"
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -name '*.apk' -type f | head -n1 || true)
+          if [ -z "${DEBUG_APK}" ]; then
+            echo "ERROR: No debug APK found under app/build/outputs/apk/debug"
+            ls -laR app/build/outputs/apk || true
+            exit 1
+          fi
+          cp "${DEBUG_APK}" "release-apks/LiquidGlassGemini-${TAG}-debug.apk"
 
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk \
-              "release-apks/LiquidGlassGemini-${TAG}-release.apk"
+          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' -type f 2>/dev/null | head -n1 || true)
+          if [ -n "${RELEASE_APK}" ]; then
+            cp "${RELEASE_APK}" "release-apks/LiquidGlassGemini-${TAG}-release.apk"
           fi
 
           (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
@@ -186,9 +206,18 @@ jobs:
           name: LiquidGlassGemini-${{ steps.meta.outputs.tag }}-apks
           path: release-apks/*
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Run unit tests
+        run: ${{ steps.gradle_cmd.outputs.cmd }} :app:testDebugUnitTest --tests "com.liquidglass.gemini.*" --no-daemon --stacktrace
 
       - name: Publish GitHub Release
-        if: github.event_name != 'pull_request'
+        if: |
+          github.event_name == 'workflow_dispatch' ||
+          startsWith(github.ref, 'refs/tags/v') ||
+          github.ref == 'refs/heads/main' ||
+          github.ref == 'refs/heads/master'
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -197,6 +226,7 @@ jobs:
           prerelease: ${{ github.event.inputs.prerelease == 'true' }}
           make_latest: true
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             release-apks/*.apk
             release-apks/SHA256SUMS.txt

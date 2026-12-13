@@ -482,7 +482,7 @@ private fun LensShapePresetChip(
                 if (selected) {
                     Modifier.liquidGlassSurface(
                         cornerRadius = 50.dp,
-                        tint = PrismCyan,
+                        tint = Color.Transparent,
                         elevated = true
                     )
                 } else {

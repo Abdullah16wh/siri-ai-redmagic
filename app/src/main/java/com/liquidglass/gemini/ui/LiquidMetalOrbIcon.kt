@@ -28,6 +28,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.liquidglass.gemini.system.RenderPerfProfile
+import kotlinx.coroutines.delay
 import kotlin.math.exp
 
 /**
@@ -334,28 +336,36 @@ fun LiquidMetalOrbIcon(
     }
 
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animateClock) {
-        if (!animateClock) return@LaunchedEffect
+    val isOrbAnimating = isActive || showSpectrum || audioLevel > 0.04f
+    val isOrbShaderActive = showSpectrum || audioLevel > 0.04f
+    LaunchedEffect(animateClock, isOrbAnimating, isOrbShaderActive) {
+        val shouldRun = animateClock && (!RenderPerfProfile.isEmulator || isOrbShaderActive)
+        if (!shouldRun) return@LaunchedEffect
         var startNanos = 0L
         var prevNanos = 0L
+        var lastAdvanceNanos = 0L
         while (true) {
+            val delayMs = RenderPerfProfile.frameDelayMillis(isOrbAnimating)
+            if (delayMs > 0L) delay(delayMs)
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) {
                     startNanos = frameNanos
                     prevNanos = frameNanos
                 }
-                val dt = ((frameNanos - prevNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                prevNanos = frameNanos
-                phase = ((frameNanos - startNanos) / 1_000_000_000f) * 1.65f
+                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isOrbAnimating)) {
+                    val dt = ((frameNanos - prevNanos) / 1_000_000_000f).coerceIn(0.001f, 0.08f)
+                    prevNanos = frameNanos
+                    lastAdvanceNanos = frameNanos
+                    phase = ((frameNanos - startNanos) / 1_000_000_000f) * 1.65f
 
-                // Fast attack + silky decay 144Hz envelope across all 16 FFT bands
-                val attackK = 1f - exp(-dt * 28f)
-                val decayK = 1f - exp(-dt * 11f)
-                for (i in 0 until 16) {
-                    val target = targetBands[i]
-                    val current = smoothBands[i]
-                    val k = if (target > current) attackK else decayK
-                    smoothBands[i] = current + (target - current) * k
+                    val attackK = 1f - exp(-dt * 28f)
+                    val decayK = 1f - exp(-dt * 11f)
+                    for (i in 0 until 16) {
+                        val target = targetBands[i]
+                        val current = smoothBands[i]
+                        val k = if (target > current) attackK else decayK
+                        smoothBands[i] = current + (target - current) * k
+                    }
                 }
             }
         }

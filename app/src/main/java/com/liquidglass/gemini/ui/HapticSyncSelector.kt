@@ -157,7 +157,7 @@ fun HapticSyncSelector(
                             text = stringResource(R.string.voice_haptic_test_button),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = PrismCyan
+                            color = Color.White
                         )
                     }
                 }
@@ -186,7 +186,7 @@ fun HapticSyncSelector(
                                         if (isSelected) {
                                             Modifier.liquidGlassSurface(
                                                 cornerRadius = 50.dp,
-                                                tint = AppleBlue,
+                                                tint = Color.Transparent,
                                                 elevated = true
                                             )
                                         } else {

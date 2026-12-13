@@ -177,7 +177,7 @@ fun GraphicEqualizerSelector(
                                 if (isSelected) {
                                     Modifier.liquidGlassSurface(
                                         cornerRadius = 50.dp,
-                                        tint = AppleBlue,
+                                        tint = Color.Transparent,
                                         elevated = true
                                     )
                                 } else {

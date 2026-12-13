@@ -189,7 +189,7 @@ fun ConversationsHubSection(
                         .clip(CircleShape)
                         .liquidGlassSurface(
                             cornerRadius = 24.dp,
-                            tint = if (showFilters || activeFilter != ThreadFilter.ALL) PrismCyan else Color.Transparent,
+                            tint = Color.Transparent,
                             elevated = showFilters || activeFilter != ThreadFilter.ALL
                         )
                         .testTag("threads_filter_button")
@@ -226,7 +226,7 @@ fun ConversationsHubSection(
                                     if (selected) {
                                         Modifier.liquidGlassSurface(
                                             cornerRadius = 50.dp,
-                                            tint = IndigoTrack,
+                                            tint = Color.Transparent,
                                             elevated = true
                                         )
                                     } else {
@@ -411,7 +411,7 @@ fun ConversationsHubSection(
                         .clip(RoundedCornerShape(50))
                         .liquidGlassSurface(
                             cornerRadius = 50.dp,
-                            tint = AppleBlue,
+                            tint = Color.Transparent,
                             elevated = true,
                             meniscusStrength = 1.2f
                         )
@@ -513,7 +513,7 @@ private fun GeminiAppCompanionCard(
             if (isGeminiAppInstalled) {
                 LiquidGlassButton(
                     onClick = onOverlayGeminiApp,
-                    accentColor = AppleBlue,
+                    accentColor = null,
                     height = 48.dp,
                     modifier = Modifier
                         .weight(1.2f)
@@ -565,7 +565,7 @@ private fun GeminiAppCompanionCard(
             } else {
                 LiquidGlassButton(
                     onClick = onDownloadGeminiApp,
-                    accentColor = AppleBlue,
+                    accentColor = null,
                     height = 48.dp,
                     modifier = Modifier
                         .weight(1.25f)
@@ -598,7 +598,7 @@ private fun GeminiAppCompanionCard(
                     Icon(
                         imageVector = Icons.Rounded.Layers,
                         contentDescription = null,
-                        tint = PrismCyan,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
@@ -910,7 +910,7 @@ private fun ThreadsEmptyState(
                             .clip(RoundedCornerShape(50))
                             .liquidGlassSurface(
                                 cornerRadius = 50.dp,
-                                tint = PrismCyan,
+                                tint = Color.Transparent,
                                 elevated = true
                             )
                             .clickable(role = Role.Button) { onQuickStarterPrompt(fullPrompt) }

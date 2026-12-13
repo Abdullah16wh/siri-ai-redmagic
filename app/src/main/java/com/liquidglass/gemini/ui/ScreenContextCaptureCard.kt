@@ -180,7 +180,7 @@ fun ScreenContextCaptureCard(
                             if (selected) {
                                 Modifier.liquidGlassSurface(
                                     cornerRadius = 50.dp,
-                                    tint = if (isLive) EmeraldLive else AppleBlue,
+                                    tint = Color.Transparent,
                                     elevated = true
                                 )
                             } else {
@@ -316,7 +316,7 @@ fun ScreenContextCaptureCard(
         ) {
             LiquidGlassButton(
                 onClick = if (isLive) onStopCapture else onStartCapture,
-                accentColor = if (isLive) CrimsonAlert else AppleBlue,
+                accentColor = null,
                 height = 48.dp,
                 modifier = Modifier
                     .weight(1.2f)
@@ -354,7 +354,7 @@ fun ScreenContextCaptureCard(
                     Icon(
                         imageVector = Icons.Rounded.CameraAlt,
                         contentDescription = null,
-                        tint = PrismCyan,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
@@ -380,7 +380,7 @@ fun ScreenContextCaptureCard(
                 LiquidGlassButton(
                     onClick = onShareWithGemini,
                     enabled = !isSharingToGemini,
-                    accentColor = IndigoTrack,
+                    accentColor = null,
                     height = 48.dp,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -403,7 +403,7 @@ fun ScreenContextCaptureCard(
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = PrismCyan,
+                            tint = Color.White,
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(7.dp))

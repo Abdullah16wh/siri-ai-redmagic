@@ -113,7 +113,7 @@ fun rememberEnvironmentTiltState(enabled: Boolean = true): State<Offset> {
     val tiltState = remember { mutableStateOf(Offset.Zero) }
 
     DisposableEffect(context, enabled) {
-        if (!enabled) {
+        if (!enabled || RenderPerfProfile.isEmulator) {
             tiltState.value = Offset.Zero
             return@DisposableEffect onDispose {}
         }
@@ -147,8 +147,9 @@ fun rememberEnvironmentTiltState(enabled: Boolean = true): State<Offset> {
                             dtSeconds = dt,
                             gravityReference = latestGravityRef
                         )
-                        if (abs(next.x - current.x) > 0.0012f ||
-                            abs(next.y - current.y) > 0.0012f
+                        val deadzone = if (RenderPerfProfile.isEmulator) 0.0045f else 0.0012f
+                        if (abs(next.x - current.x) > deadzone ||
+                            abs(next.y - current.y) > deadzone
                         ) {
                             tiltState.value = next
                         }
@@ -170,8 +171,9 @@ fun rememberEnvironmentTiltState(enabled: Boolean = true): State<Offset> {
                         // Fallback directly to gravity/accelerometer when hardware gyroscope is absent
                         if (gyroSensor == null) {
                             val current = tiltState.value
-                            if (abs(smoothedRef.x - current.x) > 0.002f ||
-                                abs(smoothedRef.y - current.y) > 0.002f
+                            val fallbackDeadzone = if (RenderPerfProfile.isEmulator) 0.006f else 0.002f
+                            if (abs(smoothedRef.x - current.x) > fallbackDeadzone ||
+                                abs(smoothedRef.y - current.y) > fallbackDeadzone
                             ) {
                                 tiltState.value = smoothedRef
                             }
@@ -183,11 +185,16 @@ fun rememberEnvironmentTiltState(enabled: Boolean = true): State<Offset> {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
+        val samplingDelay = if (RenderPerfProfile.isEmulator) {
+            SensorManager.SENSOR_DELAY_UI
+        } else {
+            SensorManager.SENSOR_DELAY_GAME
+        }
         gyroSensor?.let {
-            sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(listener, it, samplingDelay)
         }
         gravitySensor?.let {
-            sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(listener, it, samplingDelay)
         }
         onDispose {
             sensorManager.unregisterListener(listener)

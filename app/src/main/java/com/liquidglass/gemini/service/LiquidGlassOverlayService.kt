@@ -12,7 +12,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,6 +64,7 @@ import com.liquidglass.gemini.system.ScreenContextExtractor
 import com.liquidglass.gemini.system.ScreenContextSnapshot
 import com.liquidglass.gemini.system.VisualSemanticsAnalyzer
 import com.liquidglass.gemini.tools.GeminiWidgetActionHandler
+import com.liquidglass.gemini.ui.FullPageAssistantSheet
 import com.liquidglass.gemini.ui.LiquidGlassOverlayUI
 import com.liquidglass.gemini.ui.LiquidMetalOrbIcon
 import kotlinx.coroutines.CoroutineScope
@@ -183,7 +188,11 @@ class LiquidGlassOverlayService : AccessibilityService() {
                         val text = transcriptBuffer.toString().trim()
                         OverlayRuntimeBus.update {
                             it.copy(
-                                mode = OverlayMode.EXPANDED_CARD,
+                                mode = when (it.mode) {
+                                    OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                                    OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                                    else -> OverlayMode.EXPANDED_CARD
+                                },
                                 transcriptText = text
                             )
                         }
@@ -224,11 +233,35 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 mainHandler.post {
                     OverlayRuntimeBus.update {
                         it.copy(
-                            mode = OverlayMode.EXPANDED_CARD,
+                            mode = when (it.mode) {
+                                OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                                OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                                else -> OverlayMode.EXPANDED_CARD
+                            },
                             richWidget = widget
                         )
                     }
                     syncWindowLayoutForCurrentState()
+                }
+            },
+            onUserTranscriptDelta = { spokenDelta ->
+                mainHandler.post {
+                    if (spokenDelta.isNotEmpty()) {
+                        OverlayRuntimeBus.update { current ->
+                            val combined = (current.liveInputTranscript + spokenDelta).trim()
+                            current.copy(
+                                liveInputTranscript = combined,
+                                lastUserPrompt = combined
+                            )
+                        }
+                    }
+                }
+            },
+            onMuteStateChanged = { muted ->
+                mainHandler.post {
+                    OverlayRuntimeBus.update { current ->
+                        current.copy(isMicMuted = muted)
+                    }
                 }
             }
         )
@@ -316,33 +349,89 @@ class LiquidGlassOverlayService : AccessibilityService() {
             setContent {
                 LiquidGlassGeminiTheme {
                     val uiState by OverlayRuntimeBus.state.collectAsState()
-                    Box(
-                        modifier = Modifier.wrapContentSize(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        LiquidGlassOverlayUI(
-                            state = uiState,
-                            onTapToggle = { handleTapToggle() },
-                            onLongPressVoice = { handleLongPressVoice() },
-                            onSwipeDownCapture = { handleSwipeDownCapture() },
-                            onSearchQueryChange = { q ->
-                                OverlayRuntimeBus.update { it.copy(searchQuery = q) }
-                            },
-                            onSubmitQuery = { query ->
-                                handleTextSubmit(query)
-                            },
-                            onInputFocusChanged = { focused ->
-                                OverlayRuntimeBus.update { it.copy(isInputFocused = focused) }
-                                syncWindowLayoutForCurrentState()
-                            },
-                            onWidgetAction = { action ->
-                                handleWidgetAction(action)
-                            },
-                            applyGeometryOffsets = false,
-                            animateClock = !uiState.isHostAppForeground,
-                            rippleController = overlayRippleController,
-                            captureLocalTaps = true
-                        )
+                    val allThreads by conversationStore.threads.collectAsState()
+                    val activeThreadMessages = allThreads
+                        .firstOrNull { it.id == uiState.activeThreadId }
+                        ?.messages
+                        .orEmpty()
+
+                    if (uiState.mode == OverlayMode.HALF_SHEET || uiState.mode == OverlayMode.FULL_PAGE) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            FullPageAssistantSheet(
+                                state = uiState,
+                                threadMessages = activeThreadMessages,
+                                animateClock = !uiState.isHostAppForeground,
+                                onCollapse = { handleCollapseFromFullPage(dismissCompletely = false) },
+                                onExpandToFull = { handlePullDownExpand() },
+                                onDismissSheet = { handleCollapseFromFullPage(dismissCompletely = true) },
+                                onQueryChange = { q ->
+                                    OverlayRuntimeBus.update { it.copy(searchQuery = q) }
+                                },
+                                onSubmitQuery = { query ->
+                                    handleTextSubmit(query)
+                                },
+                                onMicClick = { handleLongPressVoice() },
+                                onToggleMute = {
+                                    if (geminiLiveClient.isActive()) {
+                                        geminiLiveClient.setMuted(!geminiLiveClient.isMuted())
+                                    }
+                                },
+                                onStopLiveVoice = {
+                                    geminiLiveClient.stopSession()
+                                },
+                                onCaptureScreen = { handleSwipeDownCapture() },
+                                onNewChat = {
+                                    OverlayRuntimeBus.update {
+                                        it.copy(
+                                            searchQuery = "",
+                                            lastUserPrompt = "",
+                                            transcriptText = "",
+                                            followUpPrompt = "",
+                                            messageCitation = null,
+                                            richWidget = null,
+                                            activeThreadId = null
+                                        )
+                                    }
+                                },
+                                onWidgetAction = { action ->
+                                    handleWidgetAction(action)
+                                },
+                                onInputFocusChanged = { focused ->
+                                    OverlayRuntimeBus.update { it.copy(isInputFocused = focused) }
+                                }
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.wrapContentSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            LiquidGlassOverlayUI(
+                                state = uiState,
+                                onTapToggle = { handleTapToggle() },
+                                onLongPressVoice = { handleLongPressVoice() },
+                                onSwipeDownCapture = { handleSwipeDownCapture() },
+                                onPullDownHalf = { handlePullDownToHalf() },
+                                onPullDownExpand = { handlePullDownExpand() },
+                                onSearchQueryChange = { q ->
+                                    OverlayRuntimeBus.update { it.copy(searchQuery = q) }
+                                },
+                                onSubmitQuery = { query ->
+                                    handleTextSubmit(query)
+                                },
+                                onInputFocusChanged = { focused ->
+                                    OverlayRuntimeBus.update { it.copy(isInputFocused = focused) }
+                                    syncWindowLayoutForCurrentState()
+                                },
+                                onWidgetAction = { action ->
+                                    handleWidgetAction(action)
+                                },
+                                applyGeometryOffsets = false,
+                                animateClock = !uiState.isHostAppForeground,
+                                rippleController = overlayRippleController,
+                                captureLocalTaps = true
+                            )
+                        }
                     }
                 }
             }
@@ -610,26 +699,54 @@ class LiquidGlassOverlayService : AccessibilityService() {
         }
 
         val isCompact = state.mode == OverlayMode.COMPACT_DROPLET
-        val allowKeyboardFocus = state.mode == OverlayMode.ASK_BAR && !state.isHostAppForeground
+        val isSheetOverlay = state.mode == OverlayMode.HALF_SHEET || state.mode == OverlayMode.FULL_PAGE
+        val allowKeyboardFocus = (state.mode == OverlayMode.ASK_BAR || isSheetOverlay) && !state.isHostAppForeground
 
-        val targetWidth = WindowManager.LayoutParams.WRAP_CONTENT
-        val targetX = if (isCompact) dpToPx(state.geometry.offsetX) else 0
-        val targetY = dpToPx(state.geometry.offsetY)
+        val targetWidth = if (isSheetOverlay) {
+            WindowManager.LayoutParams.MATCH_PARENT
+        } else {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        }
+        val targetHeight = if (isSheetOverlay) {
+            WindowManager.LayoutParams.MATCH_PARENT
+        } else {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        }
+        val targetX = when {
+            isSheetOverlay -> 0
+            isCompact -> dpToPx(state.geometry.offsetX)
+            else -> 0
+        }
+        val targetY = if (isSheetOverlay) 0 else dpToPx(state.geometry.offsetY)
         var targetFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        if (!isCompact) {
+        if (!isCompact && !isSheetOverlay) {
             targetFlags = targetFlags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
         if (!allowKeyboardFocus) {
             targetFlags = targetFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
+        val targetSoftInput = if (isSheetOverlay) {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
 
-        if (params.width != targetWidth || params.x != targetX || params.y != targetY || params.flags != targetFlags) {
+        if (params.width != targetWidth ||
+            params.height != targetHeight ||
+            params.x != targetX ||
+            params.y != targetY ||
+            params.flags != targetFlags ||
+            params.softInputMode != targetSoftInput
+        ) {
             params.width = targetWidth
+            params.height = targetHeight
             params.x = targetX
             params.y = targetY
             params.flags = targetFlags
+            params.softInputMode = targetSoftInput
             try {
                 windowManager.updateViewLayout(view, params)
             } catch (_: Exception) {
@@ -659,6 +776,68 @@ class LiquidGlassOverlayService : AccessibilityService() {
         syncWindowLayoutForCurrentState()
     }
 
+    private fun handlePullDownToHalf() {
+        refreshScreenContextSnapshot(force = true)
+        acquireVisualFrameAndThen { _, _ ->
+            OverlayRuntimeBus.update { current ->
+                current.copy(
+                    mode = OverlayMode.HALF_SHEET,
+                    isInputFocused = false,
+                    statusBadge = "Half-Sheet Glass"
+                )
+            }
+            if (::orbHapticEngine.isInitialized) {
+                orbHapticEngine.onOverlayModeChanged(
+                    OverlayMode.HALF_SHEET,
+                    OverlayRuntimeBus.state.value.voiceConfig
+                )
+            }
+            syncWindowLayoutForCurrentState()
+        }
+    }
+
+    private fun handlePullDownExpand() {
+        refreshScreenContextSnapshot(force = true)
+        acquireVisualFrameAndThen { _, _ ->
+            OverlayRuntimeBus.update { current ->
+                current.copy(
+                    mode = OverlayMode.FULL_PAGE,
+                    isInputFocused = false,
+                    statusBadge = "Full-Page Glass"
+                )
+            }
+            if (::orbHapticEngine.isInitialized) {
+                orbHapticEngine.onOverlayModeChanged(
+                    OverlayMode.FULL_PAGE,
+                    OverlayRuntimeBus.state.value.voiceConfig
+                )
+            }
+            syncWindowLayoutForCurrentState()
+        }
+    }
+
+    private fun handleCollapseFromFullPage(dismissCompletely: Boolean = false) {
+        val current = OverlayRuntimeBus.state.value
+        val nextMode = when {
+            !dismissCompletely && current.mode == OverlayMode.FULL_PAGE -> OverlayMode.HALF_SHEET
+            current.transcriptText.isNotBlank() || current.richWidget != null -> OverlayMode.EXPANDED_CARD
+            else -> OverlayMode.COMPACT_DROPLET
+        }
+        OverlayRuntimeBus.update {
+            it.copy(
+                mode = nextMode,
+                isInputFocused = false
+            )
+        }
+        if (::orbHapticEngine.isInitialized) {
+            orbHapticEngine.onOverlayModeChanged(
+                nextMode,
+                OverlayRuntimeBus.state.value.voiceConfig
+            )
+        }
+        syncWindowLayoutForCurrentState()
+    }
+
     private fun handleTapToggle() {
         val current = OverlayRuntimeBus.state.value
         when (current.mode) {
@@ -675,7 +854,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     syncWindowLayoutForCurrentState()
                 }
             }
-            OverlayMode.ASK_BAR, OverlayMode.EXPANDED_CARD -> {
+            OverlayMode.ASK_BAR, OverlayMode.EXPANDED_CARD, OverlayMode.HALF_SHEET, OverlayMode.FULL_PAGE -> {
                 collapseToCompactDroplet()
             }
         }
@@ -761,10 +940,18 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 ""
             }
             val isProjected = ScreenCaptureRuntimeBus.state.value.isCapturing
+            val targetMode = when (OverlayRuntimeBus.state.value.mode) {
+                OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                else -> OverlayMode.EXPANDED_CARD
+            }
             OverlayRuntimeBus.update {
                 it.copy(
-                    mode = OverlayMode.EXPANDED_CARD,
+                    mode = targetMode,
                     searchQuery = "",
+                    lastUserPrompt = query,
+                    followUpPrompt = "",
+                    messageCitation = null,
                     isInputFocused = false,
                     voiceState = VoiceSessionState.THINKING,
                     transcriptText = "",
@@ -812,8 +999,13 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     nextThreadId = saved.id
                 }
                 OverlayRuntimeBus.update { current ->
+                    val resolvedMode = when (current.mode) {
+                        OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                        OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                        else -> OverlayMode.EXPANDED_CARD
+                    }
                     current.copy(
-                        mode = OverlayMode.EXPANDED_CARD,
+                        mode = resolvedMode,
                         voiceState = if (response.isError) VoiceSessionState.ERROR else VoiceSessionState.IDLE,
                         transcriptText = response.text,
                         richWidget = response.widget ?: current.richWidget,
@@ -872,7 +1064,11 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
             OverlayRuntimeBus.update {
                 it.copy(
-                    mode = OverlayMode.EXPANDED_CARD,
+                    mode = when (it.mode) {
+                        OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                        OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                        else -> OverlayMode.EXPANDED_CARD
+                    },
                     isInputFocused = false,
                     transcriptText = "",
                     lastCrossRefSummary = photoCrossRefHint.ifBlank { it.lastCrossRefSummary },

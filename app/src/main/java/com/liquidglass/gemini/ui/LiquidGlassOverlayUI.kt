@@ -44,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +77,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -116,8 +118,10 @@ import com.liquidglass.gemini.model.RichWidgetData
 import com.liquidglass.gemini.model.VoiceSessionState
 import com.liquidglass.gemini.shader.LiquidGlassShader
 import com.liquidglass.gemini.shader.TouchRippleController
+import com.liquidglass.gemini.system.RenderPerfProfile
 import com.liquidglass.gemini.system.rememberEnvironmentTiltState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
@@ -143,6 +147,8 @@ fun LiquidGlassOverlayUI(
     onTapToggle: () -> Unit,
     onLongPressVoice: () -> Unit,
     onSwipeDownCapture: () -> Unit,
+    onPullDownHalf: () -> Unit = onSwipeDownCapture,
+    onPullDownExpand: () -> Unit = onSwipeDownCapture,
     onSearchQueryChange: (String) -> Unit = {},
     onSubmitQuery: (String) -> Unit = {},
     onInputFocusChanged: (Boolean) -> Unit = {},
@@ -175,25 +181,40 @@ fun LiquidGlassOverlayUI(
         }
     }
 
+    val isLiveVoice = state.voiceState == VoiceSessionState.LISTENING ||
+        state.voiceState == VoiceSessionState.SPEAKING ||
+        state.voiceState == VoiceSessionState.CONNECTING ||
+        state.voiceState == VoiceSessionState.THINKING
+
+    var swipeAccumulator by remember { mutableFloatStateOf(0f) }
     var shaderTime by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animateClock) {
-        if (!animateClock) return@LaunchedEffect
+    val isOverlayActivelyAnimating = isLiveVoice || state.audioLevel > 0.03f || swipeAccumulator > 1f
+    LaunchedEffect(animateClock, isOverlayActivelyAnimating) {
+        if (!animateClock || !RenderPerfProfile.shouldRunContinuousClock(isOverlayActivelyAnimating)) {
+            return@LaunchedEffect
+        }
         var startNanos = 0L
         var prevNanos = 0L
+        var lastAdvanceNanos = 0L
         while (true) {
+            val delayMs = RenderPerfProfile.frameDelayMillis(isOverlayActivelyAnimating)
+            if (delayMs > 0L) delay(delayMs)
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) {
                     startNanos = frameNanos
                     prevNanos = frameNanos
                 }
-                val dt = (frameNanos - prevNanos) / 1_000_000_000f
-                prevNanos = frameNanos
-                shaderTime = (frameNanos - startNanos) / 1_000_000_000f
-                AudioSpectrumAnalyzer.smoothSpectrumStep(
-                    current = smoothSpectrumBands,
-                    target = latestTargetSpectrum.value,
-                    dtSeconds = dt
-                )
+                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isOverlayActivelyAnimating)) {
+                    val dt = (frameNanos - prevNanos) / 1_000_000_000f
+                    prevNanos = frameNanos
+                    lastAdvanceNanos = frameNanos
+                    shaderTime = (frameNanos - startNanos) / 1_000_000_000f
+                    AudioSpectrumAnalyzer.smoothSpectrumStep(
+                        current = smoothSpectrumBands,
+                        target = latestTargetSpectrum.value,
+                        dtSeconds = dt
+                    )
+                }
             }
         }
     }
@@ -205,17 +226,14 @@ fun LiquidGlassOverlayUI(
         if (!activeRippleController.hasActiveRipples(now)) return@LaunchedEffect
         rippleTickNanos = now
         while (activeRippleController.hasActiveRipples(now)) {
+            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
+            if (delayMs > 0L) delay(delayMs)
             withFrameNanos {
                 now = System.nanoTime()
                 rippleTickNanos = now
             }
         }
     }
-
-    val isLiveVoice = state.voiceState == VoiceSessionState.LISTENING ||
-        state.voiceState == VoiceSessionState.SPEAKING ||
-        state.voiceState == VoiceSessionState.CONNECTING ||
-        state.voiceState == VoiceSessionState.THINKING
 
     val isThinkingOrConnecting = state.voiceState == VoiceSessionState.CONNECTING ||
         state.voiceState == VoiceSessionState.THINKING
@@ -239,7 +257,7 @@ fun LiquidGlassOverlayUI(
     val targetStage = when (state.mode) {
         OverlayMode.COMPACT_DROPLET -> 0.0f
         OverlayMode.ASK_BAR -> 0.5f
-        OverlayMode.EXPANDED_CARD -> 1.0f
+        OverlayMode.EXPANDED_CARD, OverlayMode.HALF_SHEET, OverlayMode.FULL_PAGE -> 1.0f
     }
 
     val stageProgress by animateFloatAsState(
@@ -276,7 +294,6 @@ fun LiquidGlassOverlayUI(
     val shaderBrush = remember(shaderController) { ShaderBrush(shaderController.runtimeShader) }
     val envTiltState = rememberEnvironmentTiltState(enabled = animateClock)
     var cardPositionInRoot by remember { mutableStateOf(Offset.Zero) }
-    var swipeAccumulator by remember { mutableFloatStateOf(0f) }
 
     BoxWithConstraints(
         modifier = modifier,
@@ -306,18 +323,24 @@ fun LiquidGlassOverlayUI(
         val targetWidth = when (state.mode) {
             OverlayMode.COMPACT_DROPLET -> compactWidth
             OverlayMode.ASK_BAR -> askBarWidth
-            OverlayMode.EXPANDED_CARD -> expandedWidth
+            OverlayMode.EXPANDED_CARD, OverlayMode.HALF_SHEET, OverlayMode.FULL_PAGE -> expandedWidth
         }
         val targetHeight = when (state.mode) {
             OverlayMode.COMPACT_DROPLET -> compactHeight
             OverlayMode.ASK_BAR -> askBarHeight
-            OverlayMode.EXPANDED_CARD -> expandedHeight
+            OverlayMode.EXPANDED_CARD, OverlayMode.HALF_SHEET, OverlayMode.FULL_PAGE -> expandedHeight
         }
         val targetRadius = when (state.mode) {
             OverlayMode.COMPACT_DROPLET -> compactRadius
             OverlayMode.ASK_BAR -> askBarRadius
-            OverlayMode.EXPANDED_CARD -> expandedRadius
+            OverlayMode.EXPANDED_CARD, OverlayMode.HALF_SHEET, OverlayMode.FULL_PAGE -> expandedRadius
         }
+
+        val animatedPullStretch by animateFloatAsState(
+            targetValue = (swipeAccumulator.coerceIn(0f, 260f) / 260f),
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f),
+            label = "pull_down_stretch"
+        )
 
         val animatedWidth by animateDpAsState(
             targetValue = targetWidth,
@@ -329,6 +352,8 @@ fun LiquidGlassOverlayUI(
             animationSpec = morphSpringDp,
             label = "card_height"
         )
+        val pullStretchExtraHeight = (animatedPullStretch * 68f).dp
+        val effectiveAnimatedHeight = animatedHeight + pullStretchExtraHeight
         val animatedRadius by animateDpAsState(
             targetValue = targetRadius,
             animationSpec = morphSpringDp,
@@ -347,6 +372,7 @@ fun LiquidGlassOverlayUI(
         val expandedAlpha = ((stageProgress - 0.62f) / 0.32f).coerceIn(0f, 1f)
 
         val hostView = LocalView.current
+        val pullVelocityTracker = remember { VelocityTracker() }
         val windowLocation = remember { IntArray(2) }
         var cachedHostScreenOrigin by remember { mutableStateOf(Offset.Zero) }
         val timeProvider = remember { { shaderTime } }
@@ -355,12 +381,12 @@ fun LiquidGlassOverlayUI(
             modifier = Modifier
                 .offset(x = offsetX, y = offsetY)
                 .graphicsLayer {
-                    scaleX = 1f + morphEnergy * 0.024f
-                    scaleY = 1f - morphEnergy * 0.016f
+                    scaleX = 1f + morphEnergy * 0.024f - animatedPullStretch * 0.014f
+                    scaleY = 1f - morphEnergy * 0.016f + animatedPullStretch * 0.022f
                 }
                 .size(
                     width = animatedWidth + sideHalo * 2,
-                    height = animatedHeight + topHalo + bottomHalo
+                    height = effectiveAnimatedHeight + topHalo + bottomHalo
                 )
                 .onGloballyPositioned { coords ->
                     cardPositionInRoot = coords.positionInRoot()
@@ -400,20 +426,45 @@ fun LiquidGlassOverlayUI(
                         }
                     )
                 }
-                .pointerInput(onSwipeDownCapture) {
+                .pointerInput(state.mode, onSwipeDownCapture, onPullDownHalf, onPullDownExpand) {
                     detectVerticalDragGestures(
-                        onDragStart = { swipeAccumulator = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            swipeAccumulator += dragAmount
+                        onDragStart = {
+                            swipeAccumulator = 0f
+                            pullVelocityTracker.resetTracking()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            pullVelocityTracker.addPosition(change.uptimeMillis, change.position)
+                            swipeAccumulator = (swipeAccumulator + dragAmount).coerceAtLeast(0f)
                         },
                         onDragEnd = {
-                            if (swipeAccumulator > 54f) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onSwipeDownCapture()
+                            val velocityY = pullVelocityTracker.calculateVelocity().y
+                            val containerHeightPx = hostView.rootView.height.toFloat().takeIf { it > 100f } ?: 2200f
+                            when (
+                                FullPageAssistantFormatter.resolvePullDownPhysicsTarget(
+                                    currentMode = state.mode,
+                                    accumulatedDyPx = swipeAccumulator,
+                                    velocityYPxPerSec = velocityY,
+                                    containerHeightPx = containerHeightPx
+                                )
+                            ) {
+                                OverlayMode.HALF_SHEET -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSwipeDownCapture()
+                                    onPullDownHalf()
+                                }
+                                OverlayMode.FULL_PAGE -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSwipeDownCapture()
+                                    onPullDownExpand()
+                                }
+                                else -> Unit
                             }
                             swipeAccumulator = 0f
                         },
-                        onDragCancel = { swipeAccumulator = 0f }
+                        onDragCancel = {
+                            swipeAccumulator = 0f
+                            pullVelocityTracker.resetTracking()
+                        }
                     )
                 },
             contentAlignment = Alignment.TopCenter
@@ -423,7 +474,7 @@ fun LiquidGlassOverlayUI(
                 val sidePx = with(density) { sideHalo.toPx() }
                 val topPx = with(density) { topHalo.toPx() }
                 val cardW = (size.width - sidePx * 2f).coerceAtLeast(4f)
-                val cardH = with(density) { animatedHeight.toPx() }.coerceAtLeast(4f)
+                val cardH = with(density) { effectiveAnimatedHeight.toPx() }.coerceAtLeast(4f)
                 val radiusPx = with(density) { animatedRadius.toPx() }
 
                 val backdropOrigin = when {
@@ -483,7 +534,7 @@ fun LiquidGlassOverlayUI(
             Box(
                 modifier = Modifier
                     .padding(top = topHalo)
-                    .size(width = animatedWidth, height = animatedHeight)
+                    .size(width = animatedWidth, height = effectiveAnimatedHeight)
                     .clip(RoundedCornerShape(animatedRadius))
             ) {
                 // Stage 1: Compact Droplet Live Activity Timer readout when a timer is active or just finished
@@ -557,6 +608,7 @@ fun LiquidGlassOverlayUI(
                             ambientAccent = smoothAmbAccent,
                             onToggleVoice = onLongPressVoice,
                             onRefreshCapture = onSwipeDownCapture,
+                            onExpandFullPage = onPullDownExpand,
                             onCollapse = onTapToggle,
                             onWidgetAction = onWidgetAction
                         )
@@ -980,6 +1032,7 @@ private fun ExpandedGlassCardContent(
     ambientAccent: Color,
     onToggleVoice: () -> Unit,
     onRefreshCapture: () -> Unit,
+    onExpandFullPage: () -> Unit,
     onCollapse: () -> Unit,
     onWidgetAction: (GeminiWidgetAction) -> Unit = {}
 ) {
@@ -1128,6 +1181,19 @@ private fun ExpandedGlassCardContent(
                         contentDescription = stringResource(R.string.cd_mic_action),
                         tint = if (isLive) PrismCyan else Color.White.copy(alpha = 0.48f),
                         modifier = Modifier.size(14.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onExpandFullPage,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag("overlay_expand_full_page_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = stringResource(R.string.cd_expand_full_page),
+                        tint = Color.White.copy(alpha = 0.56f),
+                        modifier = Modifier.size(13.dp)
                     )
                 }
                 IconButton(

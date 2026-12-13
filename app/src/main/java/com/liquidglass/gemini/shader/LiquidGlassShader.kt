@@ -10,6 +10,7 @@ import android.graphics.Shader
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import com.example.R
+import com.liquidglass.gemini.system.RenderPerfProfile
 
 /**
  * High-Detail Android 13+ AGSL Optical Liquid Glass & Spectral Dispersion Shader.
@@ -144,11 +145,10 @@ object LiquidGlassShader {
             float c1 = cos(angleJitter);
             float s1 = sin(angleJitter);
 
-            float3 acc = sampleBackdrop(coord) * 0.28;
-            acc += sampleBackdrop(coord + float2(c1, s1) * r) * 0.18;
-            acc += sampleBackdrop(coord - float2(c1, s1) * r) * 0.18;
-            acc += sampleBackdrop(coord + float2(-s1, c1) * r) * 0.18;
-            acc += sampleBackdrop(coord - float2(-s1, c1) * r) * 0.18;
+            float3 acc = sampleBackdrop(coord + float2(c1, s1) * r) * 0.25;
+            acc += sampleBackdrop(coord - float2(c1, s1) * r) * 0.25;
+            acc += sampleBackdrop(coord + float2(-s1, c1) * r) * 0.25;
+            acc += sampleBackdrop(coord - float2(-s1, c1) * r) * 0.25;
             return acc;
         }
 
@@ -517,6 +517,20 @@ object LiquidGlassShader {
                     if (effectiveDisp < 0.025 || frostFactor > 0.92) {
                         refracted = sampleBackdrop(fragCoord + offMid + baseShiftMid);
                         dispFrostSample = refracted;
+                    } else if (stageProgress > 0.65 && edgeRimBand < 0.08 && rippleCa < 0.02) {
+                        // Fast 3-channel Cauchy dispersion inside flat large-card/half-sheet interiors
+                        float iorScaling = 0.65 + 0.35 * (max(nCenter - 1.0, 0.08) / 0.46);
+                        float cauchyB = 0.0165 * effectiveDisp * iorScaling;
+                        float edgePrismBoost = 1.0 + edgeRimBand * 1.45 * (1.0 - max(glassNormal.z, 0.0));
+                        float nR = evalCauchyIor(nCenter, cauchyB, 0.656);
+                        float nB = evalCauchyIor(nCenter, cauchyB, 0.450);
+                        float2 dOffR = evalDispersiveOffset(glassNormal, sdfNormal, nR, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float2 dOffB = evalDispersiveOffset(glassNormal, sdfNormal, nB, baseThickness, edgeRimBand, rimWrapDepth, lensMagBase, rippleShift, parallaxShift, edgePrismBoost, refrScale);
+                        float3 sR = sampleBackdrop(fragCoord + dOffR);
+                        float3 sG = sampleBackdrop(fragCoord + offMid + baseShiftMid);
+                        float3 sB = sampleBackdrop(fragCoord + dOffB);
+                        refracted = float3(sR.r, sG.g, sB.b);
+                        dispFrostSample = (sR + sG + sB) * 0.3333;
                     } else {
                         // Cauchy dispersion: n(lambda) = n_d + B * (1/lambda^2 - 1/lambda_d^2)
                         float iorScaling = 0.65 + 0.35 * (max(nCenter - 1.0, 0.08) / 0.46);
@@ -1106,6 +1120,16 @@ object LiquidGlassShader {
                 }
             }
 
+            // Background pixels outside the droplet dome only need crisp photo sampling + optional touch ripple glint
+            float a = clamp(opacity, 0.0, 1.0);
+            if (dropR > 1.06) {
+                float3 touchGlintOnly = (touchGlint > 0.005)
+                    ? mix(float3(0.88, 0.97, 1.0), ambientAccent, 0.42) * (touchGlint * 0.28)
+                    : float3(0.0);
+                float3 bgRgb = clamp(baseColor + touchGlintOnly + float3(photoDither(fragCoord)), 0.0, 1.0);
+                return half4(half3(bgRgb * a), half(a));
+            }
+
             // Real-time ambient tint sampled smoothly around the droplet edges
             float3 wallSampleL = float3(photo.eval(clamp(photoRect.xy + float2(0.28, 0.40) * safePhotoSize, float2(0.5), resolution - float2(0.5))).rgb);
             float3 wallSampleR = float3(photo.eval(clamp(photoRect.xy + float2(0.72, 0.40) * safePhotoSize, float2(0.5), resolution - float2(0.5))).rgb);
@@ -1197,7 +1221,6 @@ object LiquidGlassShader {
 
             float3 touchGlintCol = mix(float3(0.88, 0.97, 1.0), liveWallpaperTint, 0.42) * (touchGlint * 0.28);
             float3 outRgb = clamp(baseColor + animatedWaves * sweep * (0.75 + 0.55 * audioRefrEnergy) + photoParticles + dynamicRimColor * rimGlint + envOverlay + specOverlay + photoFresnelRimCol + touchGlintCol + float3(photoDither(fragCoord)), 0.0, 1.0);
-            float a = clamp(opacity, 0.0, 1.0);
             return half4(half3(outRgb * a), half(a));
         }
     """
@@ -1218,8 +1241,9 @@ object LiquidGlassShader {
             } else {
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeResource(context.resources, R.drawable.ref_liquid_glass_lockscreen, boundsOpts)
+                val maxDim = RenderPerfProfile.maxRefPhotoDimensionPx
                 var sample = 1
-                while (boundsOpts.outWidth / sample > 1280) {
+                while (boundsOpts.outWidth / sample > maxDim) {
                     sample *= 2
                 }
                 val decodeOpts = BitmapFactory.Options().apply {

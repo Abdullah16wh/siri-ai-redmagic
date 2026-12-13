@@ -269,6 +269,28 @@ class OrbHapticEngine(context: Context) {
                     vibrateWaveform(longArrayOf(18L, 26L, 22L), scaledAmps(intArrayOf(105, 0, 170), scale), touchAttributes)
                 }
             }
+            OverlayMode.HALF_SHEET -> {
+                if (supportsQuickRise && supportsLowTick) {
+                    val comp = VibrationEffect.startComposition()
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.52f * scale).coerceIn(0.14f, 1f))
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.64f * scale).coerceIn(0.14f, 1f), 26)
+                        .compose()
+                    vibrateSafely(comp, touchAttributes)
+                } else {
+                    vibrateWaveform(longArrayOf(16L, 22L, 22L), scaledAmps(intArrayOf(108, 0, 165), scale), touchAttributes)
+                }
+            }
+            OverlayMode.FULL_PAGE -> {
+                if (supportsQuickRise && supportsTick) {
+                    val comp = VibrationEffect.startComposition()
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.62f * scale).coerceIn(0.16f, 1f))
+                        .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, (0.78f * scale).coerceIn(0.18f, 1f), 34)
+                        .compose()
+                    vibrateSafely(comp, touchAttributes)
+                } else {
+                    vibrateWaveform(longArrayOf(18L, 24L, 26L), scaledAmps(intArrayOf(115, 0, 185), scale), touchAttributes)
+                }
+            }
         }
     }
 

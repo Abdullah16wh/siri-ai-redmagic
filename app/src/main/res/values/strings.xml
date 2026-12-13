@@ -143,4 +143,30 @@
     <string name="live_lens_shape_wide">Wide Lens</string>
     <string name="cd_toggle_live_lens">Toggle live AGSL optical refraction lens</string>
     <string name="cd_close_live_lens">Close live AGSL refraction lens</string>
+
+    <string name="half_sheet_stage_label">Half</string>
+    <string name="full_page_stage_label">Full</string>
+    <string name="full_page_ask_placeholder">Ask Gemini</string>
+    <string name="full_page_ask_intelligence_placeholder">Ask Siri</string>
+    <string name="full_page_action_capture">Capture Screen</string>
+    <string name="full_page_action_new_chat">New Chat</string>
+    <string name="full_page_action_recipe">Find Recipe</string>
+    <string name="cd_collapse_full_page">Collapse full page assistant</string>
+    <string name="cd_expand_half_sheet">Open half-page assistant sheet</string>
+    <string name="cd_expand_full_page">Expand to full page assistant</string>
+    <string name="cd_full_page_more_actions">More assistant actions</string>
+
+    <string name="live_voice_start">Live Voice</string>
+    <string name="live_voice_end">End Live</string>
+    <string name="live_voice_mute">Mute</string>
+    <string name="live_voice_unmute">Unmute</string>
+    <string name="live_voice_interrupt">Interrupt</string>
+    <string name="live_voice_status_connecting">Connecting Live Audio…</string>
+    <string name="live_voice_status_listening">Live Audio · Listening</string>
+    <string name="live_voice_status_muted">Live Audio · Mic Muted</string>
+    <string name="live_voice_status_thinking">Live Audio · Thinking</string>
+    <string name="live_voice_status_speaking">Live Audio · Speaking</string>
+    <string name="live_voice_firebase_notice">Cloud Gemini Live voice requires Firebase AI Logic (or a personal Gemini API key in Engine).</string>
+    <string name="cd_live_voice_mute">Toggle microphone mute</string>
+    <string name="cd_live_voice_stop">End Gemini Live voice session</string>
 </resources>

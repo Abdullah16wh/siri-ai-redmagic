@@ -17,7 +17,11 @@ enum class OverlayMode {
     /** Reference 2 & 3: Wide smoked-top, crystal-refractive-bottom "Search or Ask" glass pill with mic. */
     ASK_BAR,
     /** Full expanded Gemini response card with streaming text + nested frosted sub-card pill. */
-    EXPANDED_CARD
+    EXPANDED_CARD,
+    /** Half-screen smoked Liquid Glass assistant sheet with warm ambient rim & translucent Ask dock. */
+    HALF_SHEET,
+    /** Pull-down full-page OLED Liquid Glass conversation sheet with bottom blurred dock & Ask bar. */
+    FULL_PAGE
 }
 
 enum class VoiceSessionState {
@@ -244,19 +248,31 @@ data class RichWidgetData(
 )
 
 @Immutable
+data class MessageCitationData(
+    val senderName: String,
+    val dateLabel: String,
+    val messageSnippet: String,
+    val sourceApp: String = "Messages",
+    val avatarInitials: String = senderName.take(1).uppercase()
+)
+
+@Immutable
 data class OverlayUiState(
     val mode: OverlayMode = OverlayMode.COMPACT_DROPLET,
     val engineMode: AiEngineMode = AiEngineMode.GEMINI_API,
     val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
     val searchQuery: String = "",
     val isInputFocused: Boolean = false,
+    val lastUserPrompt: String = "",
     val transcriptText: String = "",
+    val followUpPrompt: String = "",
     val statusBadge: String = "",
     val audioLevel: Float = 0f,
     val audioSpectrum: List<Float> = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
     val ambientPrimaryArgb: Int = AmbientTintPalette.DEFAULT_PRIMARY_ARGB,
     val ambientAccentArgb: Int = AmbientTintPalette.DEFAULT_ACCENT_ARGB,
     val richWidget: RichWidgetData? = null,
+    val messageCitation: MessageCitationData? = null,
     val geometry: OverlayGeometryConfig = OverlayGeometryConfig(),
     val voiceConfig: VoiceCustomizationConfig = VoiceCustomizationConfig(),
     val lastCaptureTimestamp: Long = 0L,
@@ -269,7 +285,10 @@ data class OverlayUiState(
     val lastCrossRefSummary: String = "",
     val activeThreadId: String? = null,
     val isServiceActive: Boolean = false,
-    val isHostAppForeground: Boolean = false
+    val isHostAppForeground: Boolean = false,
+    val isMicMuted: Boolean = false,
+    val liveInputTranscript: String = "",
+    val isVoicePlaceholderMode: Boolean = false
 )
 
 object DemoWidgets {
@@ -448,6 +467,31 @@ object DemoWidgets {
         "Based on your photos from November 18, you visited Fushimi Inari Taisha in Kyoto and captured 14 shots near 34.96°N." to photoRecall,
         "\"Hello\" in Japanese is こんにちは (Kon-ni-chi-wa)." to translationWidget
     )
+
+    val mariaDessertCitation = MessageCitationData(
+        senderName = "Maria",
+        dateLabel = "5/12/26",
+        messageSnippet = "Have you had those coconut cookies everyone's making rn? Th...",
+        sourceApp = "Messages",
+        avatarInitials = "M"
+    )
+
+    const val MARIA_DESSERT_PROMPT: String = "What was that dessert Maria mentioned recently"
+    const val MARIA_DESSERT_RESPONSE: String =
+        "Maria recently sent you a message about **coconut cookies**. She mentioned they look really good, seem super easy to make with just a few ingredients, and asked if you could make them together."
+    const val MARIA_DESSERT_FOLLOW_UP: String =
+        "Would you like me to search for a coconut cookie recipe, or perhaps send a reply to Maria?"
+
+    val agaCalatheaCitation = MessageCitationData(
+        senderName = "Aga",
+        dateLabel = "9:14 AM",
+        messageSnippet = "Have you heard of Calathea? It's a patterned tropical houseplant...",
+        sourceApp = "Messages",
+        avatarInitials = "A"
+    )
+
+    const val AGA_CALATHEA_RESPONSE: String =
+        "Aga sent you a message about **Calathea**. She described it as a patterned tropical houseplant."
 }
 
 /**

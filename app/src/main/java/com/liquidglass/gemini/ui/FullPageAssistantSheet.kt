@@ -1,0 +1,1717 @@
+package com.liquidglass.gemini.ui
+
+import android.graphics.Bitmap
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.ScreenshotMonitor
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import com.example.R
+import com.example.ui.theme.ChromeSilver
+import com.example.ui.theme.EmeraldLive
+import com.example.ui.theme.PlusJakartaSansFontFamily
+import com.example.ui.theme.PrismCyan
+import com.liquidglass.gemini.model.AiEngineMode
+import com.liquidglass.gemini.model.ConversationMessage
+import com.liquidglass.gemini.model.DemoWidgets
+import com.liquidglass.gemini.model.GeminiWidgetAction
+import com.liquidglass.gemini.model.MessageCitationData
+import com.liquidglass.gemini.model.MessageRole
+import com.liquidglass.gemini.model.OverlayMode
+import com.liquidglass.gemini.model.OverlayUiState
+import com.liquidglass.gemini.model.VoiceSessionState
+import com.liquidglass.gemini.shader.LiquidGlassShader
+import com.liquidglass.gemini.system.RenderPerfProfile
+import com.liquidglass.gemini.system.rememberEnvironmentTiltState
+
+/**
+ * Pure Kotlin helper for parsing `**bold**` spans and computing 2-stage pull-down
+ * expansion thresholds (Half-Sheet -> Full-Page) so JVM tests stay deterministic.
+ */
+object FullPageAssistantFormatter {
+
+    const val PULL_DOWN_EXPAND_THRESHOLD_PX: Float = 48f
+    const val PULL_DOWN_HALF_THRESHOLD_PX: Float = 48f
+    const val PULL_DOWN_FULL_THRESHOLD_PX: Float = 136f
+    const val SWIPE_UP_COLLAPSE_THRESHOLD_PX: Float = -64f
+
+    const val HALF_SHEET_HEIGHT_FRACTION: Float = 0.50f
+    const val FULL_PAGE_HEIGHT_FRACTION: Float = 1.00f
+    const val MIN_DRAG_HEIGHT_FRACTION: Float = 0.24f
+    const val FLING_TO_HALF_VELOCITY_PX: Float = 420f
+    const val FLING_TO_FULL_VELOCITY_PX: Float = 1150f
+    const val FLING_HALF_TO_FULL_VELOCITY_PX: Float = 480f
+    const val FLING_COLLAPSE_VELOCITY_PX: Float = -550f
+    const val SPRING_PROJECTION_HORIZON_SEC: Float = 0.14f
+
+    enum class SheetReleaseAction {
+        REST_AT_HALF,
+        EXPAND_TO_FULL,
+        COLLAPSE
+    }
+
+    data class TextSegment(val text: String, val isBold: Boolean)
+
+    fun parseBoldSegments(input: String): List<TextSegment> {
+        if (input.isEmpty()) return emptyList()
+        val segments = mutableListOf<TextSegment>()
+        var index = 0
+        while (index < input.length) {
+            val open = input.indexOf("**", index)
+            if (open == -1) {
+                segments.add(TextSegment(input.substring(index), isBold = false))
+                break
+            }
+            if (open > index) {
+                segments.add(TextSegment(input.substring(index, open), isBold = false))
+            }
+            val close = input.indexOf("**", open + 2)
+            if (close == -1) {
+                segments.add(TextSegment(input.substring(open), isBold = false))
+                break
+            }
+            val boldBody = input.substring(open + 2, close)
+            if (boldBody.isNotEmpty()) {
+                segments.add(TextSegment(boldBody, isBold = true))
+            }
+            index = close + 2
+        }
+        return segments
+    }
+
+    fun shouldExpandOnPullDown(accumulatedDyPx: Float): Boolean =
+        accumulatedDyPx >= PULL_DOWN_EXPAND_THRESHOLD_PX
+
+    fun shouldCollapseOnSwipeUp(accumulatedDyPx: Float): Boolean =
+        accumulatedDyPx <= SWIPE_UP_COLLAPSE_THRESHOLD_PX
+
+    fun resolvePullDownTarget(currentMode: OverlayMode, accumulatedDyPx: Float): OverlayMode? {
+        if (accumulatedDyPx < PULL_DOWN_HALF_THRESHOLD_PX) return null
+        return when (currentMode) {
+            OverlayMode.FULL_PAGE -> null
+            OverlayMode.HALF_SHEET -> OverlayMode.FULL_PAGE
+            OverlayMode.COMPACT_DROPLET,
+            OverlayMode.ASK_BAR,
+            OverlayMode.EXPANDED_CARD -> {
+                if (accumulatedDyPx >= PULL_DOWN_FULL_THRESHOLD_PX) {
+                    OverlayMode.FULL_PAGE
+                } else {
+                    OverlayMode.HALF_SHEET
+                }
+            }
+        }
+    }
+
+    fun projectSpringReleaseFraction(
+        currentFraction: Float,
+        velocityFractionPerSec: Float
+    ): Float = currentFraction + velocityFractionPerSec * SPRING_PROJECTION_HORIZON_SEC
+
+    /**
+     * Spring-physics release resolver for the top pull-down overlay:
+     * - Gentle/normal pull-downs intuitively land and rest at 50% ([OverlayMode.HALF_SHEET]).
+     * - A fast downward fling (`>= 1150 px/s`) or deep drag past ~34% screen height expands
+     *   straight into 100% full screen ([OverlayMode.FULL_PAGE]).
+     */
+    fun resolvePullDownPhysicsTarget(
+        currentMode: OverlayMode,
+        accumulatedDyPx: Float,
+        velocityYPxPerSec: Float,
+        containerHeightPx: Float = 2200f
+    ): OverlayMode? {
+        val safeHeight = containerHeightPx.coerceAtLeast(1f)
+        val deepPullThresholdPx = (safeHeight * 0.34f).coerceIn(220f, 380f)
+        return when (currentMode) {
+            OverlayMode.FULL_PAGE -> null
+            OverlayMode.HALF_SHEET -> {
+                val fastFlingFull = velocityYPxPerSec >= FLING_HALF_TO_FULL_VELOCITY_PX && accumulatedDyPx >= 18f
+                if (fastFlingFull || accumulatedDyPx >= PULL_DOWN_HALF_THRESHOLD_PX) {
+                    OverlayMode.FULL_PAGE
+                } else {
+                    null
+                }
+            }
+            OverlayMode.COMPACT_DROPLET,
+            OverlayMode.ASK_BAR,
+            OverlayMode.EXPANDED_CARD -> {
+                val fastFlingToFull = velocityYPxPerSec >= FLING_TO_FULL_VELOCITY_PX && accumulatedDyPx >= 36f
+                val fastFlingToHalf = velocityYPxPerSec >= FLING_TO_HALF_VELOCITY_PX && accumulatedDyPx >= 24f
+                when {
+                    fastFlingToFull || accumulatedDyPx >= deepPullThresholdPx -> OverlayMode.FULL_PAGE
+                    accumulatedDyPx >= PULL_DOWN_HALF_THRESHOLD_PX || fastFlingToHalf -> OverlayMode.HALF_SHEET
+                    else -> null
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolves where an active vertical sheet drag settles upon finger lift, combining live
+     * height fraction, drag displacement, and release velocity along a damped spring horizon.
+     */
+    fun resolveSheetReleaseAction(
+        isHalfSheet: Boolean,
+        currentFraction: Float,
+        dragDyPx: Float,
+        velocityYPxPerSec: Float,
+        containerHeightPx: Float = 2200f
+    ): SheetReleaseAction {
+        val safeHeight = containerHeightPx.coerceAtLeast(1f)
+        val velocityFractionPerSec = velocityYPxPerSec / safeHeight
+        val projectedFraction = projectSpringReleaseFraction(currentFraction, velocityFractionPerSec)
+
+        return if (isHalfSheet) {
+            val flingCollapse = velocityYPxPerSec <= FLING_COLLAPSE_VELOCITY_PX && dragDyPx <= -16f
+            val flingExpand = velocityYPxPerSec >= FLING_HALF_TO_FULL_VELOCITY_PX && dragDyPx >= 18f
+            when {
+                flingCollapse || dragDyPx <= SWIPE_UP_COLLAPSE_THRESHOLD_PX || projectedFraction < 0.34f ->
+                    SheetReleaseAction.COLLAPSE
+                flingExpand || dragDyPx >= PULL_DOWN_HALF_THRESHOLD_PX || projectedFraction >= 0.72f ->
+                    SheetReleaseAction.EXPAND_TO_FULL
+                else -> SheetReleaseAction.REST_AT_HALF
+            }
+        } else {
+            val flingCollapse = velocityYPxPerSec <= FLING_COLLAPSE_VELOCITY_PX && dragDyPx <= -20f
+            when {
+                flingCollapse || dragDyPx <= SWIPE_UP_COLLAPSE_THRESHOLD_PX || projectedFraction < 0.80f ->
+                    SheetReleaseAction.COLLAPSE
+                else -> SheetReleaseAction.EXPAND_TO_FULL
+            }
+        }
+    }
+}
+
+/**
+ * Dual-mode Liquid Glass Assistant Sheet supporting BOTH:
+ * - [OverlayMode.HALF_SHEET]: Smoked dark translucent half-sheet with warm blurred perimeter rim,
+ *   top-right expand (`OpenInFull`) icon, bold-formatted message summary + citation card, and crystal Ask dock.
+ * - [OverlayMode.FULL_PAGE]: Full-screen deep OLED canvas melting into bottom dock bokeh, top-right
+ *   collapse (`CloseFullscreen`) icon, full thread stream, citation card, and colored `+`/Mic Ask dock.
+ */
+@Composable
+fun FullPageAssistantSheet(
+    state: OverlayUiState,
+    threadMessages: List<ConversationMessage> = emptyList(),
+    animateClock: Boolean = true,
+    onCollapse: () -> Unit,
+    onExpandToFull: () -> Unit = {},
+    onDismissSheet: () -> Unit = onCollapse,
+    onQueryChange: (String) -> Unit,
+    onSubmitQuery: (String) -> Unit,
+    onMicClick: () -> Unit,
+    onToggleMute: () -> Unit = {},
+    onStopLiveVoice: () -> Unit = onMicClick,
+    onCaptureScreen: () -> Unit = {},
+    onNewChat: () -> Unit = {},
+    onWidgetAction: (GeminiWidgetAction) -> Unit = {},
+    onInputFocusChanged: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val isHalfSheet = state.mode == OverlayMode.HALF_SHEET
+    BackHandler(onBack = onCollapse)
+
+    val haptic = LocalHapticFeedback.current
+    val scrollState = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+    var showQuickActions by remember { mutableStateOf(false) }
+    var verticalDragPx by remember { mutableFloatStateOf(0f) }
+    var isActivelyDragging by remember { mutableStateOf(false) }
+    val velocityTracker = remember { VelocityTracker() }
+
+    // Continuous height fraction animated with velocity-aware spring physics:
+    // pours down smoothly from top to 50% (HALF_SHEET) or expands seamlessly to 100% (FULL_PAGE).
+    val sheetHeightFraction: Animatable<Float, AnimationVector1D> = remember {
+        Animatable(
+            if (state.mode == OverlayMode.FULL_PAGE) {
+                FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION
+            } else {
+                0.20f
+            }
+        )
+    }
+
+    LaunchedEffect(state.mode) {
+        if (!isActivelyDragging) {
+            val targetFraction = if (state.mode == OverlayMode.FULL_PAGE) {
+                FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION
+            } else {
+                FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION
+            }
+            sheetHeightFraction.animateTo(
+                targetValue = targetFraction,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 310f
+                )
+            )
+        }
+    }
+
+    val isLiveVoice = state.voiceState == VoiceSessionState.LISTENING ||
+        state.voiceState == VoiceSessionState.SPEAKING ||
+        state.voiceState == VoiceSessionState.CONNECTING ||
+        state.voiceState == VoiceSessionState.THINKING
+
+    val effectiveUserPrompt = remember(state.lastUserPrompt, state.transcriptText, threadMessages, isHalfSheet) {
+        when {
+            state.lastUserPrompt.isNotBlank() -> state.lastUserPrompt
+            threadMessages.any { it.role == MessageRole.USER } ->
+                threadMessages.last { it.role == MessageRole.USER }.text
+            !isHalfSheet && state.transcriptText.isBlank() -> DemoWidgets.MARIA_DESSERT_PROMPT
+            else -> ""
+        }
+    }
+
+    val effectiveResponse = remember(state.transcriptText, threadMessages, isHalfSheet) {
+        when {
+            state.transcriptText.isNotBlank() -> state.transcriptText
+            threadMessages.any { it.role == MessageRole.GEMINI } ->
+                threadMessages.last { it.role == MessageRole.GEMINI }.text
+            isHalfSheet -> DemoWidgets.AGA_CALATHEA_RESPONSE
+            else -> DemoWidgets.MARIA_DESSERT_RESPONSE
+        }
+    }
+
+    val effectiveCitation = remember(state.messageCitation, state.transcriptText, effectiveUserPrompt, isHalfSheet) {
+        state.messageCitation ?: when {
+            effectiveResponse == DemoWidgets.AGA_CALATHEA_RESPONSE -> DemoWidgets.agaCalatheaCitation
+            effectiveUserPrompt == DemoWidgets.MARIA_DESSERT_PROMPT ||
+                effectiveResponse == DemoWidgets.MARIA_DESSERT_RESPONSE -> DemoWidgets.mariaDessertCitation
+            else -> null
+        }
+    }
+
+    val effectiveFollowUp = remember(state.followUpPrompt, state.transcriptText, effectiveCitation, isHalfSheet) {
+        when {
+            state.followUpPrompt.isNotBlank() -> state.followUpPrompt
+            !isHalfSheet &&
+                effectiveCitation == DemoWidgets.mariaDessertCitation &&
+                (state.transcriptText.isBlank() || state.transcriptText == DemoWidgets.MARIA_DESSERT_RESPONSE) ->
+                DemoWidgets.MARIA_DESSERT_FOLLOW_UP
+            else -> ""
+        }
+    }
+
+    LaunchedEffect(effectiveResponse, threadMessages.size, state.richWidget, state.mode) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag(if (isHalfSheet) "half_sheet_assistant_overlay" else "full_page_assistant_sheet")
+    ) {
+        val density = LocalDensity.current
+        val containerHeight = maxHeight
+        val containerHeightPx = remember(containerHeight, density) {
+            with(density) { containerHeight.toPx() }.coerceAtLeast(1f)
+        }
+        val currentFraction = sheetHeightFraction.value.coerceIn(0.18f, 1.03f)
+        val fullProgress = ((currentFraction - FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION) /
+            (FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION - FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION))
+            .coerceIn(0f, 1f)
+        val dynamicCorner = 40.dp * (1f - fullProgress)
+        val sheetShape = RoundedCornerShape(
+            topStart = 0.dp,
+            topEnd = 0.dp,
+            bottomStart = dynamicCorner,
+            bottomEnd = dynamicCorner
+        )
+        var sheetOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+
+        val onSheetDragStart = {
+            verticalDragPx = 0f
+            isActivelyDragging = true
+            velocityTracker.resetTracking()
+        }
+        val onSheetDragDelta: (uptimeMillis: Long, position: Offset, dragAmount: Float) -> Unit =
+            { uptimeMillis, position, dragAmount ->
+                velocityTracker.addPosition(uptimeMillis, position)
+                verticalDragPx += dragAmount
+                val baseFraction = if (isHalfSheet) {
+                    FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION
+                } else {
+                    FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION
+                }
+                val rawFraction = baseFraction + (verticalDragPx / containerHeightPx)
+                val clampedFraction = if (isHalfSheet) {
+                    rawFraction.coerceIn(FullPageAssistantFormatter.MIN_DRAG_HEIGHT_FRACTION, 1.02f)
+                } else {
+                    rawFraction.coerceIn(0.42f, FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION)
+                }
+                coroutineScope.launch {
+                    sheetHeightFraction.snapTo(clampedFraction)
+                }
+            }
+        val onSheetDragEnd = {
+            val velY = velocityTracker.calculateVelocity().y
+            val velFractionPerSec = (velY / containerHeightPx).coerceIn(-3.5f, 3.5f)
+            val action = FullPageAssistantFormatter.resolveSheetReleaseAction(
+                isHalfSheet = isHalfSheet,
+                currentFraction = sheetHeightFraction.value,
+                dragDyPx = verticalDragPx,
+                velocityYPxPerSec = velY,
+                containerHeightPx = containerHeightPx
+            )
+            isActivelyDragging = false
+            verticalDragPx = 0f
+            when (action) {
+                FullPageAssistantFormatter.SheetReleaseAction.EXPAND_TO_FULL -> {
+                    if (isHalfSheet) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onExpandToFull()
+                    }
+                    coroutineScope.launch {
+                        sheetHeightFraction.animateTo(
+                            targetValue = FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION,
+                            animationSpec = spring(dampingRatio = 0.80f, stiffness = 300f),
+                            initialVelocity = velFractionPerSec.coerceAtLeast(0f)
+                        )
+                    }
+                }
+                FullPageAssistantFormatter.SheetReleaseAction.REST_AT_HALF -> {
+                    coroutineScope.launch {
+                        sheetHeightFraction.animateTo(
+                            targetValue = FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION,
+                            animationSpec = spring(dampingRatio = 0.74f, stiffness = 320f),
+                            initialVelocity = velFractionPerSec
+                        )
+                    }
+                }
+                FullPageAssistantFormatter.SheetReleaseAction.COLLAPSE -> {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCollapse()
+                    coroutineScope.launch {
+                        sheetHeightFraction.animateTo(
+                            targetValue = if (!isHalfSheet) {
+                                FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION
+                            } else {
+                                0.18f
+                            },
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f),
+                            initialVelocity = velFractionPerSec.coerceAtMost(0f)
+                        )
+                    }
+                }
+            }
+        }
+        val onSheetDragCancel = {
+            isActivelyDragging = false
+            verticalDragPx = 0f
+            val fallback = if (isHalfSheet) {
+                FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION
+            } else {
+                FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION
+            }
+            coroutineScope.launch {
+                sheetHeightFraction.animateTo(
+                    targetValue = fallback,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 320f)
+                )
+            }
+        }
+
+        // Scrim & Backdrop fade smoothly across half-sheet (0.0) -> full screen (1.0),
+        // keeping the lower portion of Full Page genuinely transparent Liquid Glass
+        val topScrimAlpha = (0.38f + 0.54f * fullProgress).coerceIn(0f, 0.94f)
+        val midScrimAlpha = (0.38f + 0.46f * fullProgress).coerceIn(0f, 0.86f)
+        val lowerFadeAlpha = (0.38f - 0.14f * fullProgress).coerceIn(0.18f, 0.44f)
+        val bottomGlassAlpha = (0.38f - 0.30f * fullProgress).coerceIn(0.06f, 0.40f)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color(0xFF020305).copy(alpha = topScrimAlpha),
+                        0.48f to Color(0xFF020305).copy(alpha = midScrimAlpha),
+                        0.72f to Color(0xFF05070B).copy(alpha = lowerFadeAlpha),
+                        0.88f to Color(0xFF090C12).copy(alpha = bottomGlassAlpha),
+                        1.00f to Color(0xFF0B0E16).copy(alpha = bottomGlassAlpha)
+                    )
+                )
+        )
+
+        if (fullProgress < 0.96f) {
+            // Tapping the lower visible half of the screen beneath the upper sheet dismisses cleanly
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismissSheet
+                    )
+                    .testTag("half_sheet_scrim")
+            )
+        }
+        if (fullProgress > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = fullProgress }
+            ) {
+                FullPageBottomBlurredGlowBackdrop(
+                    backdropBitmap = state.backdropBitmap,
+                    ambientPrimary = Color(state.ambientPrimaryArgb),
+                    ambientAccent = Color(state.ambientAccentArgb)
+                )
+            }
+        }
+
+        val dynamicSheetHeight = (containerHeight * currentFraction).coerceIn(220.dp, containerHeight)
+        val sheetModifier = if (fullProgress < 0.995f) {
+            Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = 580.dp + (1200.dp * fullProgress))
+                .fillMaxWidth()
+                .height(dynamicSheetHeight)
+                .onGloballyPositioned { coords ->
+                    sheetOriginInRoot = coords.positionInRoot()
+                }
+                .clip(sheetShape)
+        } else {
+            Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .imePadding()
+        }
+
+        Box(modifier = sheetModifier) {
+            if (fullProgress < 0.98f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 1f - fullProgress }
+                ) {
+                    HalfSheetWarmSmokedBackdrop(
+                        state = state,
+                        cornerRadiusDp = dynamicCorner,
+                        sheetOriginInRoot = sheetOriginInRoot,
+                        animateClock = animateClock,
+                        morphEnergy = ((currentFraction - 0.50f).coerceIn(0f, 0.35f) / 0.35f)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .then(
+                        if (fullProgress < 0.995f) {
+                            Modifier
+                                .fillMaxSize()
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .imePadding()
+                        } else {
+                            Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 580.dp)
+                        }
+                    )
+                    .align(Alignment.Center)
+            ) {
+                // Top bar: velocity-tracked pull down on Half -> Full, swipe up -> collapse, plus top-right expand/collapse icon
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = if (isHalfSheet) 14.dp else 18.dp,
+                            vertical = if (isHalfSheet) 2.dp else 10.dp
+                        )
+                        .pointerInput(isHalfSheet, containerHeightPx, onCollapse, onExpandToFull) {
+                            detectVerticalDragGestures(
+                                onDragStart = { onSheetDragStart() },
+                                onVerticalDrag = { change, dragAmount ->
+                                    onSheetDragDelta(change.uptimeMillis, change.position, dragAmount)
+                                },
+                                onDragEnd = { onSheetDragEnd() },
+                                onDragCancel = { onSheetDragCancel() }
+                            )
+                        }
+                ) {
+                    if (!isHalfSheet) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.24f))
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (isHalfSheet) onExpandToFull() else onCollapse()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(48.dp)
+                            .testTag(if (isHalfSheet) "half_sheet_expand_button" else "full_page_collapse_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isHalfSheet) {
+                                        Color(0xFF282624).copy(alpha = 0.72f)
+                                    } else {
+                                        Color(0xFF1A1B20).copy(alpha = 0.88f)
+                                    }
+                                )
+                                .border(
+                                    width = 0.85.dp,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.30f),
+                                            Color.White.copy(alpha = 0.08f)
+                                        )
+                                    ),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isHalfSheet) {
+                                    Icons.Rounded.OpenInFull
+                                } else {
+                                    Icons.Rounded.CloseFullscreen
+                                },
+                                contentDescription = stringResource(
+                                    if (isHalfSheet) R.string.cd_expand_full_page else R.string.cd_collapse_full_page
+                                ),
+                                tint = Color.White.copy(alpha = 0.94f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Scrollable conversation stream
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(
+                            horizontal = if (isHalfSheet) 22.dp else 24.dp,
+                            vertical = if (isHalfSheet) 2.dp else 6.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isHalfSheet) 16.dp else 20.dp)
+                ) {
+                    if (!isHalfSheet && threadMessages.size > 2) {
+                        threadMessages.dropLast(2).takeLast(4).forEach { pastMsg ->
+                            if (pastMsg.role == MessageRole.USER) {
+                                UserPromptGlassBubble(text = pastMsg.text)
+                            } else {
+                                AssistantBoldFormattedText(text = pastMsg.text)
+                            }
+                        }
+                    }
+
+                    if (effectiveUserPrompt.isNotBlank() && (!isHalfSheet || state.lastUserPrompt.isNotBlank())) {
+                        UserPromptGlassBubble(
+                            text = effectiveUserPrompt,
+                            modifier = Modifier.testTag("full_page_user_bubble")
+                        )
+                    }
+
+                    if (effectiveResponse.isNotBlank()) {
+                        AssistantBoldFormattedText(
+                            text = effectiveResponse,
+                            modifier = Modifier.testTag("full_page_assistant_text")
+                        )
+                    }
+
+                    if (effectiveCitation != null) {
+                        EmbeddedSourceCitationCard(
+                            citation = effectiveCitation,
+                            isWarmHalfGlass = isHalfSheet,
+                            onClick = {
+                                val prompt = if (effectiveCitation.senderName == "Aga") {
+                                    "Tell me care tips for Calathea and draft a reply to Aga"
+                                } else {
+                                    "Find a quick recipe for coconut cookies and draft a reply to ${effectiveCitation.senderName}"
+                                }
+                                onSubmitQuery(prompt)
+                            }
+                        )
+                    }
+
+                    if (state.richWidget != null) {
+                        NestedFrostedWidgetPill(
+                            widget = state.richWidget,
+                            ambientPrimary = Color(state.ambientPrimaryArgb),
+                            ambientAccent = Color(state.ambientAccentArgb),
+                            onAction = onWidgetAction
+                        )
+                    }
+
+                    if (effectiveFollowUp.isNotBlank()) {
+                        AssistantBoldFormattedText(
+                            text = effectiveFollowUp,
+                            modifier = Modifier.testTag("full_page_followup_text")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                // Quick action pills triggered by `+` button
+                AnimatedVisibility(
+                    visible = showQuickActions,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FullPageQuickActionPill(
+                            icon = Icons.Rounded.ScreenshotMonitor,
+                            label = stringResource(R.string.full_page_action_capture),
+                            tint = Color.Transparent,
+                            onClick = {
+                                showQuickActions = false
+                                onCaptureScreen()
+                            },
+                            testTag = "full_page_action_capture"
+                        )
+                        FullPageQuickActionPill(
+                            icon = Icons.Rounded.AutoAwesome,
+                            label = stringResource(R.string.full_page_action_recipe),
+                            tint = Color.Transparent,
+                            onClick = {
+                                showQuickActions = false
+                                onSubmitQuery("Give me an easy 5-ingredient coconut cookie recipe")
+                            },
+                            testTag = "full_page_action_recipe"
+                        )
+                        FullPageQuickActionPill(
+                            icon = Icons.Rounded.GraphicEq,
+                            label = stringResource(R.string.full_page_action_new_chat),
+                            tint = Color.Transparent,
+                            onClick = {
+                                showQuickActions = false
+                                onNewChat()
+                            },
+                            testTag = "full_page_action_new_chat"
+                        )
+                    }
+                }
+
+                // Minimal Neutral Liquid Glass Live Bidirectional Audio Strip
+                AnimatedVisibility(
+                    visible = isLiveVoice,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 }
+                ) {
+                    LiveVoiceSessionStrip(
+                        voiceState = state.voiceState,
+                        isMicMuted = state.isMicMuted,
+                        isPlaceholderMode = state.isVoicePlaceholderMode,
+                        liveInputTranscript = state.liveInputTranscript,
+                        onToggleMute = onToggleMute,
+                        onStopSession = onStopLiveVoice
+                    )
+                }
+
+                // Bottom Liquid Glass Ask Dock (Neutral smoked crystal in Half-Sheet; Transparent Liquid Glass in Full-Page)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(isHalfSheet, containerHeightPx, onCollapse, onExpandToFull) {
+                            detectVerticalDragGestures(
+                                onDragStart = { onSheetDragStart() },
+                                onVerticalDrag = { change, dragAmount ->
+                                    onSheetDragDelta(change.uptimeMillis, change.position, dragAmount)
+                                },
+                                onDragEnd = { onSheetDragEnd() },
+                                onDragCancel = { onSheetDragCancel() }
+                            )
+                        }
+                ) {
+                    FullPageBottomAskDock(
+                        query = state.searchQuery,
+                        engineMode = state.engineMode,
+                        isHalfSheet = isHalfSheet,
+                        isLiveVoice = isLiveVoice,
+                        audioLevel = state.audioLevel,
+                        audioSpectrum = state.audioSpectrum,
+                        animateClock = animateClock,
+                        ambientPrimary = Color(state.ambientPrimaryArgb),
+                        ambientAccent = Color(state.ambientAccentArgb),
+                        onTogglePlusMenu = { showQuickActions = !showQuickActions },
+                        onQueryChange = onQueryChange,
+                        onSubmitQuery = onSubmitQuery,
+                        onFocusChanged = onInputFocusChanged,
+                        onMicClick = onMicClick
+                    )
+                }
+
+                // Bottom edge grabber handle on Upper Half-Sheet: velocity-tracked pull down to Full Page, swipe up to collapse
+                if (isHalfSheet) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp, top = 2.dp)
+                            .pointerInput(isHalfSheet, containerHeightPx, onCollapse, onExpandToFull) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { onSheetDragStart() },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        onSheetDragDelta(change.uptimeMillis, change.position, dragAmount)
+                                    },
+                                    onDragEnd = { onSheetDragEnd() },
+                                    onDragCancel = { onSheetDragCancel() }
+                                )
+                            }
+                            .testTag("half_sheet_bottom_pull_handle"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.36f))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HalfSheetWarmSmokedBackdrop(
+    state: OverlayUiState,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    sheetOriginInRoot: Offset,
+    animateClock: Boolean,
+    morphEnergy: Float
+) {
+    val density = LocalDensity.current
+    val backdropBitmap = state.backdropBitmap
+    val ambientPrimary = Color(state.ambientPrimaryArgb)
+    val ambientAccent = Color(state.ambientAccentArgb)
+
+    if (backdropBitmap != null && !backdropBitmap.isRecycled && !RenderPerfProfile.isEmulator) {
+        val shaderController = remember { LiquidGlassShader.Controller() }
+        val shaderBrush = remember(shaderController) { ShaderBrush(shaderController.runtimeShader) }
+        val isSheetShaderActive = state.audioLevel > 0.02f || morphEnergy > 0.02f
+        val envTiltState = rememberEnvironmentTiltState(enabled = animateClock && isSheetShaderActive)
+        var shaderTime by remember { mutableFloatStateOf(0f) }
+
+        LaunchedEffect(animateClock, isSheetShaderActive) {
+            if (!animateClock || !isSheetShaderActive) return@LaunchedEffect
+            var startNanos = 0L
+            var lastAdvanceNanos = 0L
+            while (true) {
+                val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
+                if (delayMs > 0L) delay(delayMs)
+                withFrameNanos { frameNanos ->
+                    if (startNanos == 0L) startNanos = frameNanos
+                    if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isActivelyAnimating = true)) {
+                        lastAdvanceNanos = frameNanos
+                        shaderTime = (frameNanos - startNanos) / 1_000_000_000f
+                    }
+                }
+            }
+        }
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val radiusPx = with(density) { cornerRadiusDp.toPx() }
+            shaderController.updateUniforms(
+                canvasSize = size,
+                cardCenter = Offset(size.width * 0.5f, size.height * 0.5f - 6f),
+                cardHalfSize = Offset(size.width * 0.5f - 1.5f, size.height * 0.5f - 1.5f),
+                cornerRadius = radiusPx,
+                stageProgress = 1.0f,
+                morphEnergy = morphEnergy,
+                voiceEnergy = state.audioLevel,
+                time = shaderTime,
+                audioLevel = state.audioLevel,
+                backdrop = backdropBitmap,
+                backdropOffsetInScreen = sheetOriginInRoot,
+                ambientPrimaryR = ambientPrimary.red,
+                ambientPrimaryG = ambientPrimary.green,
+                ambientPrimaryB = ambientPrimary.blue,
+                ambientAccentR = ambientAccent.red,
+                ambientAccentG = ambientAccent.green,
+                ambientAccentB = ambientAccent.blue,
+                refractionIndex = state.geometry.refractionIndex,
+                dispersionIntensity = state.geometry.dispersionIntensity,
+                frostBlurIntensity = state.geometry.frostBlurIntensity,
+                gaussianScatter = state.geometry.gaussianScatter,
+                specularIntensity = state.geometry.specularIntensity,
+                envReflectionIntensity = state.geometry.envReflectionIntensity,
+                envTilt = envTiltState.value,
+                parallaxDepth = state.geometry.parallaxDepth,
+                refractionIntensity = state.geometry.refractionIntensity,
+                audioRefractionMultiplier = state.geometry.audioRefractionMultiplier
+            )
+            drawRect(brush = shaderBrush)
+        }
+    } else {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (backdropBitmap != null && !backdropBitmap.isRecycled) {
+                Image(
+                    bitmap = backdropBitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 0.28f }
+                )
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFC5AC8A).copy(alpha = 0.28f), Color.Transparent),
+                        center = Offset(w * 0.94f, h * 0.82f),
+                        radius = w * 0.56f
+                    ),
+                    center = Offset(w * 0.94f, h * 0.82f),
+                    radius = w * 0.56f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF9E8462).copy(alpha = 0.24f), Color.Transparent),
+                        center = Offset(w * 0.06f, h * 0.72f),
+                        radius = w * 0.50f
+                    ),
+                    center = Offset(w * 0.06f, h * 0.72f),
+                    radius = w * 0.50f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.10f), Color.Transparent),
+                        center = Offset(w * 0.50f, h * 0.94f),
+                        radius = w * 0.60f
+                    ),
+                    center = Offset(w * 0.50f, h * 0.94f),
+                    radius = w * 0.60f
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to Color(0xEC070709),
+                            0.68f to Color(0xDC0A0908),
+                            0.90f to Color(0xB8161310),
+                            1.00f to Color(0x9C211C17)
+                        )
+                    )
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullPageBottomBlurredGlowBackdrop(
+    backdropBitmap: Bitmap?,
+    ambientPrimary: Color,
+    ambientAccent: Color
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Optional subtle refracted screen-capture bleed in the lower glass band when available,
+        // feathered smoothly at its top edge so there is never a hard horizontal seam
+        if (backdropBitmap != null && !backdropBitmap.isRecycled) {
+            Image(
+                bitmap = backdropBitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = 0.32f
+                    }
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier.blur(if (RenderPerfProfile.isEmulator) 10.dp else 22.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.42f to Color.Black,
+                                1.00f to Color.Black
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+            )
+        }
+
+        // Transparent Liquid Glass optical sheen & meniscus reflections across the lower third
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(280.dp)
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val crystalVeil = Brush.verticalGradient(
+                        0.00f to Color.Transparent,
+                        0.28f to Color.White.copy(alpha = 0.04f),
+                        0.66f to Color.White.copy(alpha = 0.11f),
+                        0.90f to Color(0xFFE6EEF8).copy(alpha = 0.14f),
+                        1.00f to Color.White.copy(alpha = 0.09f)
+                    )
+                    val diagonalSheen = Brush.linearGradient(
+                        0.00f to Color.Transparent,
+                        0.32f to Color.White.copy(alpha = 0.06f),
+                        0.54f to Color.White.copy(alpha = 0.13f),
+                        0.76f to Color.White.copy(alpha = 0.03f),
+                        1.00f to Color.Transparent,
+                        start = Offset(0f, h * 0.25f),
+                        end = Offset(w, h)
+                    )
+                    val leftCaustic = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(w * 0.12f, h * 0.84f),
+                        radius = w * 0.42f
+                    )
+                    val rightCaustic = Brush.radialGradient(
+                        colors = listOf(Color(0xFFDCE6F5).copy(alpha = 0.13f), Color.Transparent),
+                        center = Offset(w * 0.88f, h * 0.84f),
+                        radius = w * 0.42f
+                    )
+                    val bottomSpecularRim = Brush.horizontalGradient(
+                        0.00f to Color.Transparent,
+                        0.14f to Color.White.copy(alpha = 0.22f),
+                        0.50f to Color.White.copy(alpha = 0.42f),
+                        0.86f to Color.White.copy(alpha = 0.22f),
+                        1.00f to Color.Transparent
+                    )
+                    onDrawBehind {
+                        drawRect(brush = crystalVeil)
+                        drawRect(brush = diagonalSheen)
+                        drawCircle(
+                            brush = leftCaustic,
+                            center = Offset(w * 0.12f, h * 0.84f),
+                            radius = w * 0.42f
+                        )
+                        drawCircle(
+                            brush = rightCaustic,
+                            center = Offset(w * 0.88f, h * 0.84f),
+                            radius = w * 0.42f
+                        )
+                        drawLine(
+                            brush = bottomSpecularRim,
+                            start = Offset(0f, h - 1.dp.toPx()),
+                            end = Offset(w, h - 1.dp.toPx()),
+                            strokeWidth = 1.25.dp.toPx()
+                        )
+                    }
+                }
+        )
+    }
+}
+
+@Composable
+private fun UserPromptGlassBubble(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterEnd
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 286.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF23252C).copy(alpha = 0.90f),
+                            Color(0xFF17181D).copy(alpha = 0.94f)
+                        )
+                    )
+                )
+                .border(
+                    width = 0.8.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.20f),
+                            Color.White.copy(alpha = 0.04f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(22.dp)
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Text(
+                text = text,
+                fontFamily = PlusJakartaSansFontFamily,
+                fontSize = 15.5.sp,
+                lineHeight = 21.5.sp,
+                fontWeight = FontWeight.Normal,
+                color = Color(0xFFF3F4F6)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AssistantBoldFormattedText(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    val segments = remember(text) { FullPageAssistantFormatter.parseBoldSegments(text) }
+    val annotated: AnnotatedString = remember(segments) {
+        buildAnnotatedString {
+            segments.forEach { seg ->
+                withStyle(
+                    SpanStyle(
+                        fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Normal,
+                        color = if (seg.isBold) Color.White else Color(0xFFEBECEF)
+                    )
+                ) {
+                    append(seg.text)
+                }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        fontFamily = PlusJakartaSansFontFamily,
+        fontSize = 16.5.sp,
+        lineHeight = 23.5.sp,
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun EmbeddedSourceCitationCard(
+    citation: MessageCitationData,
+    isWarmHalfGlass: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val avatarColors = remember(citation.senderName) {
+        if (citation.senderName.equals("Aga", ignoreCase = true)) {
+            listOf(Color(0xFFE8649A), Color(0xFFB33974), Color(0xFF622048))
+        } else {
+            listOf(Color(0xFFE0A98A), Color(0xFF9C583B), Color(0xFF47251D))
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = if (isWarmHalfGlass) {
+                        listOf(
+                            Color(0xFF282625).copy(alpha = 0.86f),
+                            Color(0xFF1A1918).copy(alpha = 0.90f)
+                        )
+                    } else {
+                        listOf(
+                            Color(0xFF1D1E24).copy(alpha = 0.88f),
+                            Color(0xFF14151A).copy(alpha = 0.92f)
+                        )
+                    }
+                )
+            )
+            .border(
+                width = 0.85.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.22f),
+                        Color.White.copy(alpha = 0.05f)
+                    )
+                ),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp)
+            .testTag("full_page_citation_card"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(modifier = Modifier.size(44.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(colors = avatarColors))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = citation.avatarInitials.ifBlank { citation.senderName.take(1).uppercase() },
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(18.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xFF28CD41))
+                    .border(1.dp, Color(0xFF14151A), RoundedCornerShape(5.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChatBubble,
+                    contentDescription = citation.sourceApp,
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = citation.senderName,
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = citation.dateLabel,
+                    fontFamily = PlusJakartaSansFontFamily,
+                    fontSize = 12.sp,
+                    color = Color(0xFF8E929B),
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = citation.messageSnippet,
+                fontFamily = PlusJakartaSansFontFamily,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                color = Color(0xFFD1D5DB),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullPageQuickActionPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(50))
+            .liquidGlassSurface(
+                cornerRadius = 50.dp,
+                tint = tint,
+                elevated = true
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun FullPageBottomAskDock(
+    query: String,
+    engineMode: AiEngineMode,
+    isHalfSheet: Boolean,
+    isLiveVoice: Boolean,
+    audioLevel: Float,
+    audioSpectrum: List<Float>,
+    animateClock: Boolean,
+    ambientPrimary: Color,
+    ambientAccent: Color,
+    onTogglePlusMenu: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSubmitQuery: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onMicClick: () -> Unit
+) {
+    val glassCircleColors = if (isHalfSheet) {
+        listOf(Color(0xFF4B4742).copy(alpha = 0.40f), Color(0xFF24221F).copy(alpha = 0.54f))
+    } else {
+        listOf(
+            Color.White.copy(alpha = 0.22f),
+            Color(0xFF1C2029).copy(alpha = 0.26f),
+            Color.White.copy(alpha = 0.10f)
+        )
+    }
+    val glassBorderBrush = Brush.verticalGradient(
+        colors = if (isHalfSheet) {
+            listOf(
+                Color.White.copy(alpha = 0.46f),
+                Color.White.copy(alpha = 0.14f)
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.64f),
+                Color.White.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.34f)
+            )
+        }
+    )
+    val plusColors = glassCircleColors
+    val micColors = glassCircleColors
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        IconButton(
+            onClick = onTogglePlusMenu,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(colors = plusColors))
+                .border(
+                    width = 1.dp,
+                    brush = glassBorderBrush,
+                    shape = CircleShape
+                )
+                .testTag("full_page_plus_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = stringResource(R.string.cd_full_page_more_actions),
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isHalfSheet) {
+                            listOf(
+                                Color(0xFF4B4742).copy(alpha = 0.40f),
+                                Color(0xFF24221F).copy(alpha = 0.54f)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = 0.20f),
+                                Color(0xFF181C24).copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.10f)
+                            )
+                        }
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    brush = glassBorderBrush,
+                    shape = RoundedCornerShape(50)
+                )
+                .padding(start = 18.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    cursorBrush = SolidColor(Color.White),
+                    textStyle = TextStyle(
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color.White
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (query.isNotBlank()) {
+                                onSubmitQuery(query.trim())
+                            }
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("full_page_ask_input")
+                        .onFocusChanged { onFocusChanged(it.isFocused) },
+                    decorationBox = { innerTextField ->
+                        if (query.isEmpty()) {
+                            Text(
+                                text = if (engineMode == AiEngineMode.GEMINI_INTELLIGENCE) {
+                                    stringResource(R.string.full_page_ask_intelligence_placeholder)
+                                } else {
+                                    stringResource(R.string.full_page_ask_placeholder)
+                                },
+                                fontFamily = PlusJakartaSansFontFamily,
+                                fontSize = 15.5.sp,
+                                color = Color.White.copy(alpha = 0.86f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        innerTextField()
+                    }
+                )
+            }
+
+            if (query.isNotBlank()) {
+                IconButton(
+                    onClick = { onSubmitQuery(query.trim()) },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("full_page_send_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = stringResource(R.string.threads_send_reply),
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        IconButton(
+            onClick = onMicClick,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(colors = micColors))
+                .border(
+                    width = 1.dp,
+                    brush = glassBorderBrush,
+                    shape = CircleShape
+                )
+                .testTag("full_page_mic_button")
+        ) {
+            if (isLiveVoice) {
+                LiquidMetalOrbIcon(
+                    size = 28.dp,
+                    audioLevel = (audioLevel + 0.25f).coerceIn(0.25f, 1f),
+                    spectrumBands = audioSpectrum,
+                    isActive = true,
+                    showSpectrum = true,
+                    animateClock = animateClock,
+                    ambientPrimary = ambientPrimary,
+                    ambientAccent = ambientAccent,
+                    contentDescriptionText = stringResource(R.string.cd_mic_action),
+                    testTagName = "full_page_live_orb"
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = stringResource(R.string.cd_mic_action),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveVoiceSessionStrip(
+    voiceState: VoiceSessionState,
+    isMicMuted: Boolean,
+    isPlaceholderMode: Boolean,
+    liveInputTranscript: String,
+    onToggleMute: () -> Unit,
+    onStopSession: () -> Unit
+) {
+    val statusText = when {
+        isMicMuted -> stringResource(R.string.live_voice_status_muted)
+        voiceState == VoiceSessionState.CONNECTING -> stringResource(R.string.live_voice_status_connecting)
+        voiceState == VoiceSessionState.SPEAKING -> stringResource(R.string.live_voice_status_speaking)
+        voiceState == VoiceSessionState.THINKING -> stringResource(R.string.live_voice_status_thinking)
+        else -> stringResource(R.string.live_voice_status_listening)
+    }
+    val dotColor = when {
+        isMicMuted -> Color.White.copy(alpha = 0.45f)
+        voiceState == VoiceSessionState.SPEAKING -> Color(0xFF4ADE80)
+        voiceState == VoiceSessionState.CONNECTING || voiceState == VoiceSessionState.THINKING -> Color(0xFFFBBF24)
+        else -> Color(0xFF38BDF8)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.16f),
+                        Color(0xFF141820).copy(alpha = 0.34f)
+                    )
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.48f),
+                        Color.White.copy(alpha = 0.14f)
+                    )
+                ),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .testTag("live_voice_session_strip"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = statusText,
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (liveInputTranscript.isNotBlank()) {
+                        Text(
+                            text = liveInputTranscript,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(
+                    onClick = onToggleMute,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (isMicMuted) 0.22f else 0.10f))
+                        .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
+                        .testTag("live_voice_mute_button")
+                ) {
+                    Icon(
+                        imageVector = if (isMicMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                        contentDescription = stringResource(R.string.cd_live_voice_mute),
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onStopSession,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape)
+                        .testTag("live_voice_stop_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CallEnd,
+                        contentDescription = stringResource(R.string.cd_live_voice_stop),
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+
+        if (isPlaceholderMode) {
+            Text(
+                text = stringResource(R.string.live_voice_firebase_notice),
+                fontFamily = PlusJakartaSansFontFamily,
+                fontSize = 11.5.sp,
+                color = Color.White.copy(alpha = 0.72f),
+                lineHeight = 15.sp,
+                modifier = Modifier.testTag("live_voice_firebase_notice")
+            )
+        }
+    }
+}

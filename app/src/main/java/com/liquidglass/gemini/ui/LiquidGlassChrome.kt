@@ -108,28 +108,28 @@ fun Modifier.liquidGlassSurface(
     val bottomBounceBrush = Brush.verticalGradient(
         colors = listOf(
             Color.Transparent,
-            (if (tint != Color.Transparent) tint else PrismCyan).copy(alpha = 0.055f * meniscusStrength)
+            (if (tint != Color.Transparent) tint else GlassSpecular).copy(alpha = 0.05f * meniscusStrength)
         ),
         startY = size.height * 0.72f,
         endY = size.height
     )
 
-    val bevelTint = if (tint != Color.Transparent) tint else PrismCyan
+    val bevelTint = if (tint != Color.Transparent) tint else GlassSpecular
     val borderBrush = Brush.linearGradient(
-        0.00f to GlassSpecular.copy(alpha = (if (elevated) 0.54f else 0.42f) * rimStrength),
-        0.24f to bevelTint.copy(alpha = 0.24f * rimStrength),
+        0.00f to GlassSpecular.copy(alpha = (if (elevated) 0.56f else 0.44f) * rimStrength),
+        0.24f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.24f else 0.18f) * rimStrength),
         0.52f to GlassSpecular.copy(alpha = 0.07f * rimStrength),
-        0.80f to IndigoTrack.copy(alpha = 0.14f * rimStrength),
-        1.00f to GlassSpecular.copy(alpha = 0.26f * rimStrength),
+        0.80f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.14f else 0.10f) * rimStrength),
+        1.00f to GlassSpecular.copy(alpha = 0.28f * rimStrength),
         start = Offset.Zero,
         end = Offset(size.width, size.height)
     )
 
     val topHighlightBrush = Brush.horizontalGradient(
         0.00f to Color.Transparent,
-        0.16f to GlassSpecular.copy(alpha = 0.34f * rimStrength),
-        0.50f to GlassSpecular.copy(alpha = (if (elevated) 0.62f else 0.48f) * rimStrength),
-        0.84f to bevelTint.copy(alpha = 0.28f * rimStrength),
+        0.16f to GlassSpecular.copy(alpha = 0.36f * rimStrength),
+        0.50f to GlassSpecular.copy(alpha = (if (elevated) 0.64f else 0.50f) * rimStrength),
+        0.84f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.28f else 0.34f) * rimStrength),
         1.00f to Color.Transparent
     )
 
@@ -226,84 +226,81 @@ fun LiquidGlassAmbientCanvas(
 ) {
     val tiltState = rememberEnvironmentTiltState(enabled = animateTilt)
 
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianVoid)
-    ) {
-        val tilt = tiltState.value
-        val shiftX = tilt.x * size.width * 0.08f
-        val shiftY = tilt.y * size.height * 0.05f
-
-        // Upper atmospheric dome caustic (cyan-indigo + adaptive accent)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    accentTint.copy(alpha = 0.17f),
-                    IndigoTrack.copy(alpha = 0.10f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.24f + shiftX, size.height * 0.12f + shiftY),
-                radius = size.width * 0.88f
-            ),
-            radius = size.width * 0.88f,
-            center = Offset(size.width * 0.24f + shiftX, size.height * 0.12f + shiftY)
-        )
-
-        // Secondary warm champagne / primary specular nebula on right side
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    primaryTint.copy(alpha = 0.13f),
-                    PrismAmber.copy(alpha = 0.06f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.84f - shiftX * 0.7f, size.height * 0.34f + shiftY * 0.6f),
-                radius = size.width * 0.76f
-            ),
-            radius = size.width * 0.76f,
-            center = Offset(size.width * 0.84f - shiftX * 0.7f, size.height * 0.34f + shiftY * 0.6f)
-        )
-
-        // Deep lower violet-sapphire ambient bloom behind settings & calibration cards
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    AppleBlue.copy(alpha = 0.12f),
-                    PrismMagenta.copy(alpha = 0.055f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.48f + shiftX * 0.5f, size.height * 0.76f - shiftY * 0.6f),
-                radius = size.width * 0.92f
-            ),
-            radius = size.width * 0.92f,
-            center = Offset(size.width * 0.48f + shiftX * 0.5f, size.height * 0.76f - shiftY * 0.6f)
-        )
-
-        // Subtle sweeping optical caustic ribbon for depth behind frosted panels
-        val arcPath = Path().apply {
-            moveTo(-size.width * 0.12f, size.height * 0.38f + shiftY * 0.4f)
-            quadraticTo(
-                size.width * 0.46f + shiftX,
-                size.height * 0.24f - shiftY * 0.5f,
-                size.width * 1.12f,
-                size.height * 0.48f + shiftY * 0.3f
-            )
-        }
-        drawPath(
-            path = arcPath,
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    PrismCyan.copy(alpha = 0.09f),
-                    Color.White.copy(alpha = 0.06f),
-                    IndigoTrack.copy(alpha = 0.08f),
-                    Color.Transparent
+            .drawWithCache {
+                val c1 = Offset(size.width * 0.24f, size.height * 0.12f)
+                val r1 = (size.width * 0.88f).coerceAtLeast(1f)
+                val b1 = Brush.radialGradient(
+                    colors = listOf(
+                        accentTint.copy(alpha = 0.13f),
+                        IndigoTrack.copy(alpha = 0.07f),
+                        Color.Transparent
+                    ),
+                    center = c1,
+                    radius = r1
                 )
-            ),
-            style = Stroke(width = 48.dp.toPx(), cap = StrokeCap.Round)
-        )
-    }
+
+                val c2 = Offset(size.width * 0.84f, size.height * 0.34f)
+                val r2 = (size.width * 0.76f).coerceAtLeast(1f)
+                val b2 = Brush.radialGradient(
+                    colors = listOf(
+                        primaryTint.copy(alpha = 0.10f),
+                        PrismAmber.copy(alpha = 0.05f),
+                        Color.Transparent
+                    ),
+                    center = c2,
+                    radius = r2
+                )
+
+                val c3 = Offset(size.width * 0.48f, size.height * 0.76f)
+                val r3 = (size.width * 0.92f).coerceAtLeast(1f)
+                val b3 = Brush.radialGradient(
+                    colors = listOf(
+                        AppleBlue.copy(alpha = 0.09f),
+                        PrismMagenta.copy(alpha = 0.045f),
+                        Color.Transparent
+                    ),
+                    center = c3,
+                    radius = r3
+                )
+
+                val arcPath = Path().apply {
+                    moveTo(-size.width * 0.12f, size.height * 0.38f)
+                    quadraticTo(
+                        size.width * 0.46f,
+                        size.height * 0.24f,
+                        size.width * 1.12f,
+                        size.height * 0.48f
+                    )
+                }
+                val arcBrush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        PrismCyan.copy(alpha = 0.07f),
+                        Color.White.copy(alpha = 0.05f),
+                        IndigoTrack.copy(alpha = 0.06f),
+                        Color.Transparent
+                    )
+                )
+                val arcStroke = Stroke(width = 48.dp.toPx(), cap = StrokeCap.Round)
+
+                onDrawBehind {
+                    val tilt = tiltState.value
+                    val shiftX = tilt.x * size.width * 0.05f
+                    val shiftY = tilt.y * size.height * 0.035f
+                    if (shiftX != 0f || shiftY != 0f) {
+                        drawContext.transform.translate(shiftX, shiftY)
+                    }
+                    drawCircle(brush = b1, radius = r1, center = c1)
+                    drawCircle(brush = b2, radius = r2, center = c2)
+                    drawCircle(brush = b3, radius = r3, center = c3)
+                    drawPath(path = arcPath, brush = arcBrush, style = arcStroke)
+                }
+            }
+    )
 }
 
 /**
@@ -335,6 +332,7 @@ fun LiquidGlassPanel(
 /**
  * Tactile glossy Liquid Glass capsule button with saturated optical core or smoked-crystal finish.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun LiquidGlassButton(
     onClick: () -> Unit,
@@ -351,69 +349,20 @@ fun LiquidGlassButton(
         animationSpec = spring(dampingRatio = 0.56f, stiffness = 480f),
         label = "glass_button_press"
     )
-    val coreModifier = if (accentColor != null) {
-        Modifier.drawWithCache {
-            val radiusPx = size.height * 0.5f
-            val cr = CornerRadius(radiusPx, radiusPx)
-            val strokePx = 1.dp.toPx()
-            val topTone = androidx.compose.ui.graphics.lerp(accentColor, Color.White, 0.26f)
-                .copy(alpha = if (enabled) 0.90f else 0.42f)
-            val midTone = accentColor.copy(alpha = if (enabled) 0.78f else 0.35f)
-            val botTone = androidx.compose.ui.graphics.lerp(accentColor, ObsidianVoid, 0.35f)
-                .copy(alpha = if (enabled) 0.92f else 0.42f)
-
-            val fillBrush = Brush.verticalGradient(
-                0.0f to topTone,
-                0.45f to midTone,
-                1.0f to botTone
-            )
-            val sheenBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (enabled) 0.36f else 0.12f),
-                    Color.White.copy(alpha = 0.06f),
-                    Color.Transparent
-                ),
-                startY = 0f,
-                endY = size.height * 0.54f
-            )
-            val rimBrush = Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.65f),
-                    Color.White.copy(alpha = 0.18f),
-                    Color.White.copy(alpha = 0.38f)
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            )
-            onDrawBehind {
-                drawRoundRect(brush = fillBrush, cornerRadius = cr)
-                drawRoundRect(brush = sheenBrush, cornerRadius = cr)
-                drawRoundRect(
-                    brush = rimBrush,
-                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                    size = Size(
-                        (size.width - strokePx).coerceAtLeast(1f),
-                        (size.height - strokePx).coerceAtLeast(1f)
-                    ),
-                    cornerRadius = cr,
-                    style = Stroke(width = strokePx)
-                )
-            }
-        }
-    } else {
-        Modifier.liquidGlassSurface(
-            cornerRadius = height * 0.5f,
-            elevated = true,
-            meniscusStrength = 1.15f,
-            rimStrength = 1.1f
-        )
-    }
+    val coreModifier = Modifier.liquidGlassSurface(
+        cornerRadius = height * 0.5f,
+        tint = Color.Transparent,
+        elevated = true,
+        meniscusStrength = if (enabled) 1.2f else 0.6f,
+        rimStrength = if (enabled) 1.15f else 0.55f
+    )
 
     Row(
         modifier = modifier
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
+                alpha = if (enabled) 1f else 0.58f
             }
             .heightIn(min = 48.dp)
             .height(height)

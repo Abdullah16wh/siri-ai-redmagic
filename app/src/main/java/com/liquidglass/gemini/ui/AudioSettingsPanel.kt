@@ -157,7 +157,7 @@ fun AudioSettingsPanel(
                             .clip(RoundedCornerShape(50))
                             .liquidGlassSurface(
                                 cornerRadius = 50.dp,
-                                tint = if (isVoicePulsing) IndigoTrack else AppleBlue,
+                                tint = Color.Transparent,
                                 elevated = true
                             )
                             .clickable(
@@ -184,9 +184,9 @@ fun AudioSettingsPanel(
                         .clip(CircleShape)
                         .liquidGlassSurface(
                             cornerRadius = 24.dp,
-                            tint = if (isModified) AppleBlue else Color.Transparent,
-                            elevated = false,
-                            rimStrength = 0.85f
+                            tint = Color.Transparent,
+                            elevated = isModified,
+                            rimStrength = 0.95f
                         )
                         .testTag("${testTagPrefix}_reset_button")
                 ) {
@@ -225,7 +225,7 @@ fun AudioSettingsPanel(
                             if (isSelected) {
                                 Modifier.liquidGlassSurface(
                                     cornerRadius = 50.dp,
-                                    tint = PrismCyan,
+                                    tint = Color.Transparent,
                                     elevated = true
                                 )
                             } else {

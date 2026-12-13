@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import com.liquidglass.gemini.system.RenderPerfProfile
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -556,10 +558,16 @@ fun Modifier.liveUiLiquidGlassRefraction(
     LaunchedEffect(enabled, animateWaves) {
         if (!enabled || !animateWaves) return@LaunchedEffect
         var startNanos = 0L
+        var lastAdvanceNanos = 0L
         while (true) {
+            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
+            if (delayMs > 0L) delay(delayMs)
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) startNanos = frameNanos
-                shaderTime = (frameNanos - startNanos) / 1_000_000_000f
+                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isActivelyAnimating = true)) {
+                    lastAdvanceNanos = frameNanos
+                    shaderTime = (frameNanos - startNanos) / 1_000_000_000f
+                }
             }
         }
     }
@@ -570,6 +578,8 @@ fun Modifier.liveUiLiquidGlassRefraction(
         if (!rc.hasActiveRipples(now)) return@LaunchedEffect
         rippleTickNanos = now
         while (rc.hasActiveRipples(now)) {
+            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
+            if (delayMs > 0L) delay(delayMs)
             withFrameNanos {
                 now = System.nanoTime()
                 rippleTickNanos = now

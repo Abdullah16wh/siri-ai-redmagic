@@ -11,7 +11,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.liquidglass.gemini.live.AudioSpectrumAnalyzer
+import com.liquidglass.gemini.live.AudioStreamMetrics
+import com.liquidglass.gemini.live.GeminiLiveClient
+import com.liquidglass.gemini.live.GeminiLiveVoiceSession
 import com.liquidglass.gemini.live.GeminiRestClient
+import com.liquidglass.gemini.live.LocalMicPlaceholderLiveSession
 import com.liquidglass.gemini.model.AiEngineMode
 import com.liquidglass.gemini.model.ConversationStore
 import com.liquidglass.gemini.model.ConversationThread
@@ -107,7 +111,8 @@ data class SetupUiState(
     val isGeminiAppInstalled: Boolean = false,
     val isPinShortcutSupported: Boolean = false,
     val screenCaptureState: ScreenCaptureSessionState = ScreenCaptureSessionState(),
-    val isSharingScreenToGemini: Boolean = false
+    val isSharingScreenToGemini: Boolean = false,
+    val liveAudioMetrics: AudioStreamMetrics = AudioStreamMetrics()
 )
 
 class SetupViewModel(application: Application) : AndroidViewModel(application) {
@@ -120,6 +125,11 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     private val orbHapticEngine = OrbHapticEngine(application)
     private var voiceSimulationJob: Job? = null
     private var photoIndexingJob: Job? = null
+    private var activeLiveSession: GeminiLiveVoiceSession? = null
+    private var liveOutputTranscriptBuffer = StringBuilder()
+    private var liveInputTranscriptBuffer = StringBuilder()
+    @Volatile
+    private var liveSessionStartNanos: Long = System.nanoTime()
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<SetupUiState> = _uiState.asStateFlow()
@@ -662,6 +672,17 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDemoMode(mode: OverlayMode) {
+        when (mode) {
+            OverlayMode.HALF_SHEET -> {
+                pullDownExpandToHalfSheet()
+                return
+            }
+            OverlayMode.FULL_PAGE -> {
+                pullDownExpandToFullPage()
+                return
+            }
+            else -> Unit
+        }
         _uiState.update { state ->
             state.copy(
                 demoOverlayState = state.demoOverlayState.copy(mode = mode)
@@ -670,13 +691,110 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         orbHapticEngine.onOverlayModeChanged(mode, _uiState.value.voiceConfig)
     }
 
+    fun pullDownExpandToHalfSheet() {
+        triggerDemoScreenCaptureFeedback()
+        _uiState.update { state ->
+            val current = state.demoOverlayState
+            val initialDemoText = DemoWidgets.all.first().first
+            val shouldSeedHalfDemo = current.lastUserPrompt.isBlank() &&
+                (current.transcriptText.isBlank() || current.transcriptText == initialDemoText) &&
+                current.activeThreadId == null &&
+                current.richWidget == null
+            state.copy(
+                demoOverlayState = if (shouldSeedHalfDemo) {
+                    current.copy(
+                        mode = OverlayMode.HALF_SHEET,
+                        lastUserPrompt = "",
+                        transcriptText = DemoWidgets.AGA_CALATHEA_RESPONSE,
+                        followUpPrompt = "",
+                        messageCitation = DemoWidgets.agaCalatheaCitation,
+                        richWidget = null,
+                        statusBadge = "Half-Sheet Glass"
+                    )
+                } else {
+                    current.copy(
+                        mode = OverlayMode.HALF_SHEET,
+                        statusBadge = "Half-Sheet Glass"
+                    )
+                }
+            )
+        }
+        orbHapticEngine.onOverlayModeChanged(OverlayMode.HALF_SHEET, _uiState.value.voiceConfig)
+    }
+
+    fun pullDownExpandToFullPage() {
+        triggerDemoScreenCaptureFeedback()
+        _uiState.update { state ->
+            val current = state.demoOverlayState
+            val initialDemoText = DemoWidgets.all.first().first
+            val shouldSeedShowcase = current.lastUserPrompt.isBlank() &&
+                (current.transcriptText.isBlank() || current.transcriptText == initialDemoText) &&
+                current.activeThreadId == null
+            state.copy(
+                demoOverlayState = if (shouldSeedShowcase) {
+                    current.copy(
+                        mode = OverlayMode.FULL_PAGE,
+                        lastUserPrompt = DemoWidgets.MARIA_DESSERT_PROMPT,
+                        transcriptText = DemoWidgets.MARIA_DESSERT_RESPONSE,
+                        followUpPrompt = DemoWidgets.MARIA_DESSERT_FOLLOW_UP,
+                        messageCitation = DemoWidgets.mariaDessertCitation,
+                        richWidget = null,
+                        statusBadge = "Full-Page Glass"
+                    )
+                } else {
+                    current.copy(
+                        mode = OverlayMode.FULL_PAGE,
+                        statusBadge = "Full-Page Glass"
+                    )
+                }
+            )
+        }
+        orbHapticEngine.onOverlayModeChanged(OverlayMode.FULL_PAGE, _uiState.value.voiceConfig)
+    }
+
+    fun collapseFromFullPage(dismissCompletely: Boolean = false) {
+        var nextMode = OverlayMode.EXPANDED_CARD
+        _uiState.update { state ->
+            val currentMode = state.demoOverlayState.mode
+            nextMode = if (!dismissCompletely && currentMode == OverlayMode.FULL_PAGE) {
+                OverlayMode.HALF_SHEET
+            } else {
+                OverlayMode.EXPANDED_CARD
+            }
+            state.copy(
+                demoOverlayState = state.demoOverlayState.copy(
+                    mode = nextMode,
+                    isInputFocused = false
+                )
+            )
+        }
+        orbHapticEngine.onOverlayModeChanged(nextMode, _uiState.value.voiceConfig)
+    }
+
+    fun startNewOverlaySession() {
+        _uiState.update { state ->
+            state.copy(
+                demoOverlayState = state.demoOverlayState.copy(
+                    searchQuery = "",
+                    lastUserPrompt = "",
+                    transcriptText = "",
+                    followUpPrompt = "",
+                    messageCitation = null,
+                    richWidget = null,
+                    activeThreadId = null,
+                    statusBadge = "New Session"
+                )
+            )
+        }
+    }
+
     fun toggleDemoCardMode() {
         var switchedMode = OverlayMode.COMPACT_DROPLET
         _uiState.update { state ->
             val nextMode = when (state.demoOverlayState.mode) {
                 OverlayMode.COMPACT_DROPLET -> OverlayMode.ASK_BAR
                 OverlayMode.ASK_BAR -> OverlayMode.EXPANDED_CARD
-                OverlayMode.EXPANDED_CARD -> OverlayMode.COMPACT_DROPLET
+                OverlayMode.EXPANDED_CARD, OverlayMode.HALF_SHEET, OverlayMode.FULL_PAGE -> OverlayMode.COMPACT_DROPLET
             }
             switchedMode = nextMode
             state.copy(
@@ -702,6 +820,12 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         val currentEngine = _uiState.value.engineMode
+        val targetDisplayMode = when (_uiState.value.demoOverlayState.mode) {
+            OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+            OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+            else -> OverlayMode.EXPANDED_CARD
+        }
+
         if (currentEngine == AiEngineMode.GEMINI_INTELLIGENCE) {
             startVoicePulseSimulation()
             GoogleIntelligenceLauncher.launchQuery(getApplication(), trimmed)
@@ -709,8 +833,11 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { state ->
                 state.copy(
                     demoOverlayState = state.demoOverlayState.copy(
-                        mode = OverlayMode.EXPANDED_CARD,
+                        mode = targetDisplayMode,
                         searchQuery = "",
+                        lastUserPrompt = trimmed,
+                        followUpPrompt = "",
+                        messageCitation = null,
                         transcriptText = "Handed \"$trimmed\" to system Gemini Intelligence while keeping the Siri optical wave overlay active.",
                         statusBadge = "Siri · Gemini Intelligence",
                         richWidget = demoPair.second
@@ -720,14 +847,42 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val runningLive = activeLiveSession
+        if (runningLive != null && runningLive.isActive()) {
+            val captureSnap = ScreenCaptureRuntimeBus.state.value
+            val projectedJpeg = if (captureSnap.isCapturing) captureSnap.latestJpegBytes else null
+            liveOutputTranscriptBuffer.clear()
+            liveInputTranscriptBuffer.clear()
+            _uiState.update { state ->
+                state.copy(
+                    demoOverlayState = state.demoOverlayState.copy(
+                        mode = targetDisplayMode,
+                        searchQuery = "",
+                        lastUserPrompt = trimmed,
+                        liveInputTranscript = trimmed
+                    )
+                )
+            }
+            runningLive.sendTextTurn(
+                apiKey = preferences.getApiKey(),
+                prompt = trimmed,
+                screenJpeg = projectedJpeg,
+                screenContext = _uiState.value.demoOverlayState.screenContextSummary.takeIf { it.isNotBlank() }
+            )
+            return
+        }
+
         val apiKey = preferences.getApiKey()
         if (apiKey.isBlank()) {
             val demoPair = DemoWidgets.all[_uiState.value.demoWidgetIndex]
             _uiState.update { state ->
                 state.copy(
                     demoOverlayState = state.demoOverlayState.copy(
-                        mode = OverlayMode.EXPANDED_CARD,
+                        mode = targetDisplayMode,
                         searchQuery = "",
+                        lastUserPrompt = trimmed,
+                        followUpPrompt = "",
+                        messageCitation = null,
                         transcriptText = "Add your Gemini API key in Setup for Gemini API mode, or switch the Engine toggle to Gemini Intelligence.",
                         statusBadge = "Preview Mode",
                         richWidget = demoPair.second
@@ -751,8 +906,11 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 detectedScreenApp = currentSnapshot?.windowTitle ?: state.detectedScreenApp,
                 demoOverlayState = state.demoOverlayState.copy(
-                    mode = OverlayMode.EXPANDED_CARD,
+                    mode = targetDisplayMode,
                     searchQuery = "",
+                    lastUserPrompt = trimmed,
+                    followUpPrompt = "",
+                    messageCitation = null,
                     voiceState = VoiceSessionState.THINKING,
                     screenContextApp = currentSnapshot?.appLabel.orEmpty(),
                     screenContextSummary = currentSnapshot?.summaryPromptBlock.orEmpty(),
@@ -799,9 +957,14 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 savedId = savedThread.id
             }
             _uiState.update { state ->
+                val resolvedMode = when (state.demoOverlayState.mode) {
+                    OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                    OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                    else -> OverlayMode.EXPANDED_CARD
+                }
                 state.copy(
                     demoOverlayState = state.demoOverlayState.copy(
-                        mode = OverlayMode.EXPANDED_CARD,
+                        mode = resolvedMode,
                         voiceState = if (response.isError) VoiceSessionState.ERROR else VoiceSessionState.IDLE,
                         transcriptText = response.text,
                         richWidget = response.widget ?: state.demoOverlayState.richWidget,
@@ -1161,10 +1324,18 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             val nextIdx = (state.demoWidgetIndex + 1) % DemoWidgets.all.size
             val nextPair = DemoWidgets.all[nextIdx]
+            val targetMode = when (state.demoOverlayState.mode) {
+                OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                else -> OverlayMode.EXPANDED_CARD
+            }
             state.copy(
                 demoWidgetIndex = nextIdx,
                 demoOverlayState = state.demoOverlayState.copy(
-                    mode = OverlayMode.EXPANDED_CARD,
+                    mode = targetMode,
+                    lastUserPrompt = "",
+                    followUpPrompt = "",
+                    messageCitation = null,
                     transcriptText = nextPair.first,
                     richWidget = nextPair.second,
                     statusBadge = "Widget #${nextIdx + 1} · Gemini"
@@ -1211,9 +1382,20 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+        val runningSession = activeLiveSession
+        if (runningSession != null && runningSession.isActive()) {
+            val captureSnap = ScreenCaptureRuntimeBus.state.value
+            if (captureSnap.isCapturing) {
+                captureSnap.latestJpegBytes?.let { runningSession.sendScreenSnapshot(it) }
+            }
+            snapshot?.summaryPromptBlock?.takeIf { it.isNotBlank() }?.let {
+                runningSession.sendScreenContext(it)
+            }
+        }
     }
 
     fun onHostPaused() {
+        stopLiveVoiceSession()
         if (_uiState.value.isVoicePulseActive) {
             stopVoicePulseSimulation()
         } else {
@@ -1222,11 +1404,267 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleDemoVoicePulse() {
-        if (_uiState.value.isVoicePulseActive) {
-            stopVoicePulseSimulation()
+        toggleLiveVoiceSession()
+    }
+
+    fun toggleLiveVoiceSession() {
+        if (activeLiveSession?.isActive() == true) {
+            stopLiveVoiceSession()
         } else {
-            startVoicePulseSimulation()
+            startLiveVoiceSession()
         }
+    }
+
+    fun toggleLiveMicMute() {
+        val session = activeLiveSession ?: return
+        if (!session.isActive()) return
+        session.setMuted(!session.isMuted())
+    }
+
+    fun interruptLiveVoicePlayback() {
+        activeLiveSession?.interruptPlayback()
+    }
+
+    fun stopLiveVoiceSession() {
+        activeLiveSession?.stopSession()
+        activeLiveSession = null
+        liveOutputTranscriptBuffer.clear()
+        liveInputTranscriptBuffer.clear()
+        voiceSimulationJob?.cancel()
+        voiceSimulationJob = null
+        orbHapticEngine.onVoiceStateTransition(VoiceSessionState.IDLE, _uiState.value.voiceConfig)
+        _uiState.update { state ->
+            state.copy(
+                isVoicePulseActive = false,
+                liveAudioMetrics = AudioStreamMetrics(),
+                demoOverlayState = state.demoOverlayState.copy(
+                    voiceState = VoiceSessionState.IDLE,
+                    isMicMuted = false,
+                    isVoicePlaceholderMode = false,
+                    liveInputTranscript = "",
+                    audioLevel = 0.06f,
+                    audioSpectrum = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
+                    statusBadge = "Gemini Glass · 144Hz"
+                )
+            )
+        }
+    }
+
+    private fun startLiveVoiceSession() {
+        voiceSimulationJob?.cancel()
+        voiceSimulationJob = null
+        activeLiveSession?.stopSession()
+        liveOutputTranscriptBuffer.clear()
+        liveInputTranscriptBuffer.clear()
+        liveSessionStartNanos = System.nanoTime()
+
+        val ctx = getApplication<Application>()
+        val hasMicPerm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasMicPerm) {
+            _uiState.update { state ->
+                state.copy(
+                    isVoicePulseActive = false,
+                    demoOverlayState = state.demoOverlayState.copy(
+                        voiceState = VoiceSessionState.ERROR,
+                        statusBadge = "Mic Permission Needed",
+                        transcriptText = "Grant Microphone permission to start real-time Gemini Live voice streaming."
+                    )
+                )
+            }
+            return
+        }
+
+        val apiKey = preferences.getApiKey().trim()
+        val usePlaceholder = apiKey.isBlank()
+
+        val currentSnapshot = if (_uiState.value.autoScreenContextEnabled) {
+            ScreenContextExtractor.extractForDemoStage(
+                context = ctx,
+                backdropTheme = _uiState.value.demoBackdropTheme,
+                overlayState = _uiState.value.demoOverlayState
+            )
+        } else {
+            null
+        }
+        val captureSnap = ScreenCaptureRuntimeBus.state.value
+        val projectedJpeg = if (captureSnap.isCapturing) captureSnap.latestJpegBytes else null
+        val mergedContext = VisualSemanticsAnalyzer.mergeAccessibilityAndVisualContext(
+            accessibilitySummary = currentSnapshot?.summaryPromptBlock,
+            visualReport = if (captureSnap.isCapturing) captureSnap.latestSemantics else null,
+            captureMode = captureSnap.captureMode
+        ).takeIf { it.isNotBlank() }
+
+        val onStateChanged: (VoiceSessionState, String?) -> Unit = { voiceState, badge ->
+            if (voiceState == VoiceSessionState.CONNECTING || voiceState == VoiceSessionState.LISTENING) {
+                liveSessionStartNanos = System.nanoTime()
+            }
+            orbHapticEngine.onVoiceStateTransition(voiceState, _uiState.value.voiceConfig)
+            val sessionStillActive = voiceState != VoiceSessionState.IDLE && voiceState != VoiceSessionState.ERROR
+            _uiState.update { state ->
+                state.copy(
+                    isVoicePulseActive = sessionStillActive,
+                    demoOverlayState = state.demoOverlayState.copy(
+                        mode = when {
+                            !sessionStillActive -> state.demoOverlayState.mode
+                            state.demoOverlayState.mode == OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                            state.demoOverlayState.mode == OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                            else -> OverlayMode.EXPANDED_CARD
+                        },
+                        voiceState = voiceState,
+                        isVoicePlaceholderMode = if (sessionStillActive) usePlaceholder else false,
+                        statusBadge = badge ?: if (sessionStillActive) "Gemini Live" else "Gemini Glass · 144Hz",
+                        transcriptText = if (voiceState == VoiceSessionState.ERROR && !badge.isNullOrBlank()) {
+                            badge
+                        } else {
+                            state.demoOverlayState.transcriptText
+                        }
+                    )
+                )
+            }
+        }
+
+        val onUserTranscriptDelta: (String) -> Unit = { delta ->
+            if (delta.isNotEmpty()) {
+                liveInputTranscriptBuffer.append(delta)
+                val spoken = liveInputTranscriptBuffer.toString().trim()
+                _uiState.update { state ->
+                    state.copy(
+                        demoOverlayState = state.demoOverlayState.copy(
+                            liveInputTranscript = spoken,
+                            lastUserPrompt = spoken
+                        )
+                    )
+                }
+            }
+        }
+
+        val onTranscriptDelta: (String, Boolean) -> Unit = { delta, turnDone ->
+            if (delta.isNotEmpty()) {
+                liveOutputTranscriptBuffer.append(delta)
+                val outputText = liveOutputTranscriptBuffer.toString().trim()
+                _uiState.update { state ->
+                    state.copy(
+                        demoOverlayState = state.demoOverlayState.copy(
+                            mode = when (state.demoOverlayState.mode) {
+                                OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                                OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                                else -> OverlayMode.EXPANDED_CARD
+                            },
+                            transcriptText = outputText
+                        )
+                    )
+                }
+            }
+            if (turnDone) {
+                val finalAnswer = liveOutputTranscriptBuffer.toString().trim()
+                val finalUserSpeech = liveInputTranscriptBuffer.toString().trim()
+                if (finalAnswer.isNotEmpty() && !usePlaceholder) {
+                    val saved = conversationStore.recordTurn(
+                        threadId = _uiState.value.demoOverlayState.activeThreadId,
+                        userPrompt = finalUserSpeech,
+                        geminiResponse = finalAnswer,
+                        widget = _uiState.value.demoOverlayState.richWidget,
+                        sourceAppLabel = currentSnapshot?.appLabel.orEmpty().ifBlank { "Gemini Live" }
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            demoOverlayState = state.demoOverlayState.copy(activeThreadId = saved.id)
+                        )
+                    }
+                }
+                liveOutputTranscriptBuffer.clear()
+                liveInputTranscriptBuffer.clear()
+            }
+        }
+
+        val onAudioFrame: (Float, List<Float>) -> Unit = { level, spectrum ->
+            val wavePhaseRad = ((System.nanoTime() - liveSessionStartNanos) / 1_000_000_000f) * 1.65f
+            val currentVoiceState = _uiState.value.demoOverlayState.voiceState
+            orbHapticEngine.onOrbWaveFrame(
+                voiceState = currentVoiceState,
+                audioLevel = level,
+                spectrumBands = spectrum,
+                wavePhaseRad = wavePhaseRad,
+                config = _uiState.value.voiceConfig
+            )
+            _uiState.update { state ->
+                state.copy(
+                    demoOverlayState = state.demoOverlayState.copy(
+                        audioLevel = level,
+                        audioSpectrum = spectrum
+                    )
+                )
+            }
+        }
+
+        val onMuteStateChanged: (Boolean) -> Unit = { muted ->
+            _uiState.update { state ->
+                state.copy(
+                    demoOverlayState = state.demoOverlayState.copy(isMicMuted = muted)
+                )
+            }
+        }
+
+        val onMetricsChanged: (AudioStreamMetrics) -> Unit = { metrics ->
+            _uiState.update { state ->
+                state.copy(liveAudioMetrics = metrics)
+            }
+        }
+
+        val session: GeminiLiveVoiceSession = if (usePlaceholder) {
+            LocalMicPlaceholderLiveSession(
+                context = ctx,
+                onStateChanged = onStateChanged,
+                onUserTranscriptDelta = onUserTranscriptDelta,
+                onTranscriptDelta = onTranscriptDelta,
+                onAudioFrame = onAudioFrame,
+                onMuteStateChanged = onMuteStateChanged,
+                onMetricsChanged = onMetricsChanged
+            )
+        } else {
+            GeminiLiveClient(
+                context = ctx,
+                onStateChanged = onStateChanged,
+                onTranscriptDelta = onTranscriptDelta,
+                onAudioFrame = onAudioFrame,
+                onRichWidget = { widget ->
+                    _uiState.update { state ->
+                        state.copy(
+                            demoOverlayState = state.demoOverlayState.copy(richWidget = widget)
+                        )
+                    }
+                },
+                onUserTranscriptDelta = onUserTranscriptDelta,
+                onMuteStateChanged = onMuteStateChanged,
+                onMetricsChanged = onMetricsChanged
+            )
+        }
+
+        activeLiveSession = session
+        _uiState.update { state ->
+            state.copy(
+                isVoicePulseActive = true,
+                demoOverlayState = state.demoOverlayState.copy(
+                    mode = when (state.demoOverlayState.mode) {
+                        OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
+                        OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                        else -> OverlayMode.EXPANDED_CARD
+                    },
+                    isMicMuted = false,
+                    isVoicePlaceholderMode = usePlaceholder,
+                    liveInputTranscript = "",
+                    transcriptText = if (usePlaceholder) "" else "Connecting real-time audio stream…"
+                )
+            )
+        }
+
+        session.startSession(
+            apiKey = apiKey,
+            initialScreenJpeg = projectedJpeg,
+            initialScreenContext = mergedContext,
+            voiceConfig = _uiState.value.voiceConfig
+        )
     }
 
     private fun startVoicePulseSimulation() {
@@ -1318,6 +1756,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        activeLiveSession?.stopSession()
+        activeLiveSession = null
         orbHapticEngine.cancelAll()
         ambientTracker.stop()
         voiceSimulationJob?.cancel()
