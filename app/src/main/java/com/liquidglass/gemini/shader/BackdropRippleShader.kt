@@ -100,18 +100,22 @@ object BackdropRippleShader {
     """
 
     class Controller {
-        val runtimeShader: RuntimeShader = RuntimeShader(BACKDROP_RIPPLE_AGSL)
+        val runtimeShader: RuntimeShader? = runCatching { RuntimeShader(BACKDROP_RIPPLE_AGSL) }.getOrNull()
 
         private var lastBitmap: Bitmap? = null
         private var bitmapShader: BitmapShader? = null
         private val matrix = Matrix()
 
         init {
-            runtimeShader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("refractionIndex", 1.46f)
-            runtimeShader.setFloatUniform("dispersionIntensity", 1.0f)
-            runtimeShader.setFloatUniform("refractionIntensity", 1.00f)
+            runtimeShader?.let { shader ->
+                runCatching {
+                    shader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("refractionIndex", 1.46f)
+                    shader.setFloatUniform("dispersionIntensity", 1.0f)
+                    shader.setFloatUniform("refractionIntensity", 1.00f)
+                }
+            }
         }
 
         fun updateUniforms(
@@ -124,37 +128,40 @@ object BackdropRippleShader {
             refractionIntensity: Float = 1.00f,
             cropTopCenter: Boolean = false
         ): Boolean {
+            val shader = runtimeShader ?: return false
             if (backdrop.isRecycled) return false
-            if (lastBitmap !== backdrop) {
-                bitmapShader = BitmapShader(backdrop, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                lastBitmap = backdrop
-            }
-            val activeShader = bitmapShader ?: return false
-            val cw = canvasSize.width.coerceAtLeast(1f)
-            val ch = canvasSize.height.coerceAtLeast(1f)
-            val bw = backdrop.width.toFloat().coerceAtLeast(1f)
-            val bh = backdrop.height.toFloat().coerceAtLeast(1f)
+            return runCatching {
+                if (lastBitmap !== backdrop) {
+                    bitmapShader = BitmapShader(backdrop, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    lastBitmap = backdrop
+                }
+                val activeShader = bitmapShader ?: return false
+                val cw = canvasSize.width.coerceAtLeast(1f)
+                val ch = canvasSize.height.coerceAtLeast(1f)
+                val bw = backdrop.width.toFloat().coerceAtLeast(1f)
+                val bh = backdrop.height.toFloat().coerceAtLeast(1f)
 
-            matrix.reset()
-            if (cropTopCenter) {
-                val scale = maxOf(cw / bw, ch / bh)
-                val dx = (cw - bw * scale) * 0.5f
-                matrix.postScale(scale, scale)
-                matrix.postTranslate(dx, 0f)
-            } else {
-                matrix.postScale(cw / bw, ch / bh)
-            }
-            activeShader.setLocalMatrix(matrix)
+                matrix.reset()
+                if (cropTopCenter) {
+                    val scale = maxOf(cw / bw, ch / bh)
+                    val dx = (cw - bw * scale) * 0.5f
+                    matrix.postScale(scale, scale)
+                    matrix.postTranslate(dx, 0f)
+                } else {
+                    matrix.postScale(cw / bw, ch / bh)
+                }
+                activeShader.setLocalMatrix(matrix)
 
-            runtimeShader.setInputShader("backdrop", activeShader)
-            runtimeShader.setFloatUniform("resolution", cw, ch)
-            runtimeShader.setFloatUniform("bitmapSize", bw, bh)
-            runtimeShader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
-            runtimeShader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
-            runtimeShader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
-            runtimeShader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
-            runtimeShader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
-            return true
+                shader.setInputShader("backdrop", activeShader)
+                shader.setFloatUniform("resolution", cw, ch)
+                shader.setFloatUniform("bitmapSize", bw, bh)
+                shader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
+                shader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
+                shader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
+                shader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
+                shader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
+                true
+            }.getOrDefault(false)
         }
     }
 }

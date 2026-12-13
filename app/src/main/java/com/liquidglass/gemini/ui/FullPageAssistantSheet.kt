@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -897,9 +898,17 @@ private fun HalfSheetWarmSmokedBackdrop(
     val ambientPrimary = Color(state.ambientPrimaryArgb)
     val ambientAccent = Color(state.ambientAccentArgb)
 
-    if (backdropBitmap != null && !backdropBitmap.isRecycled && !RenderPerfProfile.isEmulator) {
-        val shaderController = remember { LiquidGlassShader.Controller() }
-        val shaderBrush = remember(shaderController) { ShaderBrush(shaderController.runtimeShader) }
+    val useHalfSheetAgsl = backdropBitmap != null &&
+        !backdropBitmap.isRecycled &&
+        !RenderPerfProfile.useLightweightShaderPath
+    val shaderController = remember(useHalfSheetAgsl) {
+        if (useHalfSheetAgsl) LiquidGlassShader.Controller() else null
+    }
+    val shaderBrush = remember(shaderController) {
+        shaderController?.runtimeShader?.let { ShaderBrush(it) }
+    }
+
+    if (useHalfSheetAgsl && shaderController != null && shaderBrush != null) {
         val isSheetShaderActive = state.audioLevel > 0.02f || morphEnergy > 0.02f
         val envTiltState = rememberEnvironmentTiltState(enabled = animateClock && isSheetShaderActive)
         var shaderTime by remember { mutableFloatStateOf(0f) }
@@ -1491,27 +1500,12 @@ private fun FullPageBottomAskDock(
                 )
                 .testTag("full_page_mic_button")
         ) {
-            if (isLiveVoice) {
-                LiquidMetalOrbIcon(
-                    size = 28.dp,
-                    audioLevel = (audioLevel + 0.25f).coerceIn(0.25f, 1f),
-                    spectrumBands = audioSpectrum,
-                    isActive = true,
-                    showSpectrum = true,
-                    animateClock = animateClock,
-                    ambientPrimary = ambientPrimary,
-                    ambientAccent = ambientAccent,
-                    contentDescriptionText = stringResource(R.string.cd_mic_action),
-                    testTagName = "full_page_live_orb"
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = stringResource(R.string.cd_mic_action),
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            Icon(
+                imageVector = if (isLiveVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                contentDescription = stringResource(R.string.cd_mic_action),
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }

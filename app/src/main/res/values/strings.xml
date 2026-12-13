@@ -171,12 +171,14 @@
     <string name="cd_live_voice_stop">End Gemini Live voice session</string>
 
     <string name="qs_tile_label">Liquid Glass Gemini</string>
-    <string name="primary_activate_gemini">Activate Gemini</string>
+    <string name="primary_activate_gemini">Preview Glass</string>
     <string name="primary_enable_overlay">Enable Overlay</string>
-    <string name="primary_overlay_armed">Overlay Armed</string>
+    <string name="primary_overlay_armed">Overlay Active</string>
+    <string name="visual_overlay_card_title">Visual Overlay</string>
+    <string name="visual_only_badge">Visual Only</string>
     <string name="only_on_gemini_activation_title">Show Only on Gemini Activation</string>
-    <string name="only_on_gemini_activation_subtitle">Auto-appears when you activate Gemini Intelligence; stays hidden otherwise</string>
-    <string name="gemini_intelligence_overlay_desc">Automatically overlays Google Gemini Intelligence whenever you activate it, mirroring live responses and forwarding prompts in Liquid Glass.</string>
+    <string name="only_on_gemini_activation_subtitle">Auto-appears when you activate Google Gemini Intelligence; stays hidden otherwise</string>
+    <string name="gemini_intelligence_overlay_desc">Restyles Google Gemini Intelligence with Liquid Glass while keeping Google\'s native assistant engine completely untouched. Never opens the Google app.</string>
     <string name="button_assist_settings">Assist Trigger</string>
     <string name="button_preview_overlay">Preview Glass</string>
 </resources>

@@ -108,49 +108,54 @@ class AmbientWallpaperTracker(
             if (bitmap == null || bitmap.isRecycled || bitmap.width < 4 || bitmap.height < 4) {
                 return AmbientTintPalette()
             }
-            val w = bitmap.width
-            val h = bitmap.height
+            if (bitmap.config == Bitmap.Config.HARDWARE) {
+                return AmbientTintPalette()
+            }
+            return runCatching {
+                val w = bitmap.width
+                val h = bitmap.height
 
-            var rSum = 0f
-            var gSum = 0f
-            var bSum = 0f
-            var bestVividColor = AmbientTintPalette.DEFAULT_ACCENT_ARGB
-            var bestVividScore = -1f
+                var rSum = 0f
+                var gSum = 0f
+                var bSum = 0f
+                var bestVividColor = AmbientTintPalette.DEFAULT_ACCENT_ARGB
+                var bestVividScore = -1f
 
-            for (i in SAMPLE_X.indices) {
-                val px = (w * SAMPLE_X[i]).toInt().coerceIn(0, w - 1)
-                val py = (h * SAMPLE_Y[i]).toInt().coerceIn(0, h - 1)
-                val argb = bitmap.getPixel(px, py)
-                val r = Color.red(argb) / 255f
-                val g = Color.green(argb) / 255f
-                val b = Color.blue(argb) / 255f
-                rSum += r
-                gSum += g
-                bSum += b
+                for (i in SAMPLE_X.indices) {
+                    val px = (w * SAMPLE_X[i]).toInt().coerceIn(0, w - 1)
+                    val py = (h * SAMPLE_Y[i]).toInt().coerceIn(0, h - 1)
+                    val argb = bitmap.getPixel(px, py)
+                    val r = Color.red(argb) / 255f
+                    val g = Color.green(argb) / 255f
+                    val b = Color.blue(argb) / 255f
+                    rSum += r
+                    gSum += g
+                    bSum += b
 
-                val cMax = max(r, max(g, b))
-                val cMin = min(r, min(g, b))
-                val chroma = cMax - cMin
-                val vividScore = chroma * (0.4f + 0.6f * cMax)
-                if (vividScore > bestVividScore) {
-                    bestVividScore = vividScore
-                    bestVividColor = argb
+                    val cMax = max(r, max(g, b))
+                    val cMin = min(r, min(g, b))
+                    val chroma = cMax - cMin
+                    val vividScore = chroma * (0.4f + 0.6f * cMax)
+                    if (vividScore > bestVividScore) {
+                        bestVividScore = vividScore
+                        bestVividColor = argb
+                    }
                 }
-            }
 
-            val count = SAMPLE_X.size.toFloat()
-            val avgArgb = Color.rgb(
-                ((rSum / count) * 255f).toInt().coerceIn(0, 255),
-                ((gSum / count) * 255f).toInt().coerceIn(0, 255),
-                ((bSum / count) * 255f).toInt().coerceIn(0, 255)
-            )
-            val primary = enhanceChroma(avgArgb, fallback = AmbientTintPalette.DEFAULT_PRIMARY_ARGB, minSat = 0.22f)
-            val accent = if (bestVividScore > 0.10f) {
-                enhanceChroma(bestVividColor, fallback = AmbientTintPalette.DEFAULT_ACCENT_ARGB, minSat = 0.48f)
-            } else {
-                shiftHueAccent(primary)
-            }
-            return AmbientTintPalette(primaryArgb = primary, accentArgb = accent)
+                val count = SAMPLE_X.size.toFloat()
+                val avgArgb = Color.rgb(
+                    ((rSum / count) * 255f).toInt().coerceIn(0, 255),
+                    ((gSum / count) * 255f).toInt().coerceIn(0, 255),
+                    ((bSum / count) * 255f).toInt().coerceIn(0, 255)
+                )
+                val primary = enhanceChroma(avgArgb, fallback = AmbientTintPalette.DEFAULT_PRIMARY_ARGB, minSat = 0.22f)
+                val accent = if (bestVividScore > 0.10f) {
+                    enhanceChroma(bestVividColor, fallback = AmbientTintPalette.DEFAULT_ACCENT_ARGB, minSat = 0.48f)
+                } else {
+                    shiftHueAccent(primary)
+                }
+                AmbientTintPalette(primaryArgb = primary, accentArgb = accent)
+            }.getOrDefault(AmbientTintPalette())
         }
 
         private fun enhanceChroma(argb: Int, fallback: Int, minSat: Float = 0.28f): Int {

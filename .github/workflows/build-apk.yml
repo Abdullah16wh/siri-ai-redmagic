@@ -272,7 +272,23 @@ jobs:
           retention-days: 30
 
       - name: Run unit tests
-        run: ${{ steps.gradle_cmd.outputs.cmd }} :app:testDebugUnitTest --tests "com.liquidglass.gemini.*" --no-daemon --stacktrace
+        run: >-
+          ${{ steps.gradle_cmd.outputs.cmd }} :app:testDebugUnitTest
+          --no-daemon
+          --no-configuration-cache
+          --stacktrace
+          -Dorg.gradle.jvmargs="-Xmx2560m -Dfile.encoding=UTF-8"
+
+      - name: Upload unit test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports-${{ github.run_number }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/**
+            app/build/test-results/testDebugUnitTest/**
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Publish GitHub Release
         if: |

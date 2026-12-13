@@ -333,16 +333,11 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             val intent = android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            ctx.startActivity(intent)
+            runCatching { ctx.startActivity(intent) }
             return
         }
-        OverlayRuntimeBus.summonOverlay(
-            initialMode = OverlayMode.COMPACT_DROPLET,
-            badge = "Gemini Intelligence"
-        )
-        if (!GoogleIntelligenceLauncher.launchGeminiIntelligenceOverlay(ctx)) {
-            GoogleIntelligenceLauncher.openGeminiPlayStore(ctx)
-        }
+        // Preview the Liquid Glass visual overlay without opening Google App or replacing Google's engine
+        openDemoStage(OverlayMode.COMPACT_DROPLET)
     }
 
     fun setAutoScreenContextEnabled(enabled: Boolean) {
@@ -867,7 +862,6 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
         if (currentEngine == AiEngineMode.GEMINI_INTELLIGENCE) {
             startVoicePulseSimulation()
-            GoogleIntelligenceLauncher.launchQuery(getApplication(), trimmed)
             val demoPair = DemoWidgets.all[_uiState.value.demoWidgetIndex]
             _uiState.update { state ->
                 state.copy(
@@ -877,8 +871,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                         lastUserPrompt = trimmed,
                         followUpPrompt = "",
                         messageCitation = null,
-                        transcriptText = "Handed \"$trimmed\" to system Gemini Intelligence while keeping the Siri optical wave overlay active.",
-                        statusBadge = "Siri · Gemini Intelligence",
+                        transcriptText = "Visual preview for \"$trimmed\". When you activate Google Gemini Intelligence natively on your phone, LiquidGlassGemini skins its visuals without touching Google's engine.",
+                        statusBadge = "Visual Preview",
                         richWidget = demoPair.second
                     )
                 )
@@ -1057,25 +1051,13 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         val existingThread = conversationStore.getThreadById(threadId)
         val apiKey = preferences.getApiKey()
         if (apiKey.isBlank()) {
-            if (_uiState.value.engineMode == AiEngineMode.GEMINI_INTELLIGENCE) {
-                GoogleIntelligenceLauncher.launchQuery(getApplication(), cleanPrompt)
-                val saved = conversationStore.recordTurn(
-                    threadId = existingThread?.id,
-                    userPrompt = cleanPrompt,
-                    geminiResponse = "Opened \"$cleanPrompt\" with system Google Gemini. Add a Gemini API key in the Gemini tab for full multi-turn replies directly inside Threads."
-                )
-                _uiState.update {
-                    it.copy(activeThreadId = saved.id, isNewThreadDraftOpen = false)
-                }
-            } else {
-                val saved = conversationStore.recordTurn(
-                    threadId = existingThread?.id,
-                    userPrompt = cleanPrompt,
-                    geminiResponse = "Add your Gemini API key in the Gemini tab to get direct replies here, or tap Overlay Gemini App above."
-                )
-                _uiState.update {
-                    it.copy(activeThreadId = saved.id, isNewThreadDraftOpen = false)
-                }
+            val saved = conversationStore.recordTurn(
+                threadId = existingThread?.id,
+                userPrompt = cleanPrompt,
+                geminiResponse = "Saved \"$cleanPrompt\". Activate Google Gemini Intelligence natively on your device to answer with Google's engine inside the Liquid Glass visual overlay."
+            )
+            _uiState.update {
+                it.copy(activeThreadId = saved.id, isNewThreadDraftOpen = false)
             }
             return
         }

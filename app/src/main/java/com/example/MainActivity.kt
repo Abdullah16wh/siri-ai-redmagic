@@ -156,7 +156,6 @@ import com.liquidglass.gemini.ui.LiquidGlassAmbientCanvas
 import com.liquidglass.gemini.ui.LiquidGlassButton
 import com.liquidglass.gemini.ui.LiquidGlassOverlayUI
 import com.liquidglass.gemini.ui.LiquidGlassPanel
-import com.liquidglass.gemini.ui.LiquidMetalOrbIcon
 import com.liquidglass.gemini.ui.ScreenContextCaptureCard
 import com.liquidglass.gemini.ui.ThreadDetailOverlay
 import com.liquidglass.gemini.ui.liquidGlassSurface
@@ -407,10 +406,10 @@ private fun LiquidGlassConsole(
                         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
-                        context.startActivity(intent)
+                        runCatching { context.startActivity(intent) }
                     },
                     onLaunchGemini = {
-                        viewModel.activateGeminiIntelligenceOverlay()
+                        viewModel.openDemoStage(OverlayMode.COMPACT_DROPLET)
                     }
                 )
 
@@ -652,19 +651,26 @@ private fun CompactConsoleHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            LiquidMetalOrbIcon(
-                size = 42.dp,
-                audioLevel = audioLevel,
-                spectrumBands = audioSpectrum,
-                isActive = isServiceEnabled || isVoiceLive,
-                showSpectrum = isVoiceLive,
-                animateClock = animateOrb,
-                ambientPrimary = ambientPrimary,
-                ambientAccent = ambientAccent,
-                contentDescriptionText = stringResource(R.string.cd_chrome_orb),
-                testTagName = "hero_liquid_metal_orb",
-                onClick = onOrbClick
-            )
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .liquidGlassSurface(
+                        cornerRadius = 21.dp,
+                        tint = Color.Transparent,
+                        elevated = true
+                    )
+                    .clickable(onClick = onOrbClick)
+                    .testTag("hero_liquid_glass_badge"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = stringResource(R.string.cd_chrome_orb),
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Column {
                 Text(
                     text = stringResource(R.string.app_name),
@@ -673,8 +679,13 @@ private fun CompactConsoleHeader(
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
+                val hwLabel = RenderPerfProfile.hardwareBadgeLabel
                 Text(
-                    text = "Gemini Intelligence Overlay · ${maxRefreshHz}Hz",
+                    text = if (hwLabel.isNotBlank()) {
+                        "Visual Overlay · $hwLabel"
+                    } else {
+                        "Visual Overlay · ${maxRefreshHz}Hz"
+                    },
                     fontSize = 12.sp,
                     color = ChromeMuted
                 )
@@ -814,7 +825,7 @@ private fun LiveRefractionPreviewCard(
     val envTiltState = rememberEnvironmentTiltState(enabled = animateClock)
     val backdropRippleController = remember { BackdropRippleShader.Controller() }
     val backdropRippleBrush = remember(backdropRippleController) {
-        ShaderBrush(backdropRippleController.runtimeShader)
+        backdropRippleController.runtimeShader?.let { ShaderBrush(it) }
     }
     var rippleTickNanos by remember { mutableLongStateOf(0L) }
     LaunchedEffect(rippleController, rippleController.rippleEpoch) {
@@ -884,7 +895,7 @@ private fun LiveRefractionPreviewCard(
         }
         val photoWaveController = remember { LiquidGlassShader.PhotoWaveController() }
         val photoWaveBrush = remember(photoWaveController) {
-            ShaderBrush(photoWaveController.runtimeShader)
+            photoWaveController.runtimeShader?.let { ShaderBrush(it) }
         }
 
         var hasShownLiveOverlay by remember { mutableStateOf(false) }
@@ -899,7 +910,7 @@ private fun LiveRefractionPreviewCard(
             heightPx
         ) {
             if (hasShownLiveOverlay) {
-                val targetScale = if (RenderPerfProfile.isEmulator) 0.55f else 1f
+                val targetScale = RenderPerfProfile.backdropRenderScale
                 value = withContext(Dispatchers.Default) {
                     renderTitaniumReferenceLockscreen(
                         width = (widthPx * targetScale).toInt().coerceAtLeast(180),
@@ -928,7 +939,7 @@ private fun LiveRefractionPreviewCard(
                     .graphicsLayer { alpha = (1f - photoBlendAlpha).coerceIn(0f, 1f) }
             ) {
                 lockscreenBackdrop?.let { bmp ->
-                    if (isBackdropRippleActive) {
+                    if (isBackdropRippleActive && backdropRippleBrush != null) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val frameNow = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
                             val (r0, r1) = rippleController.sampleSlots(nowNanos = frameNow)
@@ -1034,7 +1045,7 @@ private fun LiveRefractionPreviewCard(
                     )
                 }
 
-            if (RenderPerfProfile.isEmulator && !isPhotoCardActivelyAnimating) {
+            if (photoWaveBrush == null || RenderPerfProfile.useLightweightShaderPath || (RenderPerfProfile.isEmulator && !isPhotoCardActivelyAnimating)) {
                 Image(
                     bitmap = photoBitmap.asImageBitmap(),
                     contentDescription = null,
@@ -1363,6 +1374,8 @@ private fun GeminiEngineCard(
         else -> ChromeMuted
     }
 
+    val hwBadge = RenderPerfProfile.hardwareBadgeLabel
+
     SleekGlassPanel {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1374,46 +1387,21 @@ private fun GeminiEngineCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = if (isIntelMode) Icons.Rounded.AutoAwesome else Icons.Rounded.Key,
+                    imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
                     tint = ChromeSilver,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Engine",
+                    text = stringResource(R.string.visual_overlay_card_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
                 )
             }
-            StatusPill(text = badgeText, color = badgeColor)
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(50))
-                .liquidGlassWell(cornerRadius = 50.dp)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            EngineOptionChip(
-                label = "Gemini Intelligence",
-                selected = isIntelMode,
-                onClick = { onEngineModeSelected(AiEngineMode.GEMINI_INTELLIGENCE) },
-                modifier = Modifier
-                    .weight(1.1f)
-                    .testTag("engine_option_gemini_intelligence")
-            )
-            EngineOptionChip(
-                label = "Gemini API",
-                selected = engineMode == AiEngineMode.GEMINI_API,
-                onClick = { onEngineModeSelected(AiEngineMode.GEMINI_API) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("engine_option_gemini_api")
+            StatusPill(
+                text = hwBadge.ifBlank { stringResource(R.string.visual_only_badge) },
+                color = Color.White
             )
         }
 
@@ -1459,157 +1447,37 @@ private fun GeminiEngineCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        AnimatedContent(
-            targetState = isIntelMode,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "engine_mode_body"
-        ) { intelActive ->
-            if (intelActive) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = stringResource(R.string.gemini_intelligence_overlay_desc),
-                        fontSize = 13.sp,
-                        color = ChromeMuted,
-                        lineHeight = 19.sp
-                    )
+        Text(
+            text = stringResource(R.string.gemini_intelligence_overlay_desc),
+            fontSize = 13.sp,
+            color = ChromeMuted,
+            lineHeight = 19.sp
+        )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        LiquidGlassButton(
-                            onClick = onPreviewSiriOverlay,
-                            accentColor = null,
-                            height = 48.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("preview_siri_overlay_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.button_preview_overlay),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
+        Spacer(modifier = Modifier.height(12.dp))
 
-                        LiquidGlassButton(
-                            onClick = onOpenAssistSettings,
-                            accentColor = null,
-                            height = 48.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_assist_settings_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.button_assist_settings),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            } else {
-                Column {
-                    OutlinedTextField(
-                        value = apiKeyInput,
-                        onValueChange = onApiKeyChanged,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("gemini_api_key_input"),
-                        singleLine = true,
-                        placeholder = {
-                            Text(
-                                text = "Paste Gemini API key (AIzaSy…)",
-                                fontSize = 13.sp,
-                                color = ChromeMuted
-                            )
-                        },
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = Color.White
-                        ),
-                        visualTransformation = if (keyVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { keyVisible = !keyVisible },
-                                modifier = Modifier.testTag("toggle_api_key_visibility_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = stringResource(R.string.cd_toggle_api_visibility),
-                                    tint = ChromeMuted
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(18.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AppleBlue,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
-                            focusedContainerColor = Color(0xFF0A0C12).copy(alpha = 0.80f),
-                            unfocusedContainerColor = Color(0xFF0A0C12).copy(alpha = 0.65f)
-                        )
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val statusColor = when {
-                            isGeminiVerified -> EmeraldLive
-                            geminiStatusMessage != null && !isTestingGemini && isApiKeyConfigured -> CrimsonAlert
-                            else -> ChromeMuted
-                        }
-                        Text(
-                            text = geminiStatusMessage ?: "Gemini 2.5 Flash + live voice",
-                            fontSize = 12.sp,
-                            color = statusColor,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        LiquidGlassButton(
-                            onClick = onSaveAndVerify,
-                            enabled = !isTestingGemini,
-                            accentColor = null,
-                            height = 48.dp,
-                            modifier = Modifier.testTag("save_api_key_button")
-                        ) {
-                            if (isTestingGemini) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                            } else {
-                                Text(
-                                    text = "Save",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        LiquidGlassButton(
+            onClick = onPreviewSiriOverlay,
+            accentColor = null,
+            height = 48.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("preview_siri_overlay_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.button_preview_overlay),
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }

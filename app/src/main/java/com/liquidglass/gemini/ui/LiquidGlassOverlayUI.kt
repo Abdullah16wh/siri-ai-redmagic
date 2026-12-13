@@ -288,7 +288,9 @@ fun LiquidGlassOverlayUI(
             shaderController.bindRefPhoto(LiquidGlassShader.peekSharedRefPhoto())
         }
     }
-    val shaderBrush = remember(shaderController) { ShaderBrush(shaderController.runtimeShader) }
+    val shaderBrush = remember(shaderController) {
+        shaderController.runtimeShader?.let { ShaderBrush(it) }
+    }
     val envTiltState = rememberEnvironmentTiltState(enabled = animateClock)
     var cardPositionInRoot by remember { mutableStateOf(Offset.Zero) }
 
@@ -487,40 +489,59 @@ fun LiquidGlassOverlayUI(
                     originOffset = rippleOriginOffset
                 )
 
-                shaderController.updateUniforms(
-                    canvasSize = size,
-                    cardCenter = Offset(size.width * 0.5f, topPx + cardH * 0.5f),
-                    cardHalfSize = Offset(cardW * 0.5f, cardH * 0.5f),
-                    cornerRadius = radiusPx,
-                    stageProgress = stageProgress,
-                    morphEnergy = morphEnergy,
-                    voiceEnergy = voiceEnergy,
-                    time = timeProvider(),
-                    audioLevel = smoothedAudioLevel,
-                    backdrop = state.backdropBitmap,
-                    backdropOffsetInScreen = backdropOrigin,
-                    backdropScale = backdropScale,
-                    ambientPrimaryR = smoothAmbPrimary.red,
-                    ambientPrimaryG = smoothAmbPrimary.green,
-                    ambientPrimaryB = smoothAmbPrimary.blue,
-                    ambientAccentR = smoothAmbAccent.red,
-                    ambientAccentG = smoothAmbAccent.green,
-                    ambientAccentB = smoothAmbAccent.blue,
-                    refractionIndex = state.geometry.refractionIndex,
-                    dispersionIntensity = state.geometry.dispersionIntensity,
-                    frostBlurIntensity = state.geometry.frostBlurIntensity,
-                    gaussianScatter = state.geometry.gaussianScatter,
-                    specularIntensity = state.geometry.specularIntensity,
-                    envReflectionIntensity = state.geometry.envReflectionIntensity,
-                    envTilt = envTiltState.value,
-                    parallaxDepth = state.geometry.parallaxDepth,
-                    refractionIntensity = state.geometry.refractionIntensity,
-                    audioRefractionMultiplier = state.geometry.audioRefractionMultiplier,
-                    ripple0 = ripple0,
-                    ripple1 = ripple1,
-                    spectrumBands = smoothSpectrumBands
-                )
-                drawRect(brush = shaderBrush)
+                if (shaderBrush != null) {
+                    shaderController.updateUniforms(
+                        canvasSize = size,
+                        cardCenter = Offset(size.width * 0.5f, topPx + cardH * 0.5f),
+                        cardHalfSize = Offset(cardW * 0.5f, cardH * 0.5f),
+                        cornerRadius = radiusPx,
+                        stageProgress = stageProgress,
+                        morphEnergy = morphEnergy,
+                        voiceEnergy = voiceEnergy,
+                        time = timeProvider(),
+                        audioLevel = smoothedAudioLevel,
+                        backdrop = state.backdropBitmap,
+                        backdropOffsetInScreen = backdropOrigin,
+                        backdropScale = backdropScale,
+                        ambientPrimaryR = smoothAmbPrimary.red,
+                        ambientPrimaryG = smoothAmbPrimary.green,
+                        ambientPrimaryB = smoothAmbPrimary.blue,
+                        ambientAccentR = smoothAmbAccent.red,
+                        ambientAccentG = smoothAmbAccent.green,
+                        ambientAccentB = smoothAmbAccent.blue,
+                        refractionIndex = state.geometry.refractionIndex,
+                        dispersionIntensity = state.geometry.dispersionIntensity,
+                        frostBlurIntensity = state.geometry.frostBlurIntensity,
+                        gaussianScatter = state.geometry.gaussianScatter,
+                        specularIntensity = state.geometry.specularIntensity,
+                        envReflectionIntensity = state.geometry.envReflectionIntensity,
+                        envTilt = envTiltState.value,
+                        parallaxDepth = state.geometry.parallaxDepth,
+                        refractionIntensity = state.geometry.refractionIntensity,
+                        audioRefractionMultiplier = state.geometry.audioRefractionMultiplier,
+                        ripple0 = ripple0,
+                        ripple1 = ripple1,
+                        spectrumBands = smoothSpectrumBands
+                    )
+                    drawRect(brush = shaderBrush)
+                } else {
+                    val corner = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx)
+                    val topLeft = Offset(sidePx, topPx)
+                    val rectSize = androidx.compose.ui.geometry.Size(cardW, cardH)
+                    drawRoundRect(
+                        color = Color(0xCC0D1018),
+                        topLeft = topLeft,
+                        size = rectSize,
+                        cornerRadius = corner
+                    )
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.24f),
+                        topLeft = topLeft,
+                        size = rectSize,
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.25f * density.density)
+                    )
+                }
             }
 
             // Inner Foreground Content smoothly melting inside the SDF liquid boundary
@@ -822,27 +843,12 @@ private fun SearchOrAskBarContent(
                     .size(48.dp)
                     .testTag("ask_bar_mic_button")
             ) {
-                if (isLive) {
-                    LiquidMetalOrbIcon(
-                        size = 28.dp,
-                        audioLevel = (audioLevel + 0.25f).coerceIn(0.25f, 1f),
-                        spectrumBands = audioSpectrum,
-                        isActive = true,
-                        showSpectrum = true,
-                        animateClock = animateClock,
-                        ambientPrimary = ambientPrimary,
-                        ambientAccent = ambientAccent,
-                        contentDescriptionText = "Gemini Live audio spectrum oval orb",
-                        testTagName = "ask_bar_live_orb"
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = stringResource(R.string.cd_mic_action),
-                        tint = Color(0xFFC2C8D4).copy(alpha = 0.85f),
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Outlined.Mic,
+                    contentDescription = stringResource(R.string.cd_mic_action),
+                    tint = if (isLive) Color.White else Color(0xFFC2C8D4).copy(alpha = 0.85f),
+                    modifier = Modifier.size(25.dp)
+                )
             }
         }
     }
@@ -1112,33 +1118,18 @@ private fun ExpandedGlassCardContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (isLive) {
-                    LiquidMetalOrbIcon(
-                        size = 18.dp,
-                        audioLevel = (audioLevel + 0.25f).coerceIn(0.25f, 1f),
-                        spectrumBands = state.audioSpectrum,
-                        isActive = true,
-                        showSpectrum = true,
-                        animateClock = animateClock,
-                        ambientPrimary = ambientPrimary,
-                        ambientAccent = ambientAccent,
-                        contentDescriptionText = "Gemini Live audio spectrum oval orb",
-                        testTagName = "expanded_card_live_orb"
+                IconButton(
+                    onClick = onRefreshCapture,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag("overlay_refresh_capture_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.cd_capture_action),
+                        tint = Color.White.copy(alpha = if (isLive) 0.72f else 0.45f),
+                        modifier = Modifier.size(14.dp)
                     )
-                } else {
-                    IconButton(
-                        onClick = onRefreshCapture,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("overlay_refresh_capture_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.cd_capture_action),
-                            tint = Color.White.copy(alpha = 0.45f),
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
                 }
             }
 

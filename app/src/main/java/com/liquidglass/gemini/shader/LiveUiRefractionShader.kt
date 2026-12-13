@@ -451,7 +451,11 @@ object LiveUiRefractionShader {
      */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     class Controller {
-        val runtimeShader: RuntimeShader = RuntimeShader(LIVE_UI_REFRACTION_AGSL)
+        val runtimeShader: RuntimeShader? = if (RenderPerfProfile.useLightweightShaderPath) {
+            null
+        } else {
+            runCatching { RuntimeShader(LIVE_UI_REFRACTION_AGSL) }.getOrNull()
+        }
 
         fun buildRenderEffect(
             containerWidthPx: Float,
@@ -463,66 +467,69 @@ object LiveUiRefractionShader {
             ripple0: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
             ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE
         ): androidx.compose.ui.graphics.RenderEffect? {
+            val shader = runtimeShader ?: return null
             if (containerWidthPx < 2f || containerHeightPx < 2f) return null
 
-            runtimeShader.setFloatUniform("resolution", containerWidthPx, containerHeightPx)
-            runtimeShader.setFloatUniform("lensCenter", lensBounds.centerX, lensBounds.centerY)
-            runtimeShader.setFloatUniform("lensHalfSize", lensBounds.halfWidth, lensBounds.halfHeight)
-            runtimeShader.setFloatUniform("cornerRadius", lensBounds.cornerRadius.coerceAtLeast(0f))
-            runtimeShader.setFloatUniform(
-                "refractionIndex",
-                params.refractionIndex.coerceIn(LiveUiRefractionMath.MIN_IOR, LiveUiRefractionMath.MAX_IOR)
-            )
-            runtimeShader.setFloatUniform(
-                "dispersionIntensity",
-                params.dispersionIntensity.coerceIn(LiveUiRefractionMath.MIN_DISPERSION, LiveUiRefractionMath.MAX_DISPERSION)
-            )
-            runtimeShader.setFloatUniform(
-                "frostBlurIntensity",
-                params.frostBlurIntensity.coerceIn(0f, 1f)
-            )
-            runtimeShader.setFloatUniform(
-                "gaussianScatter",
-                params.gaussianScatter.coerceIn(0f, 18f)
-            )
-            runtimeShader.setFloatUniform(
-                "specularIntensity",
-                params.specularIntensity.coerceIn(0f, 2f)
-            )
-            runtimeShader.setFloatUniform(
-                "refractionIntensity",
-                params.refractionIntensity.coerceIn(
-                    LiveUiRefractionMath.MIN_REFRACTION_INTENSITY,
-                    LiveUiRefractionMath.MAX_REFRACTION_INTENSITY
+            return runCatching {
+                shader.setFloatUniform("resolution", containerWidthPx, containerHeightPx)
+                shader.setFloatUniform("lensCenter", lensBounds.centerX, lensBounds.centerY)
+                shader.setFloatUniform("lensHalfSize", lensBounds.halfWidth, lensBounds.halfHeight)
+                shader.setFloatUniform("cornerRadius", lensBounds.cornerRadius.coerceAtLeast(0f))
+                shader.setFloatUniform(
+                    "refractionIndex",
+                    params.refractionIndex.coerceIn(LiveUiRefractionMath.MIN_IOR, LiveUiRefractionMath.MAX_IOR)
                 )
-            )
-            runtimeShader.setFloatUniform(
-                "parallaxDepth",
-                params.parallaxDepth.coerceIn(
-                    LiveUiRefractionMath.MIN_PARALLAX_DEPTH,
-                    LiveUiRefractionMath.MAX_PARALLAX_DEPTH
+                shader.setFloatUniform(
+                    "dispersionIntensity",
+                    params.dispersionIntensity.coerceIn(LiveUiRefractionMath.MIN_DISPERSION, LiveUiRefractionMath.MAX_DISPERSION)
                 )
-            )
-            runtimeShader.setFloatUniform(
-                "envTilt",
-                envTilt.x.coerceIn(-1f, 1f),
-                envTilt.y.coerceIn(-1f, 1f)
-            )
-            runtimeShader.setFloatUniform("time", timeSeconds)
-            runtimeShader.setFloatUniform("morphEnergy", params.morphEnergy.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("voiceEnergy", params.voiceEnergy.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
-            runtimeShader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
-            runtimeShader.setFloatUniform(
-                "lensTint",
-                params.ambientTint.red,
-                params.ambientTint.green,
-                params.ambientTint.blue
-            )
-            runtimeShader.setFloatUniform("lensOpacity", params.lensOpacity.coerceIn(0f, 1f))
+                shader.setFloatUniform(
+                    "frostBlurIntensity",
+                    params.frostBlurIntensity.coerceIn(0f, 1f)
+                )
+                shader.setFloatUniform(
+                    "gaussianScatter",
+                    params.gaussianScatter.coerceIn(0f, 18f)
+                )
+                shader.setFloatUniform(
+                    "specularIntensity",
+                    params.specularIntensity.coerceIn(0f, 2f)
+                )
+                shader.setFloatUniform(
+                    "refractionIntensity",
+                    params.refractionIntensity.coerceIn(
+                        LiveUiRefractionMath.MIN_REFRACTION_INTENSITY,
+                        LiveUiRefractionMath.MAX_REFRACTION_INTENSITY
+                    )
+                )
+                shader.setFloatUniform(
+                    "parallaxDepth",
+                    params.parallaxDepth.coerceIn(
+                        LiveUiRefractionMath.MIN_PARALLAX_DEPTH,
+                        LiveUiRefractionMath.MAX_PARALLAX_DEPTH
+                    )
+                )
+                shader.setFloatUniform(
+                    "envTilt",
+                    envTilt.x.coerceIn(-1f, 1f),
+                    envTilt.y.coerceIn(-1f, 1f)
+                )
+                shader.setFloatUniform("time", timeSeconds)
+                shader.setFloatUniform("morphEnergy", params.morphEnergy.coerceIn(0f, 1f))
+                shader.setFloatUniform("voiceEnergy", params.voiceEnergy.coerceIn(0f, 1f))
+                shader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
+                shader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
+                shader.setFloatUniform(
+                    "lensTint",
+                    params.ambientTint.red,
+                    params.ambientTint.green,
+                    params.ambientTint.blue
+                )
+                shader.setFloatUniform("lensOpacity", params.lensOpacity.coerceIn(0f, 1f))
 
-            return RenderEffect.createRuntimeShaderEffect(runtimeShader, CONTENT_UNIFORM)
-                .asComposeRenderEffect()
+                RenderEffect.createRuntimeShaderEffect(shader, CONTENT_UNIFORM)
+                    .asComposeRenderEffect()
+            }.getOrNull()
         }
     }
 }

@@ -1229,8 +1229,118 @@ object LiquidGlassShader {
         }
     }
 
+    /**
+     * Zero-loop, single-pass Liquid Glass AGSL shader tuned for Qualcomm Snapdragon 888 (Adreno 660),
+     * MediaTek Dimensity 1200 (Mali-G77 MC9), and Xiaomi HyperOS 1 SkSL drivers.
+     * Declares the exact same uniform signature as [AGSL_SOURCE] so controllers bind seamlessly
+     * while eliminating multi-tap dispersion/blur loops that can cause GPU watchdog resets or crashes.
+     */
+    const val AGSL_LIGHTWEIGHT_SOURCE: String = """
+        uniform shader backdrop;
+        uniform shader refPhoto;
+        uniform float2 refPhotoSize;
+        uniform float hasRefPhoto;
+        uniform float2 resolution;
+        uniform float2 cardCenter;
+        uniform float2 cardHalfSize;
+        uniform float cornerRadius;
+        uniform float stageProgress;
+        uniform float morphEnergy;
+        uniform float voiceEnergy;
+        uniform float time;
+        uniform float audioLevel;
+        uniform float hasBackdrop;
+        uniform float3 ambientPrimary;
+        uniform float3 ambientAccent;
+        uniform float ambientStrength;
+        uniform float refractionIndex;
+        uniform float dispersionIntensity;
+        uniform float frostBlurIntensity;
+        uniform float gaussianScatter;
+        uniform float specularIntensity;
+        uniform float envReflectionIntensity;
+        uniform float2 envTilt;
+        uniform float parallaxDepth;
+        uniform float refractionIntensity;
+        uniform float audioRefractionMultiplier;
+        uniform float4 ripple0;
+        uniform float4 ripple1;
+        uniform float4 spec0;
+        uniform float4 spec1;
+        uniform float4 spec2;
+        uniform float4 spec3;
+
+        float sdRoundedBoxFast(float2 p, float2 b, float r) {
+            float cr = clamp(r, 1.0, min(b.x, b.y));
+            float2 q = abs(p) - b + float2(cr);
+            return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 p = fragCoord - cardCenter;
+            float d = sdRoundedBoxFast(p, cardHalfSize, cornerRadius);
+
+            // Soft exterior drop shadow around the floating glass pill
+            if (d > 0.0) {
+                float shadow = exp(-d * 0.14) * 0.28;
+                return half4(half3(0.02, 0.03, 0.05) * half(shadow), half(shadow));
+            }
+
+            float insideDepth = -d;
+            float minAxis = max(min(cardHalfSize.x, cardHalfSize.y), 12.0);
+            float rimWidth = clamp(minAxis * 0.36, 12.0, 34.0);
+            float edgeRatio = clamp(1.0 - insideDepth / rimWidth, 0.0, 1.0);
+            float2 safeNorm = (length(p) > 0.001) ? normalize(p / max(cardHalfSize, float2(1.0))) : float2(0.0, -1.0);
+
+            float refrScale = clamp(refractionIntensity, 0.0, 2.0) * (0.45 + 0.55 * clamp(refractionIndex - 1.0, 0.1, 1.2));
+            float2 shift = safeNorm * (edgeRatio * edgeRatio * 14.0 * refrScale) + envTilt * (8.0 * clamp(parallaxDepth, 0.0, 1.5));
+
+            float3 bg;
+            if (hasBackdrop > 0.5) {
+                float2 baseCoord = clamp(fragCoord + shift, float2(0.5), max(resolution - float2(0.5), float2(1.0)));
+                float split = clamp(dispersionIntensity, 0.0, 2.0) * edgeRatio * 2.2;
+                float2 cR = clamp(baseCoord - safeNorm * split, float2(0.5), max(resolution - float2(0.5), float2(1.0)));
+                float2 cB = clamp(baseCoord + safeNorm * split, float2(0.5), max(resolution - float2(0.5), float2(1.0)));
+                float rCh = float(backdrop.eval(cR).r);
+                float gCh = float(backdrop.eval(baseCoord).g);
+                float bCh = float(backdrop.eval(cB).b);
+                bg = float3(rCh, gCh, bCh);
+            } else {
+                float gradY = clamp((p.y / max(cardHalfSize.y, 1.0)) * 0.5 + 0.5, 0.0, 1.0);
+                bg = mix(float3(0.09, 0.11, 0.16), float3(0.04, 0.05, 0.09), gradY);
+            }
+
+            // Translucent smoked Liquid Glass veil (darker & cleaner in compact/expanded stages)
+            float frost = clamp(frostBlurIntensity, 0.0, 1.0);
+            float3 glassTint = mix(float3(0.08, 0.10, 0.15), ambientPrimary * 0.22 + float3(0.06, 0.07, 0.10), clamp(ambientStrength, 0.0, 1.0) * 0.45);
+            float3 col = mix(bg, glassTint, 0.34 + frost * 0.24);
+
+            // Clean top studio specular reflection & crisp silver-white Fresnel meniscus rim
+            float topHighlight = smoothstep(0.15, -0.95, p.y / max(cardHalfSize.y, 1.0)) * exp(-insideDepth * 0.09);
+            float rimLine = exp(-abs(insideDepth - 1.35) * 1.15);
+            float innerGlow = exp(-insideDepth * 0.22) * (0.20 + 0.35 * clamp(voiceEnergy + audioLevel * 0.5, 0.0, 1.0));
+            float specMul = clamp(specularIntensity, 0.0, 2.0);
+
+            col += float3(0.95, 0.97, 1.0) * (rimLine * 0.42 * specMul);
+            col += float3(0.92, 0.96, 1.0) * (topHighlight * 0.20 * specMul);
+            col += mix(float3(0.86, 0.92, 1.0), ambientAccent, 0.22) * (innerGlow * 0.16);
+
+            float aa = clamp(-d / 1.5, 0.0, 1.0);
+            float alpha = (0.74 + 0.16 * edgeRatio + 0.06 * stageProgress) * aa;
+            return half4(half3(clamp(col, 0.0, 1.0)) * half(alpha), half(alpha));
+        }
+    """
+
     class Controller {
-        val runtimeShader: RuntimeShader = RuntimeShader(AGSL_SOURCE)
+        val runtimeShader: RuntimeShader? = run {
+            val primarySource = if (RenderPerfProfile.useLightweightShaderPath) {
+                AGSL_LIGHTWEIGHT_SOURCE
+            } else {
+                AGSL_SOURCE
+            }
+            runCatching { RuntimeShader(primarySource) }.getOrNull()
+                ?: runCatching { RuntimeShader(AGSL_LIGHTWEIGHT_SOURCE) }.getOrNull()
+        }
 
         private val fallbackBitmap: Bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.rgb(42, 34, 28))
@@ -1250,51 +1360,58 @@ object LiquidGlassShader {
         private val shaderMatrix = Matrix()
 
         init {
-            runtimeShader.setInputShader("backdrop", fallbackShader)
-            bindRefPhoto(refBitmap)
-            runtimeShader.setFloatUniform("hasBackdrop", 0f)
-            runtimeShader.setFloatUniform("morphEnergy", 0f)
-            runtimeShader.setFloatUniform("voiceEnergy", 0f)
-            runtimeShader.setFloatUniform("ambientPrimary", 0.85f, 0.69f, 0.51f)
-            runtimeShader.setFloatUniform("ambientAccent", 0.24f, 0.89f, 1.00f)
-            runtimeShader.setFloatUniform("ambientStrength", 0.88f)
-            runtimeShader.setFloatUniform("refractionIndex", 1.46f)
-            runtimeShader.setFloatUniform("dispersionIntensity", 1.0f)
-            runtimeShader.setFloatUniform("frostBlurIntensity", 0.36f)
-            runtimeShader.setFloatUniform("gaussianScatter", 4.5f)
-            runtimeShader.setFloatUniform("specularIntensity", 1.05f)
-            runtimeShader.setFloatUniform("envReflectionIntensity", 0.90f)
-            runtimeShader.setFloatUniform("envTilt", 0f, 0f)
-            runtimeShader.setFloatUniform("parallaxDepth", 1.00f)
-            runtimeShader.setFloatUniform("refractionIntensity", 1.00f)
-            runtimeShader.setFloatUniform("audioRefractionMultiplier", 1.00f)
-            runtimeShader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec0", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec1", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
+            runtimeShader?.let { shader ->
+                runCatching {
+                    shader.setInputShader("backdrop", fallbackShader)
+                    bindRefPhoto(refBitmap)
+                    shader.setFloatUniform("hasBackdrop", 0f)
+                    shader.setFloatUniform("morphEnergy", 0f)
+                    shader.setFloatUniform("voiceEnergy", 0f)
+                    shader.setFloatUniform("ambientPrimary", 0.85f, 0.69f, 0.51f)
+                    shader.setFloatUniform("ambientAccent", 0.24f, 0.89f, 1.00f)
+                    shader.setFloatUniform("ambientStrength", 0.88f)
+                    shader.setFloatUniform("refractionIndex", 1.46f)
+                    shader.setFloatUniform("dispersionIntensity", 1.0f)
+                    shader.setFloatUniform("frostBlurIntensity", 0.36f)
+                    shader.setFloatUniform("gaussianScatter", 4.5f)
+                    shader.setFloatUniform("specularIntensity", 1.05f)
+                    shader.setFloatUniform("envReflectionIntensity", 0.90f)
+                    shader.setFloatUniform("envTilt", 0f, 0f)
+                    shader.setFloatUniform("parallaxDepth", 1.00f)
+                    shader.setFloatUniform("refractionIntensity", 1.00f)
+                    shader.setFloatUniform("audioRefractionMultiplier", 1.00f)
+                    shader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec0", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec1", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
+                }
+            }
         }
 
         fun bindRefPhoto(bitmap: Bitmap?) {
-            if (bitmap != null && !bitmap.isRecycled) {
-                if (refBitmap !== bitmap) {
-                    refBitmap = bitmap
-                    refShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val shader = runtimeShader ?: return
+            runCatching {
+                if (bitmap != null && !bitmap.isRecycled) {
+                    if (refBitmap !== bitmap) {
+                        refBitmap = bitmap
+                        refShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    }
+                    shader.setInputShader("refPhoto", refShader)
+                    shader.setFloatUniform(
+                        "refPhotoSize",
+                        bitmap.width.toFloat().coerceAtLeast(1f),
+                        bitmap.height.toFloat().coerceAtLeast(1f)
+                    )
+                    shader.setFloatUniform("hasRefPhoto", 1f)
+                } else {
+                    refBitmap = null
+                    refShader = fallbackShader
+                    shader.setInputShader("refPhoto", fallbackShader)
+                    shader.setFloatUniform("refPhotoSize", 2f, 2f)
+                    shader.setFloatUniform("hasRefPhoto", 0f)
                 }
-                runtimeShader.setInputShader("refPhoto", refShader)
-                runtimeShader.setFloatUniform(
-                    "refPhotoSize",
-                    bitmap.width.toFloat().coerceAtLeast(1f),
-                    bitmap.height.toFloat().coerceAtLeast(1f)
-                )
-                runtimeShader.setFloatUniform("hasRefPhoto", 1f)
-            } else {
-                refBitmap = null
-                refShader = fallbackShader
-                runtimeShader.setInputShader("refPhoto", fallbackShader)
-                runtimeShader.setFloatUniform("refPhotoSize", 2f, 2f)
-                runtimeShader.setFloatUniform("hasRefPhoto", 0f)
             }
         }
 
@@ -1332,88 +1449,99 @@ object LiquidGlassShader {
             ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
             spectrumBands: FloatArray = ZERO_SPECTRUM
         ) {
-            if (backdrop != null && !backdrop.isRecycled) {
-                if (lastBoundBitmap !== backdrop) {
-                    activeBackdropShader = BitmapShader(
-                        backdrop,
-                        Shader.TileMode.CLAMP,
-                        Shader.TileMode.CLAMP
-                    )
-                    lastBoundBitmap = backdrop
+            val shader = runtimeShader ?: return
+            runCatching {
+                if (backdrop != null && !backdrop.isRecycled) {
+                    if (lastBoundBitmap !== backdrop) {
+                        activeBackdropShader = BitmapShader(
+                            backdrop,
+                            Shader.TileMode.CLAMP,
+                            Shader.TileMode.CLAMP
+                        )
+                        lastBoundBitmap = backdrop
+                    }
+                    shaderMatrix.reset()
+                    if (backdropScale != 1f) {
+                        shaderMatrix.postScale(backdropScale, backdropScale)
+                    }
+                    if (backdropOffsetInScreen != Offset.Zero) {
+                        shaderMatrix.postTranslate(-backdropOffsetInScreen.x, -backdropOffsetInScreen.y)
+                    }
+                    activeBackdropShader.setLocalMatrix(shaderMatrix)
+                    shader.setInputShader("backdrop", activeBackdropShader)
+                    shader.setFloatUniform("hasBackdrop", 1f)
+                } else {
+                    if (lastBoundBitmap != null) {
+                        lastBoundBitmap = null
+                        activeBackdropShader = fallbackShader
+                        shader.setInputShader("backdrop", fallbackShader)
+                    }
+                    shader.setFloatUniform("hasBackdrop", 0f)
                 }
-                shaderMatrix.reset()
-                if (backdropScale != 1f) {
-                    shaderMatrix.postScale(backdropScale, backdropScale)
-                }
-                if (backdropOffsetInScreen != Offset.Zero) {
-                    shaderMatrix.postTranslate(-backdropOffsetInScreen.x, -backdropOffsetInScreen.y)
-                }
-                activeBackdropShader.setLocalMatrix(shaderMatrix)
-                runtimeShader.setInputShader("backdrop", activeBackdropShader)
-                runtimeShader.setFloatUniform("hasBackdrop", 1f)
-            } else {
-                if (lastBoundBitmap != null) {
-                    lastBoundBitmap = null
-                    activeBackdropShader = fallbackShader
-                    runtimeShader.setInputShader("backdrop", fallbackShader)
-                }
-                runtimeShader.setFloatUniform("hasBackdrop", 0f)
-            }
 
-            runtimeShader.setFloatUniform("resolution", canvasSize.width.coerceAtLeast(1f), canvasSize.height.coerceAtLeast(1f))
-            runtimeShader.setFloatUniform("cardCenter", cardCenter.x, cardCenter.y)
-            runtimeShader.setFloatUniform("cardHalfSize", cardHalfSize.x.coerceAtLeast(1f), cardHalfSize.y.coerceAtLeast(1f))
-            runtimeShader.setFloatUniform("cornerRadius", cornerRadius.coerceAtLeast(1f))
-            runtimeShader.setFloatUniform("stageProgress", stageProgress.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("morphEnergy", morphEnergy.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("voiceEnergy", voiceEnergy.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("time", time)
-            runtimeShader.setFloatUniform("audioLevel", audioLevel.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("ambientPrimary", ambientPrimaryR, ambientPrimaryG, ambientPrimaryB)
-            runtimeShader.setFloatUniform("ambientAccent", ambientAccentR, ambientAccentG, ambientAccentB)
-            runtimeShader.setFloatUniform("ambientStrength", ambientStrength.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
-            runtimeShader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
-            runtimeShader.setFloatUniform("frostBlurIntensity", frostBlurIntensity.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("gaussianScatter", gaussianScatter.coerceIn(0f, 24f))
-            runtimeShader.setFloatUniform("specularIntensity", specularIntensity.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("envReflectionIntensity", envReflectionIntensity.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("envTilt", envTilt.x.coerceIn(-1f, 1f), envTilt.y.coerceIn(-1f, 1f))
-            runtimeShader.setFloatUniform("parallaxDepth", parallaxDepth.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("audioRefractionMultiplier", audioRefractionMultiplier.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
-            runtimeShader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
-            setSpectrumUniforms(runtimeShader, spectrumBands)
+                shader.setFloatUniform("resolution", canvasSize.width.coerceAtLeast(1f), canvasSize.height.coerceAtLeast(1f))
+                shader.setFloatUniform("cardCenter", cardCenter.x, cardCenter.y)
+                shader.setFloatUniform("cardHalfSize", cardHalfSize.x.coerceAtLeast(1f), cardHalfSize.y.coerceAtLeast(1f))
+                shader.setFloatUniform("cornerRadius", cornerRadius.coerceAtLeast(1f))
+                shader.setFloatUniform("stageProgress", stageProgress.coerceIn(0f, 1f))
+                shader.setFloatUniform("morphEnergy", morphEnergy.coerceIn(0f, 1f))
+                shader.setFloatUniform("voiceEnergy", voiceEnergy.coerceIn(0f, 1f))
+                shader.setFloatUniform("time", time)
+                shader.setFloatUniform("audioLevel", audioLevel.coerceIn(0f, 1f))
+                shader.setFloatUniform("ambientPrimary", ambientPrimaryR, ambientPrimaryG, ambientPrimaryB)
+                shader.setFloatUniform("ambientAccent", ambientAccentR, ambientAccentG, ambientAccentB)
+                shader.setFloatUniform("ambientStrength", ambientStrength.coerceIn(0f, 1f))
+                shader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
+                shader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
+                shader.setFloatUniform("frostBlurIntensity", frostBlurIntensity.coerceIn(0f, 1f))
+                shader.setFloatUniform("gaussianScatter", gaussianScatter.coerceIn(0f, 24f))
+                shader.setFloatUniform("specularIntensity", specularIntensity.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("envReflectionIntensity", envReflectionIntensity.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("envTilt", envTilt.x.coerceIn(-1f, 1f), envTilt.y.coerceIn(-1f, 1f))
+                shader.setFloatUniform("parallaxDepth", parallaxDepth.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("audioRefractionMultiplier", audioRefractionMultiplier.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
+                shader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
+                setSpectrumUniforms(shader, spectrumBands)
+            }
         }
     }
 
     class PhotoWaveController {
-        val runtimeShader: RuntimeShader = RuntimeShader(PHOTO_WAVE_AGSL)
+        val runtimeShader: RuntimeShader? = if (RenderPerfProfile.useLightweightShaderPath) {
+            null
+        } else {
+            runCatching { RuntimeShader(PHOTO_WAVE_AGSL) }.getOrNull()
+        }
 
         private var lastPhotoBitmap: Bitmap? = null
         private var photoShader: BitmapShader? = null
         private val matrix = Matrix()
 
         init {
-            runtimeShader.setFloatUniform("ambientPrimary", 0.85f, 0.69f, 0.51f)
-            runtimeShader.setFloatUniform("ambientAccent", 0.24f, 0.89f, 1.00f)
-            runtimeShader.setFloatUniform("refractionIndex", 1.46f)
-            runtimeShader.setFloatUniform("dispersionIntensity", 1.0f)
-            runtimeShader.setFloatUniform("frostBlurIntensity", 0.36f)
-            runtimeShader.setFloatUniform("gaussianScatter", 4.5f)
-            runtimeShader.setFloatUniform("specularIntensity", 1.05f)
-            runtimeShader.setFloatUniform("envReflectionIntensity", 0.90f)
-            runtimeShader.setFloatUniform("envTilt", 0f, 0f)
-            runtimeShader.setFloatUniform("parallaxDepth", 1.00f)
-            runtimeShader.setFloatUniform("refractionIntensity", 1.00f)
-            runtimeShader.setFloatUniform("audioRefractionMultiplier", 1.00f)
-            runtimeShader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec0", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec1", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
-            runtimeShader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
+            runtimeShader?.let { shader ->
+                runCatching {
+                    shader.setFloatUniform("ambientPrimary", 0.85f, 0.69f, 0.51f)
+                    shader.setFloatUniform("ambientAccent", 0.24f, 0.89f, 1.00f)
+                    shader.setFloatUniform("refractionIndex", 1.46f)
+                    shader.setFloatUniform("dispersionIntensity", 1.0f)
+                    shader.setFloatUniform("frostBlurIntensity", 0.36f)
+                    shader.setFloatUniform("gaussianScatter", 4.5f)
+                    shader.setFloatUniform("specularIntensity", 1.05f)
+                    shader.setFloatUniform("envReflectionIntensity", 0.90f)
+                    shader.setFloatUniform("envTilt", 0f, 0f)
+                    shader.setFloatUniform("parallaxDepth", 1.00f)
+                    shader.setFloatUniform("refractionIntensity", 1.00f)
+                    shader.setFloatUniform("audioRefractionMultiplier", 1.00f)
+                    shader.setFloatUniform("ripple0", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("ripple1", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec0", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec1", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
+                }
+            }
         }
 
         fun updateUniforms(
@@ -1446,43 +1574,46 @@ object LiquidGlassShader {
             ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
             spectrumBands: FloatArray = ZERO_SPECTRUM
         ) {
-            if (lastPhotoBitmap !== photo && !photo.isRecycled) {
-                photoShader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                lastPhotoBitmap = photo
-            }
-            val activeShader = photoShader ?: return
-            matrix.reset()
-            val sx = drawWidth / photo.width.coerceAtLeast(1)
-            val sy = drawHeight / photo.height.coerceAtLeast(1)
-            matrix.postScale(sx, sy)
-            matrix.postTranslate(drawLeft, drawTop)
-            activeShader.setLocalMatrix(matrix)
+            val shader = runtimeShader ?: return
+            runCatching {
+                if (lastPhotoBitmap !== photo && !photo.isRecycled) {
+                    photoShader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    lastPhotoBitmap = photo
+                }
+                val activeShader = photoShader ?: return
+                matrix.reset()
+                val sx = drawWidth / photo.width.coerceAtLeast(1)
+                val sy = drawHeight / photo.height.coerceAtLeast(1)
+                matrix.postScale(sx, sy)
+                matrix.postTranslate(drawLeft, drawTop)
+                activeShader.setLocalMatrix(matrix)
 
-            runtimeShader.setInputShader("photo", activeShader)
-            runtimeShader.setFloatUniform(
-                "resolution",
-                canvasSize.width.coerceAtLeast(1f),
-                canvasSize.height.coerceAtLeast(1f)
-            )
-            runtimeShader.setFloatUniform("photoRect", drawLeft, drawTop, drawWidth.coerceAtLeast(1f), drawHeight.coerceAtLeast(1f))
-            runtimeShader.setFloatUniform("time", time)
-            runtimeShader.setFloatUniform("audioLevel", audioLevel.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("opacity", opacity.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("ambientPrimary", ambientPrimaryR, ambientPrimaryG, ambientPrimaryB)
-            runtimeShader.setFloatUniform("ambientAccent", ambientAccentR, ambientAccentG, ambientAccentB)
-            runtimeShader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
-            runtimeShader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
-            runtimeShader.setFloatUniform("frostBlurIntensity", frostBlurIntensity.coerceIn(0f, 1f))
-            runtimeShader.setFloatUniform("gaussianScatter", gaussianScatter.coerceIn(0f, 24f))
-            runtimeShader.setFloatUniform("specularIntensity", specularIntensity.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("envReflectionIntensity", envReflectionIntensity.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("envTilt", envTilt.x.coerceIn(-1f, 1f), envTilt.y.coerceIn(-1f, 1f))
-            runtimeShader.setFloatUniform("parallaxDepth", parallaxDepth.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("audioRefractionMultiplier", audioRefractionMultiplier.coerceIn(0f, 2.5f))
-            runtimeShader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
-            runtimeShader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
-            setSpectrumUniforms(runtimeShader, spectrumBands)
+                shader.setInputShader("photo", activeShader)
+                shader.setFloatUniform(
+                    "resolution",
+                    canvasSize.width.coerceAtLeast(1f),
+                    canvasSize.height.coerceAtLeast(1f)
+                )
+                shader.setFloatUniform("photoRect", drawLeft, drawTop, drawWidth.coerceAtLeast(1f), drawHeight.coerceAtLeast(1f))
+                shader.setFloatUniform("time", time)
+                shader.setFloatUniform("audioLevel", audioLevel.coerceIn(0f, 1f))
+                shader.setFloatUniform("opacity", opacity.coerceIn(0f, 1f))
+                shader.setFloatUniform("ambientPrimary", ambientPrimaryR, ambientPrimaryG, ambientPrimaryB)
+                shader.setFloatUniform("ambientAccent", ambientAccentR, ambientAccentG, ambientAccentB)
+                shader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
+                shader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
+                shader.setFloatUniform("frostBlurIntensity", frostBlurIntensity.coerceIn(0f, 1f))
+                shader.setFloatUniform("gaussianScatter", gaussianScatter.coerceIn(0f, 24f))
+                shader.setFloatUniform("specularIntensity", specularIntensity.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("envReflectionIntensity", envReflectionIntensity.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("envTilt", envTilt.x.coerceIn(-1f, 1f), envTilt.y.coerceIn(-1f, 1f))
+                shader.setFloatUniform("parallaxDepth", parallaxDepth.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("refractionIntensity", refractionIntensity.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("audioRefractionMultiplier", audioRefractionMultiplier.coerceIn(0f, 2.5f))
+                shader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
+                shader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
+                setSpectrumUniforms(shader, spectrumBands)
+            }
         }
     }
 

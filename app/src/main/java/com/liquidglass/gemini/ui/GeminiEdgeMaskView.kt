@@ -183,66 +183,84 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
         )
 
         if (bmp != null) {
-            val bmpShader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-            shaderMatrix.reset()
-            shaderMatrix.setScale(
-                w.toFloat() / bmp.width.toFloat(),
-                h.toFloat() / bmp.height.toFloat()
-            )
-            bmpShader.setLocalMatrix(shaderMatrix)
+            val composed = runCatching {
+                val bmpShader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                shaderMatrix.reset()
+                shaderMatrix.setScale(
+                    w.toFloat() / bmp.width.toFloat(),
+                    h.toFloat() / bmp.height.toFloat()
+                )
+                bmpShader.setLocalMatrix(shaderMatrix)
 
-            leftPaint.shader = ComposeShader(bmpShader, leftAlphaMask, PorterDuff.Mode.DST_IN)
-            rightPaint.shader = ComposeShader(bmpShader, rightAlphaMask, PorterDuff.Mode.DST_IN)
-            bottomPaint.shader = ComposeShader(bmpShader, bottomAlphaMask, PorterDuff.Mode.DST_IN)
+                leftPaint.shader = ComposeShader(bmpShader, leftAlphaMask, PorterDuff.Mode.DST_IN)
+                rightPaint.shader = ComposeShader(bmpShader, rightAlphaMask, PorterDuff.Mode.DST_IN)
+                bottomPaint.shader = ComposeShader(bmpShader, bottomAlphaMask, PorterDuff.Mode.DST_IN)
+            }.isSuccess
+            if (!composed) {
+                applyFallbackScrimShaders(w, h, geom, solidLeftStop, rightStart, solidRightStop, bottomFeatherStop)
+            }
         } else {
-            // Neutral smoked-obsidian fallback before first pre-Gemini frame is cached
-            val scrim = Color.argb(242, 11, 13, 18)
-            val scrimClear = Color.argb(0, 11, 13, 18)
-            leftPaint.shader = LinearGradient(
-                0f, 0f, geom.sideStripWidthPx, 0f,
-                intArrayOf(scrim, scrim, scrimClear),
-                floatArrayOf(0f, solidLeftStop, 1f),
-                Shader.TileMode.CLAMP
-            )
-            rightPaint.shader = LinearGradient(
-                rightStart, 0f, w.toFloat(), 0f,
-                intArrayOf(scrimClear, scrim, scrim),
-                floatArrayOf(0f, solidRightStop, 1f),
-                Shader.TileMode.CLAMP
-            )
-            bottomPaint.shader = LinearGradient(
-                0f, geom.lowerMaskTopPx, 0f, h.toFloat(),
-                intArrayOf(scrimClear, scrim, scrim),
-                floatArrayOf(0f, bottomFeatherStop, 1f),
-                Shader.TileMode.CLAMP
-            )
+            applyFallbackScrimShaders(w, h, geom, solidLeftStop, rightStart, solidRightStop, bottomFeatherStop)
         }
+    }
+
+    private fun applyFallbackScrimShaders(
+        w: Int,
+        h: Int,
+        geom: GeminiMaskGeometry,
+        solidLeftStop: Float,
+        rightStart: Float,
+        solidRightStop: Float,
+        bottomFeatherStop: Float
+    ) {
+        val scrim = Color.argb(242, 11, 13, 18)
+        val scrimClear = Color.argb(0, 11, 13, 18)
+        leftPaint.shader = LinearGradient(
+            0f, 0f, geom.sideStripWidthPx, 0f,
+            intArrayOf(scrim, scrim, scrimClear),
+            floatArrayOf(0f, solidLeftStop, 1f),
+            Shader.TileMode.CLAMP
+        )
+        rightPaint.shader = LinearGradient(
+            rightStart, 0f, w.toFloat(), 0f,
+            intArrayOf(scrimClear, scrim, scrim),
+            floatArrayOf(0f, solidRightStop, 1f),
+            Shader.TileMode.CLAMP
+        )
+        bottomPaint.shader = LinearGradient(
+            0f, geom.lowerMaskTopPx, 0f, h.toFloat(),
+            intArrayOf(scrimClear, scrim, scrim),
+            floatArrayOf(0f, bottomFeatherStop, 1f),
+            Shader.TileMode.CLAMP
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        runCatching {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
 
-        // Guard against recycled external bitmap
-        val bmp = backdropBitmap
-        if (bmp != null && bmp.isRecycled) {
-            backdropBitmap = null
-            rebuildShadersIfNeeded(force = true)
-        } else if (geometry == null) {
-            rebuildShadersIfNeeded(force = true)
+            // Guard against recycled external bitmap
+            val bmp = backdropBitmap
+            if (bmp != null && bmp.isRecycled) {
+                backdropBitmap = null
+                rebuildShadersIfNeeded(force = true)
+            } else if (geometry == null) {
+                rebuildShadersIfNeeded(force = true)
+            }
+
+            val geom = geometry ?: return
+            val sideW = geom.sideStripWidthPx.roundToInt().toFloat()
+            val lowerTop = geom.lowerMaskTopPx
+
+            // 1. Erase Google Gemini's left & right glowing color edges above the bottom sheet
+            canvas.drawRect(0f, 0f, sideW, (lowerTop + geom.lowerFeatherPx).coerceAtMost(h), leftPaint)
+            canvas.drawRect((w - sideW).coerceAtLeast(0f), 0f, w, (lowerTop + geom.lowerFeatherPx).coerceAtMost(h), rightPaint)
+
+            // 2. Erase Google Gemini's lower Intelligence sheet / Ask bar across the full width
+            canvas.drawRect(0f, lowerTop, w, h, bottomPaint)
         }
-
-        val geom = geometry ?: return
-        val sideW = geom.sideStripWidthPx.roundToInt().toFloat()
-        val lowerTop = geom.lowerMaskTopPx
-
-        // 1. Erase Google Gemini's left & right glowing color edges above the bottom sheet
-        canvas.drawRect(0f, 0f, sideW, (lowerTop + geom.lowerFeatherPx).coerceAtMost(h), leftPaint)
-        canvas.drawRect((w - sideW).coerceAtLeast(0f), 0f, w, (lowerTop + geom.lowerFeatherPx).coerceAtMost(h), rightPaint)
-
-        // 2. Erase Google Gemini's lower Intelligence sheet / Ask bar across the full width
-        canvas.drawRect(0f, lowerTop, w, h, bottomPaint)
     }
 }

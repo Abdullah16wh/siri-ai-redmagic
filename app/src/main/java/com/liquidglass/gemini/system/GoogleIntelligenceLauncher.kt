@@ -1,6 +1,5 @@
 package com.liquidglass.gemini.system
 
-import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -15,13 +14,15 @@ import androidx.core.graphics.drawable.IconCompat
 import com.example.R
 
 /**
- * Native bridge to invoke Google Intelligence (Google Gemini / Assistant / Google Search)
- * directly from the Liquid Glass overlay even when no custom API key is configured.
+ * Companion utilities for detecting the Google Gemini package and pinning shortcuts.
+ *
+ * IMPORTANT: LiquidGlassGemini is a **visual-only Liquid Glass overlay** for Google Gemini
+ * Intelligence. It NEVER hijacks or replaces Google's assistant engine and NEVER opens the
+ * full-screen Google App (`com.google.android.googlequicksearchbox`) or web browser.
  */
 object GoogleIntelligenceLauncher {
 
     const val GEMINI_PACKAGE = "com.google.android.apps.bard"
-    private const val GOOGLE_APP_PACKAGE = "com.google.android.googlequicksearchbox"
     const val EXTRA_START_TAB = "start_tab"
     const val TAB_THREADS = "threads"
 
@@ -92,57 +93,23 @@ object GoogleIntelligenceLauncher {
     }
 
     /**
-     * Activates Google's native Gemini Intelligence overlay (via package-scoped ACTION_ASSIST /
-     * ACTION_VOICE_COMMAND first, then the standalone Gemini app) without ever routing back into
-     * LiquidGlassGemini's own assist trigger activity.
+     * Intentionally a no-op: LiquidGlassGemini only skins the visual appearance of Google Gemini
+     * Intelligence when the user invokes Gemini natively, and must NEVER launch the Google App.
      */
-    fun launchGeminiIntelligenceOverlay(context: Context): Boolean {
-        val pm = context.packageManager
-        val explicitAssistIntents = listOf(
-            Intent(Intent.ACTION_ASSIST).setPackage(GEMINI_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            Intent(Intent.ACTION_ASSIST).setPackage(GOOGLE_APP_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GEMINI_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GOOGLE_APP_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            pm.getLaunchIntentForPackage(GEMINI_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            pm.getLaunchIntentForPackage(GOOGLE_APP_PACKAGE)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        for (intent in explicitAssistIntents) {
-            if (intent != null && intent.resolveActivity(pm) != null && tryStart(context, intent)) {
-                return true
-            }
-        }
-        return false
-    }
+    fun launchGeminiIntelligenceOverlay(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
 
-    fun launchVoiceAssistant(context: Context): Boolean {
-        if (launchGeminiIntelligenceOverlay(context)) return true
-        val fallback = Intent(Intent.ACTION_VOICE_COMMAND).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val resolved = fallback.resolveActivity(context.packageManager)
-        if (resolved != null && resolved.packageName != context.packageName) {
-            return tryStart(context, fallback)
-        }
-        return false
-    }
+    /**
+     * Intentionally a no-op: never opens Google App or voice search externally.
+     */
+    fun launchVoiceAssistant(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
 
-    fun launchQuery(context: Context, query: String): Boolean {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return launchVoiceAssistant(context)
-
-        // Prefer launching Gemini Intelligence / Gemini app directly instead of plain web search
-        if (launchGeminiIntelligenceOverlay(context)) return true
-
-        val searchIntent = Intent(Intent.ACTION_WEB_SEARCH).apply {
-            putExtra(SearchManager.QUERY, trimmed)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (tryStart(context, searchIntent)) return true
-
-        val browserFallback = Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("https://www.google.com/search?q=${Uri.encode(trimmed)}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return tryStart(context, browserFallback)
-    }
+    /**
+     * Intentionally a no-op: never redirects queries to Google App or a web browser.
+     */
+    fun launchQuery(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        @Suppress("UNUSED_PARAMETER") query: String
+    ): Boolean = false
 
     private fun tryStart(context: Context, intent: Intent): Boolean {
         return try {
@@ -155,8 +122,8 @@ object GoogleIntelligenceLauncher {
 }
 
 /**
- * Unlocks maximum native refresh rate (e.g., 144Hz on RedMagic 10 Pro) and wide color gamut
- * for ultra-smooth, banding-free AGSL liquid-glass rendering.
+ * Adaptive display refresh & cutout helper hardened for Xiaomi HyperOS 1, Snapdragon 888,
+ * and MediaTek Dimensity 1200 devices so overlay surfaces never crash or flicker.
  */
 object DisplayRefreshHelper {
 
@@ -164,54 +131,79 @@ object DisplayRefreshHelper {
         return try {
             context.getSystemService(DisplayManager::class.java)
                 ?.getDisplay(Display.DEFAULT_DISPLAY)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         } ?: try {
             context.display
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
 
     fun findHighestRefreshModeId(display: Display?): Int {
         if (display == null) return 0
-        val currentMode = display.mode
-        val bestMode = display.supportedModes
-            .filter {
-                it.physicalWidth == currentMode.physicalWidth &&
-                    it.physicalHeight == currentMode.physicalHeight
-            }
-            .maxByOrNull { it.refreshRate }
-            ?: display.supportedModes.maxByOrNull { it.refreshRate }
-        return bestMode?.modeId ?: 0
+        return try {
+            val currentMode = display.mode ?: return 0
+            val modes = display.supportedModes ?: return 0
+            val bestMode = modes
+                .filter {
+                    it.physicalWidth == currentMode.physicalWidth &&
+                        it.physicalHeight == currentMode.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate }
+                ?: modes.maxByOrNull { it.refreshRate }
+            bestMode?.modeId ?: 0
+        } catch (_: Throwable) {
+            0
+        }
     }
 
     fun getMaxRefreshRateHz(display: Display?): Int {
         if (display == null) return 60
-        return display.supportedModes.maxOfOrNull { it.refreshRate }?.toInt() ?: 60
+        return try {
+            display.supportedModes?.maxOfOrNull { it.refreshRate }?.toInt()?.coerceIn(60, 240) ?: 60
+        } catch (_: Throwable) {
+            60
+        }
     }
 
     fun applyUltraSmoothWindowParams(window: Window, display: Display?) {
-        val lp = window.attributes
-        val bestModeId = findHighestRefreshModeId(display)
-        val currentModeId = display?.mode?.modeId ?: 0
-        var changed = false
-        if (bestModeId != 0 && bestModeId != currentModeId && lp.preferredDisplayModeId != bestModeId) {
-            lp.preferredDisplayModeId = bestModeId
-            changed = true
-        }
-        if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
-            lp.layoutInDisplayCutoutMode =
+        runCatching {
+            val lp = window.attributes ?: return
+            var changed = false
+
+            if (RenderPerfProfile.allowPreferredDisplayModeOverride) {
+                val bestModeId = findHighestRefreshModeId(display)
+                val currentModeId = runCatching { display?.mode?.modeId ?: 0 }.getOrDefault(0)
+                if (bestModeId != 0 && bestModeId != currentModeId && lp.preferredDisplayModeId != bestModeId) {
+                    lp.preferredDisplayModeId = bestModeId
+                    changed = true
+                }
+            }
+
+            val targetCutoutMode = if (RenderPerfProfile.isHyperOs1 || RenderPerfProfile.isLegacyFlagshipSoc) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            } else {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            changed = true
-        }
-        if (changed) {
-            window.attributes = lp
+            }
+            if (lp.layoutInDisplayCutoutMode != targetCutoutMode) {
+                lp.layoutInDisplayCutoutMode = targetCutoutMode
+                changed = true
+            }
+            if (changed) {
+                window.attributes = lp
+            }
         }
     }
 
-    fun applyUltraSmoothOverlayParams(params: WindowManager.LayoutParams, display: Display?) {
-        params.layoutInDisplayCutoutMode =
-            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    fun applyUltraSmoothOverlayParams(params: WindowManager.LayoutParams, @Suppress("UNUSED_PARAMETER") display: Display?) {
+        runCatching {
+            params.layoutInDisplayCutoutMode =
+                if (RenderPerfProfile.isHyperOs1 || RenderPerfProfile.isLegacyFlagshipSoc) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                }
+        }
     }
 }

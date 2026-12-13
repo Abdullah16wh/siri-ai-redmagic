@@ -386,8 +386,8 @@ fun LiquidMetalOrbIcon(
         label = "orb_ambient_accent"
     )
 
-    val shader = remember { RuntimeShader(LIQUID_METAL_ORB_AGSL) }
-    val brush = remember(shader) { ShaderBrush(shader) }
+    val shader = remember { runCatching { RuntimeShader(LIQUID_METAL_ORB_AGSL) }.getOrNull() }
+    val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
 
     val ovalWidth = size * 1.42f
     val ovalHeight = size
@@ -410,21 +410,27 @@ fun LiquidMetalOrbIcon(
         }
 
     Canvas(modifier = baseModifier) {
-        shader.setFloatUniform(
-            "resolution",
-            this.size.width.coerceAtLeast(1f),
-            this.size.height.coerceAtLeast(1f)
-        )
-        shader.setFloatUniform("time", phase)
-        shader.setFloatUniform("audioLevel", smoothedAudio)
-        shader.setFloatUniform("activeGlow", if (isActive) 1f else 0.38f)
-        shader.setFloatUniform("spectrumMix", spectrumMix)
-        shader.setFloatUniform("spec0", smoothBands[0], smoothBands[1], smoothBands[2], smoothBands[3])
-        shader.setFloatUniform("spec1", smoothBands[4], smoothBands[5], smoothBands[6], smoothBands[7])
-        shader.setFloatUniform("spec2", smoothBands[8], smoothBands[9], smoothBands[10], smoothBands[11])
-        shader.setFloatUniform("spec3", smoothBands[12], smoothBands[13], smoothBands[14], smoothBands[15])
-        shader.setFloatUniform("ambientPrimary", smoothAmbPrimary.red, smoothAmbPrimary.green, smoothAmbPrimary.blue)
-        shader.setFloatUniform("ambientAccent", smoothAmbAccent.red, smoothAmbAccent.green, smoothAmbAccent.blue)
-        drawRect(brush = brush)
+        if (shader != null && brush != null) {
+            runCatching {
+                shader.setFloatUniform(
+                    "resolution",
+                    this.size.width.coerceAtLeast(1f),
+                    this.size.height.coerceAtLeast(1f)
+                )
+                shader.setFloatUniform("time", phase)
+                shader.setFloatUniform("audioLevel", smoothedAudio)
+                shader.setFloatUniform("activeGlow", if (isActive) 1f else 0.38f)
+                shader.setFloatUniform("spectrumMix", spectrumMix)
+                shader.setFloatUniform("spec0", smoothBands[0], smoothBands[1], smoothBands[2], smoothBands[3])
+                shader.setFloatUniform("spec1", smoothBands[4], smoothBands[5], smoothBands[6], smoothBands[7])
+                shader.setFloatUniform("spec2", smoothBands[8], smoothBands[9], smoothBands[10], smoothBands[11])
+                shader.setFloatUniform("spec3", smoothBands[12], smoothBands[13], smoothBands[14], smoothBands[15])
+                shader.setFloatUniform("ambientPrimary", smoothAmbPrimary.red, smoothAmbPrimary.green, smoothAmbPrimary.blue)
+                shader.setFloatUniform("ambientAccent", smoothAmbAccent.red, smoothAmbAccent.green, smoothAmbAccent.blue)
+                drawRect(brush = brush)
+            }
+        } else {
+            drawOval(color = Color.White.copy(alpha = 0.14f))
+        }
     }
 }

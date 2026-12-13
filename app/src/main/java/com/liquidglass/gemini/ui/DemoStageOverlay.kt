@@ -153,7 +153,7 @@ fun DemoStageOverlay(
     val rippleController = remember { TouchRippleController() }
     val backdropRippleController = remember { BackdropRippleShader.Controller() }
     val backdropRippleBrush = remember(backdropRippleController) {
-        ShaderBrush(backdropRippleController.runtimeShader)
+        backdropRippleController.runtimeShader?.let { ShaderBrush(it) }
     }
     var isBackdropRippleActive by remember { mutableStateOf(false) }
     var rippleTickNanos by remember { mutableLongStateOf(0L) }
@@ -210,7 +210,7 @@ fun DemoStageOverlay(
             backdropTheme,
             statusBarTopPx
         ) {
-            val scale = if (RenderPerfProfile.isEmulator) 0.55f else 1f
+            val scale = RenderPerfProfile.backdropRenderScale
             val targetW = (widthPx * scale).toInt().coerceAtLeast(220)
             val targetH = (heightPx * scale).toInt().coerceAtLeast(360)
             val scaledStatusTop = statusBarTopPx * scale
@@ -249,7 +249,7 @@ fun DemoStageOverlay(
         // Real Rendered Lockscreen / Homescreen Backdrop
         Box(modifier = Modifier.fillMaxSize()) {
             stageBitmap?.let { bmp ->
-                if (isBackdropRippleActive) {
+                if (isBackdropRippleActive && backdropRippleBrush != null) {
                     androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
                         val frameNow = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
                         val (r0, r1) = rippleController.sampleSlots(nowNanos = frameNow)
