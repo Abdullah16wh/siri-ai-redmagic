@@ -412,7 +412,7 @@ fun FullPageAssistantSheet(
         val fullProgress = ((currentFraction - FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION) /
             (FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION - FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION))
             .coerceIn(0f, 1f)
-        val dynamicCorner = 40.dp * (1f - fullProgress)
+        val dynamicCorner = 48.dp * (1f - fullProgress)
         val sheetShape = RoundedCornerShape(
             topStart = 0.dp,
             topEnd = 0.dp,
@@ -1111,7 +1111,7 @@ private fun UserPromptGlassBubble(
         Box(
             modifier = Modifier
                 .widthIn(max = 286.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(28.dp))
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
@@ -1128,7 +1128,7 @@ private fun UserPromptGlassBubble(
                             Color.White.copy(alpha = 0.04f)
                         )
                     ),
-                    shape = RoundedCornerShape(22.dp)
+                    shape = RoundedCornerShape(28.dp)
                 )
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
@@ -1191,7 +1191,7 @@ private fun EmbeddedSourceCitationCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(
                 Brush.verticalGradient(
                     colors = if (isWarmHalfGlass) {
@@ -1215,7 +1215,7 @@ private fun EmbeddedSourceCitationCard(
                         Color.White.copy(alpha = 0.05f)
                     )
                 ),
-                shape = RoundedCornerShape(22.dp)
+                shape = RoundedCornerShape(28.dp)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp)

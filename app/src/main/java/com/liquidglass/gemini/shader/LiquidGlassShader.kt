@@ -42,6 +42,7 @@ object LiquidGlassShader {
         uniform float3 ambientPrimary;
         uniform float3 ambientAccent;
         uniform float ambientStrength;
+        uniform float waveVisibility;
         uniform float refractionIndex;
         uniform float dispersionIntensity;
         uniform float frostBlurIntensity;
@@ -602,30 +603,31 @@ object LiquidGlassShader {
             float glassClarity = 1.0 - darkMask * 0.88;
 
             // --- CLEAN ORIGINAL LIQUID GLASS PRISM DOME (smoked obsidian + soft warm amber/white/cyan/cobalt ribbons) ---
-            float energy = clamp(0.50 + audioRefrEnergy * 0.85 + morphGlow * 0.60, 0.50, 1.75);
+            float safeWaveVis = clamp(waveVisibility, 0.0, 1.0);
+            float energy = clamp(0.50 + audioRefrEnergy * 1.35 + morphGlow * 0.65, 0.50, 2.25);
             float waveZone = smoothstep(-0.62, -0.08, normP.y) * (1.0 - smoothstep(0.18, 0.62, normP.y));
 
             if (photoTopMask > 0.01) {
                 float2 baseRefUv = float2(0.500 + normP.x * 0.141, 0.367 + normP.y * 0.183);
-                float rX = (sin(normP.x * 5.2 - time * 2.1) * 0.0032 + cos(normP.y * 8.0 + time * 1.7) * 0.0016) * waveZone * energy;
-                float rY = (sin(normP.x * 4.4 - time * 2.4) * 0.0085 + cos(normP.x * 7.0 + time * 1.6) * 0.0048) * waveZone * energy;
+                float rX = (sin(normP.x * 5.2 - time * 2.1) * 0.0032 + cos(normP.y * 8.0 + time * 1.7) * 0.0016) * waveZone * energy * safeWaveVis;
+                float rY = (sin(normP.x * 4.4 - time * 2.4) * 0.0085 + cos(normP.x * 7.0 + time * 1.6) * 0.0048) * waveZone * energy * safeWaveVis;
                 float2 refParallax = float2(-safeTilt.x * 0.006, safeTilt.y * 0.0045) * parallaxScale * waveZone;
                 float2 animRefUv = clamp(baseRefUv + float2(rX, rY) + rippleShift * 0.0004 + refParallax, float2(0.001), float2(0.999));
                 float3 photoGlass = float3(refPhoto.eval(animRefUv * max(refPhotoSize, float2(1.0))).rgb);
-                glassBody = mix(glassBody, mix(obsidianTint, photoGlass, 0.28), photoTopMask * 0.60);
+                glassBody = mix(glassBody, mix(obsidianTint, photoGlass, 0.28), photoTopMask * 0.60 * safeWaveVis);
             }
 
             // Soft classic Liquid Glass horizon prism ribbons (warm amber -> pure white -> soft cyan -> cobalt)
-            float flareVis = clamp(dropletWeight * 0.88 + askBarWeight * (0.42 + activeEnergy * 0.45) + expandedWeight * (0.24 + activeEnergy * 0.50) + morphGlow * 0.48, 0.0, 1.05);
+            float flareVis = clamp(dropletWeight * 0.88 + askBarWeight * (0.28 + activeEnergy * 0.72) + expandedWeight * (0.16 + activeEnergy * 0.68) + morphGlow * 0.42, 0.0, 1.15) * safeWaveVis;
             float shiftedFlareX = normP.x - safeTilt.x * 0.10 * parallaxScale;
             float arcY = -0.05 + 0.14 * (shiftedFlareX * shiftedFlareX) + (askBarWeight * 0.10 - expandedWeight * 0.28);
             float dyFlare = (normP.y - safeTilt.y * 0.06 * parallaxScale) - arcY;
             float xEnv = smoothstep(0.96, 0.14, abs(normP.x)) * waveZone;
 
-            float yAmber   = -0.036 + sin(normP.x * 3.6 - time * 1.8) * (0.032 * energy);
-            float yWhite   =  0.002 + sin(normP.x * 3.2 - time * 1.9 + 0.6) * (0.022 * energy);
-            float yCyan    =  0.034 + cos(normP.x * 3.8 + time * 1.7 + 1.2) * (0.030 * energy);
-            float yCobalt  =  0.068 + sin(normP.x * 3.4 - time * 2.0 + 2.2) * (0.028 * energy);
+            float yAmber   = -0.036 + sin(normP.x * 3.6 - time * (1.8 + activeEnergy * 1.6)) * (0.034 * energy);
+            float yWhite   =  0.002 + sin(normP.x * 3.2 - time * (1.9 + activeEnergy * 1.8) + 0.6) * (0.024 * energy);
+            float yCyan    =  0.034 + cos(normP.x * 3.8 + time * (1.7 + activeEnergy * 1.7) + 1.2) * (0.032 * energy);
+            float yCobalt  =  0.068 + sin(normP.x * 3.4 - time * (2.0 + activeEnergy * 1.9) + 2.2) * (0.030 * energy);
 
             float gAmber   = exp(-abs(dyFlare - yAmber)  / 0.054) * xEnv;
             float gWhite   = exp(-abs(dyFlare - yWhite)  / 0.030) * xEnv;
@@ -640,7 +642,7 @@ object LiquidGlassShader {
                                 (float3(0.38, 0.54, 1.00) * gCobalt  * 0.36);
 
             float prismDispGain = 0.36 + 0.64 * clamp(dispScale, 0.0, 2.2);
-            glassBody += prismWaves * flareVis * shimmer * (0.82 + 0.48 * audioRefrEnergy) * prismDispGain;
+            glassBody += prismWaves * flareVis * shimmer * (0.82 + 0.62 * audioRefrEnergy) * prismDispGain;
 
             // Keep lower glass crystal-clear under the Siri AI dome (no wavy meniscus or filament strings)
             float waveLum = 0.0;
@@ -1250,6 +1252,7 @@ object LiquidGlassShader {
         uniform float3 ambientPrimary;
         uniform float3 ambientAccent;
         uniform float ambientStrength;
+        uniform float waveVisibility;
         uniform float refractionIndex;
         uniform float dispersionIntensity;
         uniform float frostBlurIntensity;
@@ -1333,23 +1336,24 @@ object LiquidGlassShader {
             float3 col = mix(bg, obsidian, clamp(darkMask * 0.88 + frost * 0.14, 0.0, 0.95));
 
             // Soft classic Liquid Glass horizon prism ribbons (warm amber -> pure white -> cyan -> cobalt, zero loops)
-            float waveEnergy = clamp(0.50 + activeEnergy * 0.85 + morphGlow * 0.55, 0.50, 1.65);
+            float safeWaveVis = clamp(waveVisibility, 0.0, 1.0);
+            float waveEnergy = clamp(0.50 + activeEnergy * 1.30 + morphGlow * 0.60, 0.50, 2.15);
             float waveZone = smoothstep(-0.62, -0.06, normP.y) * (1.0 - smoothstep(0.20, 0.74, normP.y));
             float arcY = -0.04 + 0.14 * (normP.x * normP.x) + (askWeight * 0.10 - expWeight * 0.24);
             float dy = normP.y - arcY;
             float xEnv = smoothstep(0.96, 0.14, abs(normP.x)) * waveZone;
 
-            float wAmber  = exp(-abs(dy - (-0.036 + sin(normP.x * 3.6 - time * 1.8) * 0.032 * waveEnergy)) / 0.072) * xEnv;
-            float wWhite  = exp(-abs(dy - ( 0.002 + sin(normP.x * 3.2 - time * 1.9 + 0.6) * 0.022 * waveEnergy)) / 0.028) * xEnv;
-            float wCyan   = exp(-abs(dy - ( 0.034 + cos(normP.x * 3.8 + time * 1.7 + 1.2) * 0.030 * waveEnergy)) / 0.070) * xEnv;
-            float wCobalt = exp(-abs(dy - ( 0.068 + sin(normP.x * 3.4 - time * 2.0 + 2.2) * 0.028 * waveEnergy)) / 0.072) * xEnv;
+            float wAmber  = exp(-abs(dy - (-0.036 + sin(normP.x * 3.6 - time * (1.8 + activeEnergy * 1.6)) * 0.034 * waveEnergy)) / 0.072) * xEnv;
+            float wWhite  = exp(-abs(dy - ( 0.002 + sin(normP.x * 3.2 - time * (1.9 + activeEnergy * 1.8) + 0.6) * 0.024 * waveEnergy)) / 0.028) * xEnv;
+            float wCyan   = exp(-abs(dy - ( 0.034 + cos(normP.x * 3.8 + time * (1.7 + activeEnergy * 1.7) + 1.2) * 0.032 * waveEnergy)) / 0.070) * xEnv;
+            float wCobalt = exp(-abs(dy - ( 0.068 + sin(normP.x * 3.4 - time * (2.0 + activeEnergy * 1.9) + 2.2) * 0.030 * waveEnergy)) / 0.072) * xEnv;
 
-            float prismVis = clamp(dropletWeight * 0.88 + askWeight * (0.42 + activeEnergy * 0.40) + expWeight * (0.22 + activeEnergy * 0.44) + morphGlow * 0.40, 0.0, 1.0);
+            float prismVis = clamp(dropletWeight * 0.88 + askWeight * (0.28 + activeEnergy * 0.68) + expWeight * (0.16 + activeEnergy * 0.64) + morphGlow * 0.40, 0.0, 1.0) * safeWaveVis;
             float3 prismWaves = (float3(1.00, 0.70, 0.40) * wAmber  * 0.42) +
                                 (float3(1.00, 0.99, 0.97) * wWhite  * 0.46) +
                                 (float3(0.42, 0.86, 1.00) * wCyan   * 0.44) +
                                 (float3(0.38, 0.54, 1.00) * wCobalt * 0.36);
-            col += prismWaves * prismVis * (0.82 + 0.42 * activeEnergy);
+            col += prismWaves * prismVis * (0.82 + 0.58 * activeEnergy);
 
             // Crisp silver-white chrome meniscus rim stroke + top studio specular highlight
             float3 silverRim = mix(float3(0.98, 0.98, 0.99), float3(0.90, 0.94, 0.98), smoothstep(-0.4, 0.6, normP.y));
@@ -1417,6 +1421,7 @@ object LiquidGlassShader {
                     shader.setFloatUniform("ambientPrimary", 0.85f, 0.69f, 0.51f)
                     shader.setFloatUniform("ambientAccent", 0.24f, 0.89f, 1.00f)
                     shader.setFloatUniform("ambientStrength", 0.88f)
+                    shader.setFloatUniform("waveVisibility", 1.0f)
                     shader.setFloatUniform("refractionIndex", 1.46f)
                     shader.setFloatUniform("dispersionIntensity", 1.0f)
                     shader.setFloatUniform("frostBlurIntensity", 0.36f)
@@ -1484,6 +1489,7 @@ object LiquidGlassShader {
             ambientAccentG: Float = 0.89f,
             ambientAccentB: Float = 1.00f,
             ambientStrength: Float = 0.88f,
+            waveVisibility: Float = 1.0f,
             refractionIndex: Float = 1.46f,
             dispersionIntensity: Float = 1.0f,
             frostBlurIntensity: Float = 0.36f,
@@ -1542,6 +1548,7 @@ object LiquidGlassShader {
                 shader.setFloatUniform("ambientPrimary", ambientPrimaryR, ambientPrimaryG, ambientPrimaryB)
                 shader.setFloatUniform("ambientAccent", ambientAccentR, ambientAccentG, ambientAccentB)
                 shader.setFloatUniform("ambientStrength", ambientStrength.coerceIn(0f, 1f))
+                shader.setFloatUniform("waveVisibility", waveVisibility.coerceIn(0f, 1f))
                 shader.setFloatUniform("refractionIndex", refractionIndex.coerceIn(1.0f, 2.4f))
                 shader.setFloatUniform("dispersionIntensity", dispersionIntensity.coerceIn(0f, 3.5f))
                 shader.setFloatUniform("frostBlurIntensity", frostBlurIntensity.coerceIn(0f, 1f))

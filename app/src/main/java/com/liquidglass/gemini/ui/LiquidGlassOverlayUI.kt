@@ -172,6 +172,7 @@ fun LiquidGlassOverlayUI(
     }
 
     val smoothSpectrumBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
+    val zeroSpectrumBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
     val latestTargetSpectrum = rememberUpdatedState(state.audioSpectrum)
     if (!animateClock) {
         for (i in 0 until AudioSpectrumAnalyzer.BAND_COUNT) {
@@ -238,21 +239,45 @@ fun LiquidGlassOverlayUI(
         }
     }
 
+    var localInputFocused by remember { mutableStateOf(false) }
+    val effectiveInputFocused = state.isInputFocused || localInputFocused
+    val showAmbientWaves = shouldShowAmbientGlassWaves(
+        isInputFocused = effectiveInputFocused,
+        searchQuery = state.searchQuery,
+        voiceState = state.voiceState
+    )
+    val showReactiveWaves = shouldShowReactiveWaves(
+        voiceState = state.voiceState,
+        isInputFocused = effectiveInputFocused,
+        searchQuery = state.searchQuery,
+        audioLevel = state.audioLevel
+    )
+    val waveVisibility by animateFloatAsState(
+        targetValue = if (showAmbientWaves) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+        label = "wave_visibility"
+    )
+    val reactiveWaveAlpha by animateFloatAsState(
+        targetValue = if (showReactiveWaves) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+        label = "reactive_wave_alpha"
+    )
+
     val isThinkingOrConnecting = state.voiceState == VoiceSessionState.CONNECTING ||
         state.voiceState == VoiceSessionState.THINKING
 
     val smoothedAudioLevel by animateFloatAsState(
-        targetValue = if (isThinkingOrConnecting && state.audioLevel < 0.18f) {
-            0.22f
-        } else {
-            state.audioLevel.coerceIn(0f, 1f)
+        targetValue = when {
+            !showAmbientWaves -> 0f
+            isThinkingOrConnecting && state.audioLevel < 0.18f -> 0.22f
+            else -> state.audioLevel.coerceIn(0f, 1f)
         },
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
         label = "audio_level"
     )
 
     val voiceEnergy by animateFloatAsState(
-        targetValue = if (isLiveVoice) 1f else 0f,
+        targetValue = if (isLiveVoice && showAmbientWaves) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
         label = "voice_energy"
     )
@@ -323,7 +348,7 @@ fun LiquidGlassOverlayUI(
                 hasRichWidget = hasRichWidget
             ).dp
         }
-        val expandedRadius = 40.dp
+        val expandedRadius = 52.dp
 
         val targetWidth = when (state.mode) {
             OverlayMode.COMPACT_DROPLET -> compactWidth
@@ -538,22 +563,23 @@ fun LiquidGlassOverlayUI(
                         cachedScreenWidthPx > 0f &&
                         cachedScreenHeightPx > 0f
                     val effectiveScaleX = if (autoScaleBackdrop) {
-                        cachedScreenWidthPx / bmp!!.width.toFloat()
+                        cachedScreenWidthPx / bmp.width.toFloat()
                     } else {
                         backdropScale
                     }
                     val effectiveScaleY = if (autoScaleBackdrop) {
-                        cachedScreenHeightPx / bmp!!.height.toFloat()
+                        cachedScreenHeightPx / bmp.height.toFloat()
                     } else {
                         backdropScale
                     }
+                    val effectiveSpectrum = if (showAmbientWaves) smoothSpectrumBands else zeroSpectrumBands
                     shaderController.updateUniforms(
                         canvasSize = size,
                         cardCenter = Offset(size.width * 0.5f, topPx + cardH * 0.5f),
                         cardHalfSize = Offset(cardW * 0.5f, cardH * 0.5f),
                         cornerRadius = radiusPx,
                         stageProgress = stageProgress,
-                        morphEnergy = morphEnergy,
+                        morphEnergy = if (showAmbientWaves) morphEnergy else 0f,
                         voiceEnergy = voiceEnergy,
                         time = timeProvider(),
                         audioLevel = smoothedAudioLevel,
@@ -568,6 +594,7 @@ fun LiquidGlassOverlayUI(
                         ambientAccentR = smoothAmbAccent.red,
                         ambientAccentG = smoothAmbAccent.green,
                         ambientAccentB = smoothAmbAccent.blue,
+                        waveVisibility = waveVisibility,
                         refractionIndex = state.geometry.refractionIndex,
                         dispersionIntensity = state.geometry.dispersionIntensity,
                         frostBlurIntensity = state.geometry.frostBlurIntensity,
@@ -580,7 +607,7 @@ fun LiquidGlassOverlayUI(
                         audioRefractionMultiplier = state.geometry.audioRefractionMultiplier,
                         ripple0 = ripple0,
                         ripple1 = ripple1,
-                        spectrumBands = smoothSpectrumBands
+                        spectrumBands = effectiveSpectrum
                     )
                     drawRect(brush = shaderBrush)
                 } else {
@@ -648,13 +675,21 @@ fun LiquidGlassOverlayUI(
                             engineMode = state.engineMode,
                             audioLevel = smoothedAudioLevel,
                             audioSpectrum = state.audioSpectrum,
+                            reactiveWaveAlpha = reactiveWaveAlpha,
+                            timeProvider = timeProvider,
                             animateClock = animateClock,
                             ambientPrimary = smoothAmbPrimary,
                             ambientAccent = smoothAmbAccent,
                             onQueryChange = onSearchQueryChange,
                             onSubmitQuery = onSubmitQuery,
-                            onFocusChanged = onInputFocusChanged,
-                            onMicClick = onLongPressVoice
+                            onFocusChanged = { focused ->
+                                localInputFocused = focused
+                                onInputFocusChanged(focused)
+                            },
+                            onMicClick = {
+                                localInputFocused = false
+                                onLongPressVoice()
+                            }
                         )
                     }
                 }
@@ -675,11 +710,15 @@ fun LiquidGlassOverlayUI(
                         ExpandedGlassCardContent(
                             state = state,
                             audioLevel = smoothedAudioLevel,
+                            reactiveWaveAlpha = reactiveWaveAlpha,
                             timeProvider = timeProvider,
                             animateClock = animateClock,
                             ambientPrimary = smoothAmbPrimary,
                             ambientAccent = smoothAmbAccent,
-                            onToggleVoice = onLongPressVoice,
+                            onToggleVoice = {
+                                localInputFocused = false
+                                onLongPressVoice()
+                            },
                             onRefreshCapture = onSwipeDownCapture,
                             onExpandFullPage = onPullDownExpand,
                             onCollapse = onTapToggle,
@@ -701,11 +740,36 @@ private data class SiriWaveSpec(
     val ampMul: Float
 )
 
+internal fun shouldShowAmbientGlassWaves(
+    isInputFocused: Boolean,
+    searchQuery: String,
+    voiceState: VoiceSessionState
+): Boolean {
+    return !(isInputFocused ||
+        (searchQuery.isNotBlank() && voiceState != VoiceSessionState.SPEAKING))
+}
+
+internal fun shouldShowReactiveWaves(
+    voiceState: VoiceSessionState,
+    isInputFocused: Boolean,
+    searchQuery: String,
+    audioLevel: Float
+): Boolean {
+    if (!shouldShowAmbientGlassWaves(isInputFocused, searchQuery, voiceState)) {
+        return false
+    }
+    val isVoiceActive = voiceState == VoiceSessionState.LISTENING ||
+        voiceState == VoiceSessionState.SPEAKING ||
+        voiceState == VoiceSessionState.CONNECTING ||
+        voiceState == VoiceSessionState.THINKING
+    return isVoiceActive || audioLevel > 0.08f
+}
+
 private val SIRI_WAVE_SPECS = listOf(
-    SiriWaveSpec(Color(0xFF26E8FF), 1.15f, 3.6f, 0.00f, -0.14f, 0.92f),
-    SiriWaveSpec(Color(0xFF8F5BFF), 1.45f, -3.1f, 1.57f, -0.045f, 0.86f),
-    SiriWaveSpec(Color(0xFFFF4DA6), 1.75f, 4.1f, 3.14f, 0.045f, 0.88f),
-    SiriWaveSpec(Color(0xFFFFAA55), 0.90f, -2.7f, 4.71f, 0.14f, 0.80f)
+    SiriWaveSpec(Color(0xFFFFB266), 0.95f, -2.5f, 4.71f, -0.10f, 0.78f),
+    SiriWaveSpec(Color(0xFFFFFCFA), 1.15f, 2.9f, 0.00f, 0.00f, 0.88f),
+    SiriWaveSpec(Color(0xFF6BDBFF), 1.38f, -3.2f, 1.57f, 0.06f, 0.92f),
+    SiriWaveSpec(Color(0xFF618AFF), 1.62f, 3.7f, 3.14f, 0.12f, 0.84f)
 )
 
 /**
@@ -811,6 +875,8 @@ private fun SearchOrAskBarContent(
     engineMode: AiEngineMode,
     audioLevel: Float,
     audioSpectrum: List<Float>,
+    reactiveWaveAlpha: Float,
+    timeProvider: () -> Float,
     animateClock: Boolean,
     ambientPrimary: Color,
     ambientAccent: Color,
@@ -910,6 +976,20 @@ private fun SearchOrAskBarContent(
                     modifier = Modifier.size(25.dp)
                 )
             }
+        }
+
+        if (reactiveWaveAlpha > 0.01f) {
+            SiriWaveRibbon(
+                timeProvider = timeProvider,
+                audioLevel = audioLevel,
+                audioSpectrum = audioSpectrum,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .padding(horizontal = 8.dp)
+                    .graphicsLayer { alpha = reactiveWaveAlpha }
+                    .testTag("ask_bar_voice_wave_ribbon")
+            )
         }
     }
 }
@@ -1085,6 +1165,7 @@ private fun FormattedGlassResponseText(
 private fun ExpandedGlassCardContent(
     state: OverlayUiState,
     audioLevel: Float,
+    reactiveWaveAlpha: Float,
     timeProvider: () -> Float,
     animateClock: Boolean,
     ambientPrimary: Color,
@@ -1106,10 +1187,10 @@ private fun ExpandedGlassCardContent(
         modifier = Modifier
             .fillMaxSize()
             .padding(
-                start = 22.dp,
-                end = 22.dp,
-                top = 20.dp,
-                bottom = if (hasWidget) 12.dp else 8.dp
+                start = 26.dp,
+                end = 26.dp,
+                top = 22.dp,
+                bottom = if (hasWidget) 14.dp else 10.dp
             ),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1168,6 +1249,20 @@ private fun ExpandedGlassCardContent(
                     }
                 }
             }
+        }
+
+        if (reactiveWaveAlpha > 0.01f) {
+            SiriWaveRibbon(
+                timeProvider = timeProvider,
+                audioLevel = audioLevel,
+                audioSpectrum = state.audioSpectrum,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .graphicsLayer { alpha = reactiveWaveAlpha }
+                    .testTag("expanded_card_voice_wave_ribbon")
+            )
         }
 
         // Minimal translucent lower-rim control bar + center glass grabber pill (48dp accessible hit targets)
@@ -1258,7 +1353,7 @@ fun NestedFrostedWidgetPill(
             .fillMaxWidth()
             .height(74.dp)
             .testTag("nested_frosted_widget_pill")
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(30.dp))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -1275,7 +1370,7 @@ fun NestedFrostedWidgetPill(
                         Color.White.copy(alpha = 0.04f)
                     )
                 ),
-                shape = RoundedCornerShape(24.dp)
+                shape = RoundedCornerShape(30.dp)
             )
     ) {
         GeminiRichWidgetBody(

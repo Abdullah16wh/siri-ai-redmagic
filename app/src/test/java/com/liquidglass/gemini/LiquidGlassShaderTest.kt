@@ -228,8 +228,69 @@ class LiquidGlassShaderTest {
         assertTrue(LiquidGlassShader.PHOTO_WAVE_AGSL.contains("if (photoParticleActivity > 0.015)"))
         assertTrue(LiquidGlassShader.AGSL_SOURCE.contains("float3 chromaticRimEdge = float3(1.0);"))
         assertTrue(!LiquidGlassShader.AGSL_SOURCE.contains("siriInnerHalo"))
+        assertTrue(LiquidGlassShader.AGSL_SOURCE.contains("uniform float waveVisibility;"))
         assertEquals(188, com.liquidglass.gemini.ui.computeExpandedCardHeightDp("", hasRichWidget = false))
         assertEquals(248, com.liquidglass.gemini.ui.computeExpandedCardHeightDp("", hasRichWidget = true))
+    }
+
+    @Test
+    fun waveVisibility_reactsWhileTalkingAndHidesCompletelyWhileTyping() {
+        assertTrue(
+            com.liquidglass.gemini.ui.shouldShowReactiveWaves(
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.LISTENING,
+                isInputFocused = false,
+                searchQuery = "",
+                audioLevel = 0.5f
+            )
+        )
+        assertTrue(
+            com.liquidglass.gemini.ui.shouldShowReactiveWaves(
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.SPEAKING,
+                isInputFocused = false,
+                searchQuery = "",
+                audioLevel = 0.3f
+            )
+        )
+        // Focused typing input hides ALL waves even if voiceState was LISTENING
+        assertTrue(
+            !com.liquidglass.gemini.ui.shouldShowReactiveWaves(
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.LISTENING,
+                isInputFocused = true,
+                searchQuery = "",
+                audioLevel = 0.8f
+            )
+        )
+        assertTrue(
+            !com.liquidglass.gemini.ui.shouldShowAmbientGlassWaves(
+                isInputFocused = true,
+                searchQuery = "",
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.LISTENING
+            )
+        )
+        // Typing text hides ALL waves
+        assertTrue(
+            !com.liquidglass.gemini.ui.shouldShowAmbientGlassWaves(
+                isInputFocused = false,
+                searchQuery = "What is the weather?",
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.LISTENING
+            )
+        )
+        // Idle unfocused state keeps ambient prism dome waves, but hides reactive voice ribbon
+        assertTrue(
+            com.liquidglass.gemini.ui.shouldShowAmbientGlassWaves(
+                isInputFocused = false,
+                searchQuery = "",
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.IDLE
+            )
+        )
+        assertTrue(
+            !com.liquidglass.gemini.ui.shouldShowReactiveWaves(
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.IDLE,
+                isInputFocused = false,
+                searchQuery = "",
+                audioLevel = 0f
+            )
+        )
     }
 
     @Test
