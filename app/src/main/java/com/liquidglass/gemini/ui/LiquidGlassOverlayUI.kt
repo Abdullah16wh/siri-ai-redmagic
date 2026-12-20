@@ -127,8 +127,8 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-private const val MORPH_DAMPING_RATIO = 0.64f
-private const val MORPH_STIFFNESS = 340f
+private const val MORPH_DAMPING_RATIO = 0.80f
+private const val MORPH_STIFFNESS = 320f
 
 /**
  * 3-Stage Viscous Morphing Liquid Glass Gemini Overlay UI.
@@ -185,7 +185,11 @@ fun LiquidGlassOverlayUI(
 
     var swipeAccumulator by remember { mutableFloatStateOf(0f) }
     var shaderTime by remember { mutableFloatStateOf(0f) }
-    val isOverlayActivelyAnimating = isLiveVoice || state.audioLevel > 0.03f || swipeAccumulator > 1f
+    val isOverlayActivelyAnimating = isLiveVoice ||
+        state.isGeminiIntelligenceActive ||
+        state.mode != OverlayMode.COMPACT_DROPLET ||
+        state.audioLevel > 0.03f ||
+        swipeAccumulator > 1f
     LaunchedEffect(animateClock, isOverlayActivelyAnimating) {
         if (!animateClock || !RenderPerfProfile.shouldRunContinuousClock(isOverlayActivelyAnimating)) {
             return@LaunchedEffect
@@ -193,6 +197,7 @@ fun LiquidGlassOverlayUI(
         var startNanos = 0L
         var prevNanos = 0L
         var lastAdvanceNanos = 0L
+        val baseShaderTime = shaderTime
         while (true) {
             val delayMs = RenderPerfProfile.frameDelayMillis(isOverlayActivelyAnimating)
             if (delayMs > 0L) delay(delayMs)
@@ -202,10 +207,10 @@ fun LiquidGlassOverlayUI(
                     prevNanos = frameNanos
                 }
                 if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isOverlayActivelyAnimating)) {
-                    val dt = (frameNanos - prevNanos) / 1_000_000_000f
+                    val dt = ((frameNanos - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
                     prevNanos = frameNanos
                     lastAdvanceNanos = frameNanos
-                    shaderTime = (frameNanos - startNanos) / 1_000_000_000f
+                    shaderTime = baseShaderTime + (frameNanos - startNanos) / 1_000_000_000f
                     AudioSpectrumAnalyzer.smoothSpectrumStep(
                         current = smoothSpectrumBands,
                         target = latestTargetSpectrum.value,
@@ -374,14 +379,26 @@ fun LiquidGlassOverlayUI(
         val pullVelocityTracker = remember { VelocityTracker() }
         val windowLocation = remember { IntArray(2) }
         var cachedHostScreenOrigin by remember { mutableStateOf(Offset.Zero) }
+        var lastOriginQueryMs by remember { mutableLongStateOf(0L) }
         val timeProvider = remember { { shaderTime } }
+
+        LaunchedEffect(state.mode, state.geometry.offsetX, state.geometry.offsetY) {
+            if (stageOriginInRoot == Offset.Zero) {
+                hostView.getLocationOnScreen(windowLocation)
+                cachedHostScreenOrigin = Offset(
+                    windowLocation[0].toFloat(),
+                    windowLocation[1].toFloat()
+                )
+                lastOriginQueryMs = System.currentTimeMillis()
+            }
+        }
 
         Box(
             modifier = Modifier
                 .offset(x = offsetX, y = offsetY)
                 .graphicsLayer {
-                    scaleX = 1f + morphEnergy * 0.024f - animatedPullStretch * 0.014f
-                    scaleY = 1f - morphEnergy * 0.016f + animatedPullStretch * 0.022f
+                    scaleX = 1f + morphEnergy * 0.018f - animatedPullStretch * 0.012f
+                    scaleY = 1f - morphEnergy * 0.012f + animatedPullStretch * 0.018f
                 }
                 .size(
                     width = animatedWidth + sideHalo * 2,
@@ -390,11 +407,15 @@ fun LiquidGlassOverlayUI(
                 .onGloballyPositioned { coords ->
                     cardPositionInRoot = coords.positionInRoot()
                     if (stageOriginInRoot == Offset.Zero) {
-                        hostView.getLocationOnScreen(windowLocation)
-                        cachedHostScreenOrigin = Offset(
-                            windowLocation[0].toFloat(),
-                            windowLocation[1].toFloat()
-                        )
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastOriginQueryMs >= 250L) {
+                            hostView.getLocationOnScreen(windowLocation)
+                            cachedHostScreenOrigin = Offset(
+                                windowLocation[0].toFloat(),
+                                windowLocation[1].toFloat()
+                            )
+                            lastOriginQueryMs = nowMs
+                        }
                     }
                 }
                 .testTag("liquid_glass_overlay_card")
@@ -814,10 +835,11 @@ private fun SearchOrAskBarContent(
                         if (query.isEmpty()) {
                             Text(
                                 text = when {
-                                    isLive && engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Gemini Intelligence Live…"
-                                    isLive -> "Listening to Gemini…"
-                                    engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Ask Gemini Intelligence"
-                                    else -> "Search or Ask"
+                                    voiceState == VoiceSessionState.THINKING -> "Thinking…"
+                                    isLive && engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Listening…"
+                                    isLive -> "Listening…"
+                                    engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Ask Gemini"
+                                    else -> "Ask anything"
                                 },
                                 fontFamily = PlusJakartaSansFontFamily,
                                 fontSize = 18.sp,
@@ -1061,9 +1083,14 @@ private fun ExpandedGlassCardContent(
                 .verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.TopStart
         ) {
+            val isWaitingForReply = state.transcriptText.isBlank() &&
+                (state.voiceState == VoiceSessionState.THINKING || state.voiceState == VoiceSessionState.CONNECTING)
             val isPlaceholder = state.transcriptText.isBlank()
-            val displayText = state.transcriptText.ifBlank {
-                stringResource(R.string.overlay_ready_prompt)
+            val displayText = when {
+                state.transcriptText.isNotBlank() -> state.transcriptText
+                isWaitingForReply -> "Thinking…"
+                state.voiceState == VoiceSessionState.LISTENING -> "Listening…"
+                else -> stringResource(R.string.overlay_ready_prompt)
             }
             FormattedGlassResponseText(
                 text = displayText,
@@ -1105,32 +1132,24 @@ private fun ExpandedGlassCardContent(
             }
         }
 
-        // Minimal translucent lower-rim control bar + center glass grabber pill (matching reference shots)
+        // Minimal translucent lower-rim control bar + center glass grabber pill (48dp accessible hit targets)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (hasWidget) 22.dp else 30.dp)
-                .padding(top = if (hasWidget) 4.dp else 2.dp),
+                .height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            IconButton(
+                onClick = onRefreshCapture,
+                modifier = Modifier.testTag("overlay_refresh_capture_button")
             ) {
-                IconButton(
-                    onClick = onRefreshCapture,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .testTag("overlay_refresh_capture_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.cd_capture_action),
-                        tint = Color.White.copy(alpha = if (isLive) 0.72f else 0.45f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.cd_capture_action),
+                    tint = Color.White.copy(alpha = if (isLive) 0.78f else 0.48f),
+                    modifier = Modifier.size(16.dp)
+                )
             }
 
             // Sleek centered bottom grabber handle inside the crystal meniscus edge
@@ -1144,45 +1163,39 @@ private fun ExpandedGlassCardContent(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.End
             ) {
                 IconButton(
                     onClick = onToggleVoice,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .testTag("overlay_mic_toggle_button")
+                    modifier = Modifier.testTag("overlay_mic_toggle_button")
                 ) {
                     Icon(
                         imageVector = if (isLive) Icons.Outlined.Mic else Icons.Rounded.MicOff,
                         contentDescription = stringResource(R.string.cd_mic_action),
-                        tint = if (isLive) PrismCyan else Color.White.copy(alpha = 0.48f),
-                        modifier = Modifier.size(14.dp)
+                        tint = if (isLive) PrismCyan else Color.White.copy(alpha = 0.52f),
+                        modifier = Modifier.size(16.dp)
                     )
                 }
                 IconButton(
                     onClick = onExpandFullPage,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .testTag("overlay_expand_full_page_button")
+                    modifier = Modifier.testTag("overlay_expand_full_page_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = stringResource(R.string.cd_expand_full_page),
-                        tint = Color.White.copy(alpha = 0.56f),
-                        modifier = Modifier.size(13.dp)
+                        tint = Color.White.copy(alpha = 0.58f),
+                        modifier = Modifier.size(15.dp)
                     )
                 }
                 IconButton(
                     onClick = onCollapse,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .testTag("overlay_collapse_button")
+                    modifier = Modifier.testTag("overlay_collapse_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
                         contentDescription = "Collapse overlay",
-                        tint = Color.White.copy(alpha = 0.48f),
-                        modifier = Modifier.size(16.dp)
+                        tint = Color.White.copy(alpha = 0.52f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

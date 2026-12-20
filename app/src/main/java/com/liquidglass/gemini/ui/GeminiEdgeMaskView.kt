@@ -5,11 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ComposeShader
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
 import android.view.View
 import kotlin.math.roundToInt
@@ -19,8 +19,8 @@ import kotlin.math.roundToInt
  * - [PERIMETER_AND_LOWER_SHEET]: Erases Google's glowing top, left, and right screen borders plus
  *   its lower Ask Gemini bar / sheet using 1:1 feathered pixels from the pre-Gemini screen snapshot.
  * - [FULL_SCREEN_REPLACEMENT]: Covers 100% of Google's full-screen Gemini Live UI & animations
- *   with the clean pre-Gemini screen snapshot so ONLY our Liquid Glass overlay UI and animations
- *   appear over the user's app.
+ *   with the clean pre-Gemini screen snapshot so ONLY our Siri AI Liquid Glass overlay UI and
+ *   animations appear over the user's app.
  */
 enum class GeminiMaskCoverageMode {
     PERIMETER_AND_LOWER_SHEET,
@@ -91,12 +91,10 @@ fun computeGeminiMaskGeometry(
 
 /**
  * Hardware-accelerated, zero-touch Accessibility overlay view layered directly *above* Google
- * Gemini Intelligence / Google Gemini Live and *below* our interactive Liquid Glass overlay.
+ * Gemini Intelligence / Google Gemini Live and *below* our interactive Siri AI Liquid Glass overlay.
  *
- * Paints exact 1:1 pixels from the pre-Gemini screen snapshot over Google's native UI, lower Ask
- * bar, 4-edge glowing border animations, and full-screen Gemini Live animations so Google's live
- * engine runs completely underneath while ONLY the user's underlying screen and our Liquid Glass
- * Gemini UI & animations remain visible.
+ * Uses Adreno/Mali/HyperOS-safe `saveLayer` + `DST_IN` `LinearGradient` alpha feathering over a
+ * single plain `BitmapShader` (never `ComposeShader`) so there are zero black-box or driver glitches.
  */
 class GeminiEdgeMaskView(context: Context) : View(context) {
 
@@ -111,13 +109,16 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
     private var cachedCoverageMode: GeminiMaskCoverageMode = GeminiMaskCoverageMode.PERIMETER_AND_LOWER_SHEET
     private var geometry: GeminiMaskGeometry? = null
 
-    private val topPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val leftPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val rightPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val bottomPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val fullScreenPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dstInMode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+
+    private val sourcePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val topMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = dstInMode }
+    private val leftMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = dstInMode }
+    private val rightMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = dstInMode }
+    private val bottomMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = dstInMode }
+
     private val fullScreenVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(64, 7, 10, 16)
+        color = Color.argb(60, 7, 10, 16)
     }
     private val shaderMatrix = Matrix()
 
@@ -148,11 +149,7 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
     fun clearBackdrop() {
         backdropBitmap = null
         cachedBitmapRef = null
-        topPaint.shader = null
-        leftPaint.shader = null
-        rightPaint.shader = null
-        bottomPaint.shader = null
-        fullScreenPaint.shader = null
+        sourcePaint.shader = null
         invalidate()
     }
 
@@ -191,28 +188,27 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
         )
         geometry = geom
 
-        val solidTopStop = ((geom.topStripHeightPx - geom.topFeatherPx) / geom.topStripHeightPx.coerceAtLeast(1f))
-            .coerceIn(0.25f, 0.88f)
-        val topAlphaMask = LinearGradient(
-            0f, 0f, 0f, geom.topStripHeightPx.coerceAtLeast(1f),
+        val topSpan = geom.topStripHeightPx.coerceAtLeast(1f)
+        val solidTopStop = ((topSpan - geom.topFeatherPx) / topSpan).coerceIn(0.25f, 0.88f)
+        topMaskPaint.shader = LinearGradient(
+            0f, 0f, 0f, topSpan,
             intArrayOf(Color.WHITE, Color.WHITE, Color.TRANSPARENT),
             floatArrayOf(0f, solidTopStop, 1f),
             Shader.TileMode.CLAMP
         )
 
-        val solidLeftStop = ((geom.sideStripWidthPx - geom.sideFeatherPx) / geom.sideStripWidthPx)
-            .coerceIn(0.25f, 0.88f)
-        val leftAlphaMask = LinearGradient(
-            0f, 0f, geom.sideStripWidthPx, 0f,
+        val sideSpan = geom.sideStripWidthPx.coerceAtLeast(1f)
+        val solidLeftStop = ((sideSpan - geom.sideFeatherPx) / sideSpan).coerceIn(0.25f, 0.88f)
+        leftMaskPaint.shader = LinearGradient(
+            0f, 0f, sideSpan, 0f,
             intArrayOf(Color.WHITE, Color.WHITE, Color.TRANSPARENT),
             floatArrayOf(0f, solidLeftStop, 1f),
             Shader.TileMode.CLAMP
         )
 
-        val rightStart = (w - geom.sideStripWidthPx).coerceAtLeast(0f)
-        val solidRightStop = (geom.sideFeatherPx / geom.sideStripWidthPx)
-            .coerceIn(0.12f, 0.75f)
-        val rightAlphaMask = LinearGradient(
+        val rightStart = (w - sideSpan).coerceAtLeast(0f)
+        val solidRightStop = (geom.sideFeatherPx / sideSpan).coerceIn(0.12f, 0.75f)
+        rightMaskPaint.shader = LinearGradient(
             rightStart, 0f, w.toFloat(), 0f,
             intArrayOf(Color.TRANSPARENT, Color.WHITE, Color.WHITE),
             floatArrayOf(0f, solidRightStop, 1f),
@@ -221,7 +217,7 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
 
         val lowerSpan = (h - geom.lowerMaskTopPx).coerceAtLeast(1f)
         val bottomFeatherStop = (geom.lowerFeatherPx / lowerSpan).coerceIn(0.04f, 0.35f)
-        val bottomAlphaMask = LinearGradient(
+        bottomMaskPaint.shader = LinearGradient(
             0f, geom.lowerMaskTopPx, 0f, h.toFloat(),
             intArrayOf(Color.TRANSPARENT, Color.WHITE, Color.WHITE),
             floatArrayOf(0f, bottomFeatherStop, 1f),
@@ -229,7 +225,7 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
         )
 
         if (bmp != null) {
-            val composed = runCatching {
+            val ok = runCatching {
                 val bmpShader = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                 shaderMatrix.reset()
                 shaderMatrix.setScale(
@@ -237,61 +233,21 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
                     h.toFloat() / bmp.height.toFloat()
                 )
                 bmpShader.setLocalMatrix(shaderMatrix)
-
-                fullScreenPaint.shader = bmpShader
-                topPaint.shader = ComposeShader(bmpShader, topAlphaMask, PorterDuff.Mode.DST_IN)
-                leftPaint.shader = ComposeShader(bmpShader, leftAlphaMask, PorterDuff.Mode.DST_IN)
-                rightPaint.shader = ComposeShader(bmpShader, rightAlphaMask, PorterDuff.Mode.DST_IN)
-                bottomPaint.shader = ComposeShader(bmpShader, bottomAlphaMask, PorterDuff.Mode.DST_IN)
+                sourcePaint.shader = bmpShader
             }.isSuccess
-            if (!composed) {
-                applyFallbackScrimShaders(w, h, geom, solidTopStop, solidLeftStop, rightStart, solidRightStop, bottomFeatherStop)
+            if (!ok) {
+                applyFallbackSourceGradient(h)
             }
         } else {
-            applyFallbackScrimShaders(w, h, geom, solidTopStop, solidLeftStop, rightStart, solidRightStop, bottomFeatherStop)
+            applyFallbackSourceGradient(h)
         }
     }
 
-    private fun applyFallbackScrimShaders(
-        w: Int,
-        h: Int,
-        geom: GeminiMaskGeometry,
-        solidTopStop: Float,
-        solidLeftStop: Float,
-        rightStart: Float,
-        solidRightStop: Float,
-        bottomFeatherStop: Float
-    ) {
-        val scrim = Color.argb(246, 10, 12, 18)
-        val scrimClear = Color.argb(0, 10, 12, 18)
-        fullScreenPaint.shader = LinearGradient(
+    private fun applyFallbackSourceGradient(h: Int) {
+        sourcePaint.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
-            intArrayOf(Color.argb(248, 8, 10, 16), Color.argb(252, 12, 15, 24)),
+            intArrayOf(Color.argb(246, 8, 10, 16), Color.argb(252, 12, 15, 24)),
             floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        topPaint.shader = LinearGradient(
-            0f, 0f, 0f, geom.topStripHeightPx.coerceAtLeast(1f),
-            intArrayOf(scrim, scrim, scrimClear),
-            floatArrayOf(0f, solidTopStop, 1f),
-            Shader.TileMode.CLAMP
-        )
-        leftPaint.shader = LinearGradient(
-            0f, 0f, geom.sideStripWidthPx, 0f,
-            intArrayOf(scrim, scrim, scrimClear),
-            floatArrayOf(0f, solidLeftStop, 1f),
-            Shader.TileMode.CLAMP
-        )
-        rightPaint.shader = LinearGradient(
-            rightStart, 0f, w.toFloat(), 0f,
-            intArrayOf(scrimClear, scrim, scrim),
-            floatArrayOf(0f, solidRightStop, 1f),
-            Shader.TileMode.CLAMP
-        )
-        bottomPaint.shader = LinearGradient(
-            0f, geom.lowerMaskTopPx, 0f, h.toFloat(),
-            intArrayOf(scrimClear, scrim, scrim),
-            floatArrayOf(0f, bottomFeatherStop, 1f),
             Shader.TileMode.CLAMP
         )
     }
@@ -307,15 +263,12 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
             if (bmp != null && bmp.isRecycled) {
                 backdropBitmap = null
                 rebuildShadersIfNeeded(force = true)
-            } else if (geometry == null) {
+            } else if (geometry == null || sourcePaint.shader == null) {
                 rebuildShadersIfNeeded(force = true)
             }
 
             if (coverageMode == GeminiMaskCoverageMode.FULL_SCREEN_REPLACEMENT) {
-                // Completely replace Google's full-screen Gemini Live UI & animations with the
-                // clean pre-Gemini screen snapshot + subtle atmospheric tint so ONLY our Liquid
-                // Glass UI and animations appear.
-                canvas.drawRect(0f, 0f, w, h, fullScreenPaint)
+                canvas.drawRect(0f, 0f, w, h, sourcePaint)
                 canvas.drawRect(0f, 0f, w, h, fullScreenVeilPaint)
                 return
             }
@@ -324,18 +277,35 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
             val sideW = geom.sideStripWidthPx.roundToInt().toFloat()
             val topH = geom.topStripHeightPx.roundToInt().toFloat()
             val lowerTop = geom.lowerMaskTopPx
+            val sideBottom = (lowerTop + geom.lowerFeatherPx).coerceAtMost(h)
 
-            // 1. Erase Google Gemini's top glowing color edge
+            // Draw each feathered region via an isolated GPU-safe saveLayer + DST_IN alpha mask
             if (topH > 0f) {
-                canvas.drawRect(0f, 0f, w, topH, topPaint)
+                val save = canvas.saveLayer(0f, 0f, w, topH, null)
+                canvas.drawRect(0f, 0f, w, topH, sourcePaint)
+                canvas.drawRect(0f, 0f, w, topH, topMaskPaint)
+                canvas.restoreToCount(save)
             }
 
-            // 2. Erase Google Gemini's left & right glowing color edges above the bottom sheet
-            canvas.drawRect(0f, 0f, sideW, (lowerTop + geom.lowerFeatherPx).coerceAtMost(h), leftPaint)
-            canvas.drawRect((w - sideW).coerceAtLeast(0f), 0f, w, (lowerTop + geom.lowerFeatherPx).coerceAtMost(h), rightPaint)
+            if (sideW > 0f && sideBottom > 0f) {
+                val saveL = canvas.saveLayer(0f, 0f, sideW, sideBottom, null)
+                canvas.drawRect(0f, 0f, sideW, sideBottom, sourcePaint)
+                canvas.drawRect(0f, 0f, sideW, sideBottom, leftMaskPaint)
+                canvas.restoreToCount(saveL)
 
-            // 3. Erase Google Gemini's lower Intelligence sheet / Ask bar across the full width
-            canvas.drawRect(0f, lowerTop, w, h, bottomPaint)
+                val rightLeft = (w - sideW).coerceAtLeast(0f)
+                val saveR = canvas.saveLayer(rightLeft, 0f, w, sideBottom, null)
+                canvas.drawRect(rightLeft, 0f, w, sideBottom, sourcePaint)
+                canvas.drawRect(rightLeft, 0f, w, sideBottom, rightMaskPaint)
+                canvas.restoreToCount(saveR)
+            }
+
+            if (lowerTop < h) {
+                val saveB = canvas.saveLayer(0f, lowerTop, w, h, null)
+                canvas.drawRect(0f, lowerTop, w, h, sourcePaint)
+                canvas.drawRect(0f, lowerTop, w, h, bottomMaskPaint)
+                canvas.restoreToCount(saveB)
+            }
         }
     }
 }

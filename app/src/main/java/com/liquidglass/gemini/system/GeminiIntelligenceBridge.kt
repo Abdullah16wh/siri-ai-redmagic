@@ -201,7 +201,20 @@ object GeminiIntelligenceAnalyzer {
         "double-check response",
         "gemini can make mistakes, so double-check it.",
         "gemini can make mistakes, including about people, so double-check its responses.",
-        "gemini apps activity"
+        "gemini apps activity",
+        "stop",
+        "cancel",
+        "retry",
+        "try again",
+        "dismiss",
+        "settings",
+        "menu",
+        "history",
+        "upload",
+        "dictate",
+        "voice",
+        "tools",
+        "search"
     )
 
     private val BOILERPLATE_PREFIXES = listOf(
@@ -343,9 +356,11 @@ object GeminiIntelligenceAnalyzer {
             if (node.isEditable || node.className.contains("EditText", ignoreCase = true)) continue
             if (node.isClickable && node.text.length < 28) continue
             val clean = node.text.trim().replace(Regex("\\s+"), " ")
-            if (clean.length < 14) continue
+            if (clean.length < 2) continue
             if (isBoilerplateChrome(clean)) continue
             if (normalizedPrompt.isNotEmpty() && clean.equals(normalizedPrompt, ignoreCase = true)) continue
+            // Ignore bare punctuation/symbol glyphs from icon fonts
+            if (clean.none { it.isLetterOrDigit() }) continue
             contentParagraphs.add(clean)
         }
 
@@ -423,8 +438,8 @@ object GeminiIntelligenceAnalyzer {
  */
 object GeminiIntelligenceBridge {
 
-    private const val MAX_DEPTH = 16
-    private const val MAX_NODES = 110
+    private const val MAX_DEPTH = 28
+    private const val MAX_NODES = 260
 
     fun isEventFromGeminiCandidate(event: AccessibilityEvent?): Boolean {
         if (event == null) return false
@@ -565,15 +580,37 @@ object GeminiIntelligenceBridge {
         val setOk = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!setOk) return false
 
-        val sendNode = findFirstNode(root) { node ->
-            if (!node.isVisibleToUser || !node.isClickable) return@findFirstNode false
-            val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
-            val txt = node.text?.toString()?.lowercase().orEmpty()
-            desc.contains("send") || desc.contains("submit") ||
-                txt == "send" || txt == "submit" || desc == "ask"
-        }
-        sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        // Attempt immediate click on Send, or press IME Enter if the Send icon hasn't swapped in yet
+        clickSendOrSubmitInActiveGemini(service, root)
         return true
+    }
+
+    /**
+     * Clicks Google Gemini's Send/Submit button or dispatches `ACTION_IME_ENTER` on the focused
+     * prompt input. Safe to call immediately and as a short retry (+45ms / +110ms) because
+     * Google's Compose input bar often swaps Mic -> Send one frame after `ACTION_SET_TEXT`.
+     */
+    fun clickSendOrSubmitInActiveGemini(
+        service: AccessibilityService,
+        cachedRoot: AccessibilityNodeInfo? = null
+    ): Boolean {
+        val root = cachedRoot ?: findGeminiRootNode(service) ?: return false
+        val sendNode = findFirstNode(root) { node ->
+            if (!node.isVisibleToUser || !node.isClickable || !node.isEnabled) return@findFirstNode false
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val txt = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            desc.contains("send") || desc.contains("submit") ||
+                txt == "send" || txt == "submit" || desc == "ask" || txt == "ask"
+        }
+        if (sendNode != null && sendNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+        val inputNode = findFirstNode(root) { node ->
+            node.isVisibleToUser &&
+                !node.isPassword &&
+                (node.isEditable || node.className?.toString()?.contains("EditText", ignoreCase = true) == true)
+        }
+        return inputNode?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true
     }
 
     /**

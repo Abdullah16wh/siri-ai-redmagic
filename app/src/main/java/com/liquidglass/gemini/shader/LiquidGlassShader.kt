@@ -601,49 +601,50 @@ object LiquidGlassShader {
             // Keep side glass walls neutral crystal (zero colored tint wash on the sides)
             float glassClarity = 1.0 - darkMask * 0.88;
 
-            // --- EXACT COPY-PASTED PHOTO TOP DOME + ANIMATED PRISM WAVES (v in 0.184..0.425, zero text!) ---
-            float energy = clamp(0.45 + audioRefrEnergy * 0.95 + morphGlow * 0.65, 0.45, 1.75);
-            float waveZone = smoothstep(-0.34, -0.08, normP.y) * (1.0 - smoothstep(0.14, 0.34, normP.y));
+            // --- PURE PROCEDURAL SIRI AI IRIDESCENT AURORA DOME (zero baked-photo seams!) ---
+            float energy = clamp(0.55 + audioRefrEnergy * 0.90 + morphGlow * 0.65, 0.55, 1.85);
+            float waveZone = smoothstep(-0.62, -0.08, normP.y) * (1.0 - smoothstep(0.18, 0.62, normP.y));
 
             if (photoTopMask > 0.01) {
+                // Keep a whisper of refPhoto texture depth blended behind crisp live procedural Siri AI glass
                 float2 baseRefUv = float2(0.500 + normP.x * 0.141, 0.367 + normP.y * 0.183);
-                float rX = (sin(normP.x * 5.2 - time * 2.3) * 0.0044 + cos(normP.y * 8.5 + time * 1.9) * 0.0022) * waveZone * energy;
-                float rY = (sin(normP.x * 4.6 - time * 2.6) * 0.0115 + cos(normP.x * 7.4 + time * 1.8) * 0.0068) * waveZone * energy;
-                float2 refParallax = float2(-safeTilt.x * 0.0075, safeTilt.y * 0.0055) * parallaxScale * waveZone;
-                float2 animRefUv = clamp(baseRefUv + float2(rX, rY) + rippleShift * 0.00048 + refParallax, float2(0.001), float2(0.999));
+                float rX = (sin(normP.x * 5.2 - time * 2.1) * 0.0036 + cos(normP.y * 8.0 + time * 1.7) * 0.0018) * waveZone * energy;
+                float rY = (sin(normP.x * 4.4 - time * 2.4) * 0.0095 + cos(normP.x * 7.0 + time * 1.6) * 0.0055) * waveZone * energy;
+                float2 refParallax = float2(-safeTilt.x * 0.006, safeTilt.y * 0.0045) * parallaxScale * waveZone;
+                float2 animRefUv = clamp(baseRefUv + float2(rX, rY) + rippleShift * 0.0004 + refParallax, float2(0.001), float2(0.999));
                 float3 photoGlass = float3(refPhoto.eval(animRefUv * max(refPhotoSize, float2(1.0))).rgb);
-                // Blend subtle real-time wallpaper tint over the photo glass edges when hovered over vibrant apps
-                photoGlass = mix(photoGlass, photoGlass * (0.82 + livePrimary * 0.36), 0.24 * ambStr);
-                glassBody = mix(glassBody, photoGlass, photoTopMask);
+                glassBody = mix(glassBody, mix(obsidianTint, photoGlass, 0.24), photoTopMask * 0.65);
             }
 
-            // Animated flowing multi-wave rainbow highlights traveling across the photo wave band
-            float flareVis = clamp(dropletWeight + activeEnergy * 0.65 + morphGlow * 0.45, 0.0, 1.0);
-            float shiftedFlareX = normP.x - safeTilt.x * 0.12 * parallaxScale;
-            float arcY = -0.02 + 0.13 * (shiftedFlareX * shiftedFlareX);
-            float dyFlare = (normP.y - safeTilt.y * 0.08 * parallaxScale) - arcY;
-            float xEnv = smoothstep(0.98, 0.16, abs(normP.x)) * waveZone;
+            // Signature Siri AI flowing iridescent aurora ribbons (cyan -> violet -> magenta -> warm amber -> white core)
+            float flareVis = clamp(dropletWeight * 0.92 + askBarWeight * (0.48 + activeEnergy * 0.52) + expandedWeight * (0.28 + activeEnergy * 0.58) + morphGlow * 0.55, 0.0, 1.15);
+            float shiftedFlareX = normP.x - safeTilt.x * 0.10 * parallaxScale;
+            float arcY = -0.06 + 0.14 * (shiftedFlareX * shiftedFlareX) + (askBarWeight * 0.10 - expandedWeight * 0.28);
+            float dyFlare = (normP.y - safeTilt.y * 0.06 * parallaxScale) - arcY;
+            float xEnv = smoothstep(0.98, 0.12, abs(normP.x)) * waveZone;
 
-            float yAmber  = -0.046 + sin(normP.x * 4.6 - time * 2.4) * (0.032 * energy) + cos(normP.x * 7.2 + time * 1.7) * (0.009 * energy);
-            float yWhite  =  0.000 + cos(normP.x * 5.8 + time * 2.0) * (0.026 * energy) + sin(normP.x * 8.4 - time * 1.9) * (0.008 * energy);
-            float yCyan   =  0.048 + sin(normP.x * 5.2 - time * 2.7 + 1.4) * (0.034 * energy) + cos(normP.x * 7.8 + time * 2.1) * (0.009 * energy);
-            float yCobalt =  0.096 + cos(normP.x * 4.2 + time * 2.1 + 2.6) * (0.028 * energy) + sin(normP.x * 6.6 - time * 1.6) * (0.008 * energy);
+            float yCyan    = -0.055 + sin(normP.x * 3.8 - time * 2.2) * (0.048 * energy) + cos(normP.x * 6.2 + time * 1.5) * (0.014 * energy);
+            float yViolet  = -0.012 + cos(normP.x * 4.4 + time * 1.9 + 1.1) * (0.042 * energy) + sin(normP.x * 6.8 - time * 1.7) * (0.012 * energy);
+            float yMagenta =  0.032 + sin(normP.x * 4.2 - time * 2.5 + 2.3) * (0.046 * energy) + cos(normP.x * 6.5 + time * 1.8) * (0.013 * energy);
+            float yAmber   =  0.076 + cos(normP.x * 3.6 + time * 2.0 + 3.6) * (0.040 * energy) + sin(normP.x * 5.9 - time * 1.4) * (0.012 * energy);
+            float yWhite   =  0.004 + sin(normP.x * 3.2 - time * 2.1 + 0.7) * (0.028 * energy);
 
-            float gAmber  = exp(-abs(dyFlare - yAmber)  / 0.036) * xEnv;
-            float gWhite  = exp(-abs(dyFlare - yWhite)  / 0.026) * xEnv;
-            float gWhiteCore = exp(-abs(dyFlare - yWhite) / 0.012) * xEnv;
-            float gCyan   = exp(-abs(dyFlare - yCyan)   / 0.038) * xEnv;
-            float gCobalt = exp(-abs(dyFlare - yCobalt) / 0.042) * xEnv;
+            float gCyan    = exp(-abs(dyFlare - yCyan)    / 0.058) * xEnv;
+            float gViolet  = exp(-abs(dyFlare - yViolet)  / 0.056) * xEnv;
+            float gMagenta = exp(-abs(dyFlare - yMagenta) / 0.054) * xEnv;
+            float gAmber   = exp(-abs(dyFlare - yAmber)   / 0.056) * xEnv;
+            float gWhite   = exp(-abs(dyFlare - yWhite)   / 0.032) * xEnv;
+            float gWhiteCore = exp(-abs(dyFlare - yWhite) / 0.014) * xEnv;
 
-            float shimmer = 0.74 + 0.26 * sin(normP.x * 4.0 - time * 2.7 + activeEnergy * 2.5);
-            float3 prismWaves = (float3(1.00, 0.58, 0.18) * gAmber  * 0.44) +
-                                (float3(1.00, 0.99, 0.97) * (gWhite * 0.46 + gWhiteCore * 0.34)) +
-                                (float3(0.24, 0.86, 1.00) * gCyan   * 0.46) +
-                                (float3(0.20, 0.46, 1.00) * gCobalt * 0.36);
-            prismWaves = mix(prismWaves, prismWaves * (0.76 + liveAccent * 0.52), 0.28 * ambStr);
+            float shimmer = 0.78 + 0.22 * sin(normP.x * 3.4 - time * 2.4 + activeEnergy * 2.2);
+            float3 prismWaves = (float3(0.16, 0.88, 1.00) * gCyan    * 0.56) +
+                                (float3(0.56, 0.34, 1.00) * gViolet  * 0.52) +
+                                (float3(1.00, 0.30, 0.72) * gMagenta * 0.48) +
+                                (float3(1.00, 0.58, 0.24) * gAmber   * 0.44) +
+                                (float3(1.00, 0.99, 0.98) * (gWhite * 0.34 + gWhiteCore * 0.38));
 
-            float prismDispGain = 0.28 + 0.72 * clamp(dispScale, 0.0, 2.2);
-            glassBody += prismWaves * flareVis * shimmer * (0.85 + 0.50 * audioRefrEnergy) * prismDispGain;
+            float prismDispGain = 0.36 + 0.64 * clamp(dispScale, 0.0, 2.2);
+            glassBody += prismWaves * flareVis * shimmer * (0.85 + 0.55 * audioRefrEnergy) * prismDispGain;
 
             // Keep lower glass crystal-clear under the Siri AI dome (no wavy meniscus or filament strings)
             float waveLum = 0.0;
@@ -746,20 +747,25 @@ object LiquidGlassShader {
             float innerDepthBoost = dynFresnelRim.y * (0.28 + 0.72 * bottomRimMask);
             float rimGain = rimStroke * (topRimWeight + 0.82 * bottomRimMask + sideRimMask * (0.22 + 0.35 * glassClarity) + bevelTravelGlint) +
                             (outerFresnelBoost * 0.72 + innerDepthBoost * 0.46) * clamp(0.45 + 0.55 * specGain, 0.45, 1.45);
-            float3 chromaticRimEdge = float3(1.0);
+            float rimAngle = atan(normP.y, normP.x);
+            float siriRimPhase = rimAngle - time * (1.25 + activeEnergy * 1.45 + morphGlow * 1.8);
+            float3 siriSpectralRim = 0.55 + 0.45 * cos(siriRimPhase + float3(0.0, 2.094, 4.188));
+            float3 chromaticRimEdge = mix(float3(1.0), siriSpectralRim, 0.38 + 0.46 * activeEnergy + 0.24 * morphGlow);
             float3 rippleCaustic = float3(0.92, 0.96, 1.0) * (rippleGlint * 0.30);
 
+            float3 siriInnerHalo = siriSpectralRim * exp(-max(-dist, 0.0) / (9.0 + activeEnergy * 12.0)) *
+                (0.14 + 0.36 * activeEnergy + 0.22 * morphGlow + 0.14 * dropletWeight);
             float3 litBody = mix(glassBody, glassBody * (0.94 + envDome * 0.18), clamp(envGain * 0.30 * glassClarity, 0.0, 0.35));
-            float3 finalColor = litBody + cubemapGlass + cubemapMetal + specularLight + rimTint * chromaticRimEdge * rimGain * 0.84 + rippleCaustic + float3(oledDither(fragCoord));
+            float3 finalColor = litBody + siriInnerHalo + cubemapGlass + cubemapMetal + specularLight + rimTint * chromaticRimEdge * rimGain * 0.90 + rippleCaustic + float3(oledDither(fragCoord));
             finalColor = clamp(finalColor, 0.0, 1.0);
 
             // Live transparent lower crystal glass lens when no captured backdrop is bound
-            float prismLum = clamp((gAmber + gWhite + gCyan + gCobalt) * flareVis, 0.0, 1.0);
+            float prismLum = clamp((gAmber + gWhite + gCyan + gViolet + gMagenta) * flareVis, 0.0, 1.0);
             float cubemapLum = clamp((schlickFresnel * 0.55 * envGain * glassClarity) + (specKey + specRim) * 0.40 * specGain * bevelCrystalMask, 0.0, 0.85);
             float bodyAlpha = 1.0;
             if (hasBackdrop < 0.5) {
                 float liveSeeThrough = smoothstep(0.18, 0.52, normP.y) * (1.0 - expandedWeight * 0.22);
-                float featureVisibility = clamp(prismLum * 0.95 + waveLum * 0.90 + particleLum * 0.92 + rimGain * 0.95 + cubemapLum * 0.82 + rippleGlint * 0.32 + 0.16, 0.16, 1.0);
+                float featureVisibility = clamp(prismLum * 0.95 + waveLum * 0.90 + particleLum * 0.92 + rimGain * 0.95 + cubemapLum * 0.82 + rippleGlint * 0.32 + 0.22, 0.22, 1.0);
                 bodyAlpha = mix(1.0, featureVisibility, liveSeeThrough);
             }
 
@@ -1276,58 +1282,131 @@ object LiquidGlassShader {
             return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
         }
 
+        float3 siriAuroraPalette(float angle) {
+            // Signature Apple Intelligence / Siri AI palette: Electric Cyan -> Sapphire -> Violet -> Magenta -> Warm Coral-Amber
+            float p = 0.5 + 0.5 * cos(angle);
+            float3 c0 = float3(0.14, 0.86, 1.00);
+            float3 c1 = float3(0.55, 0.32, 1.00);
+            float3 c2 = float3(1.00, 0.29, 0.70);
+            float3 c3 = float3(1.00, 0.62, 0.24);
+            float3 ab = mix(c0, c1, smoothstep(0.0, 0.36, p));
+            float3 bc = mix(ab, c2, smoothstep(0.30, 0.68, p));
+            return mix(bc, c3, smoothstep(0.64, 1.0, p));
+        }
+
         half4 main(float2 fragCoord) {
             float2 p = fragCoord - cardCenter;
-            float d = sdRoundedBoxFast(p, cardHalfSize, cornerRadius);
+            float r = min(cornerRadius, min(cardHalfSize.x, cardHalfSize.y));
+            float d = sdRoundedBoxFast(p, cardHalfSize, r);
 
-            // Soft exterior drop shadow around the floating glass pill
-            if (d > 0.0) {
-                float shadow = exp(-d * 0.14) * 0.28;
-                return half4(half3(0.02, 0.03, 0.05) * half(shadow), half(shadow));
+            float2 normP = p / max(cardHalfSize, float2(1.0));
+            float activeEnergy = clamp(max(voiceEnergy, audioLevel * 1.15), 0.0, 1.0);
+            float morphGlow = clamp(morphEnergy, 0.0, 1.0);
+            float dropletWeight = 1.0 - smoothstep(0.05, 0.45, stageProgress);
+            float askWeight = smoothstep(0.08, 0.46, stageProgress) * (1.0 - smoothstep(0.55, 0.92, stageProgress));
+            float expWeight = smoothstep(0.55, 0.94, stageProgress);
+
+            float angle = atan(normP.y, normP.x);
+            float swirl = angle - time * (1.15 + activeEnergy * 1.6 + morphGlow * 1.8);
+            float3 siriRimCol = siriAuroraPalette(swirl);
+            float3 siriRimCol2 = siriAuroraPalette(swirl + 2.15);
+            float3 rimAurora = mix(siriRimCol, siriRimCol2, 0.5 + 0.5 * sin(swirl * 2.0 + time * 0.9));
+
+            // Volumetric Siri AI iridescent glow pool + soft obsidian drop shadow outside the glass pill
+            if (d > 1.0) {
+                float auraWidth = 10.0 + activeEnergy * 14.0 + morphGlow * 9.0 + dropletWeight * 4.0;
+                float siriHalo = exp(-d / auraWidth) * (0.30 + 0.34 * activeEnergy + 0.22 * morphGlow + 0.14 * dropletWeight);
+                float shadow = exp(-d * 0.075) * mix(0.28, 0.42, clamp(stageProgress, 0.0, 1.0));
+                float outAlpha = clamp(shadow + siriHalo * 0.72, 0.0, 0.86);
+                float3 outRgb = min(rimAurora * siriHalo * 0.85, float3(outAlpha));
+                return half4(half3(outRgb), half(outAlpha));
             }
 
-            float insideDepth = -d;
+            float insideDepth = max(-d, 0.0);
             float minAxis = max(min(cardHalfSize.x, cardHalfSize.y), 12.0);
-            float rimWidth = clamp(minAxis * 0.36, 12.0, 34.0);
+            float rimWidth = clamp(minAxis * 0.48, 16.0, 42.0);
             float edgeRatio = clamp(1.0 - insideDepth / rimWidth, 0.0, 1.0);
-            float2 safeNorm = (length(p) > 0.001) ? normalize(p / max(cardHalfSize, float2(1.0))) : float2(0.0, -1.0);
+            float2 safeNorm = (length(p) > 0.001) ? normalize(normP) : float2(0.0, -1.0);
 
             float refrScale = clamp(refractionIntensity, 0.0, 2.0) * (0.45 + 0.55 * clamp(refractionIndex - 1.0, 0.1, 1.2));
-            float2 shift = safeNorm * (edgeRatio * edgeRatio * 14.0 * refrScale) + envTilt * (8.0 * clamp(parallaxDepth, 0.0, 1.5));
+            float2 shift = -safeNorm * (edgeRatio * edgeRatio * 18.0 * refrScale) +
+                envTilt * (10.0 * clamp(parallaxDepth, 0.0, 1.5));
 
             float3 bg;
             if (hasBackdrop > 0.5) {
-                float2 baseCoord = clamp(fragCoord + shift, float2(0.5), max(resolution - float2(0.5), float2(1.0)));
-                float split = clamp(dispersionIntensity, 0.0, 2.0) * edgeRatio * 2.2;
-                float2 cR = clamp(baseCoord - safeNorm * split, float2(0.5), max(resolution - float2(0.5), float2(1.0)));
-                float2 cB = clamp(baseCoord + safeNorm * split, float2(0.5), max(resolution - float2(0.5), float2(1.0)));
-                float rCh = float(backdrop.eval(cR).r);
-                float gCh = float(backdrop.eval(baseCoord).g);
-                float bCh = float(backdrop.eval(cB).b);
-                bg = float3(rCh, gCh, bCh);
+                float2 resMax = max(resolution - float2(0.5), float2(1.0));
+                float2 baseCoord = clamp(fragCoord + shift, float2(0.5), resMax);
+                float split = clamp(dispersionIntensity, 0.0, 2.0) * (edgeRatio * 2.8 + activeEnergy * 0.7);
+                float2 cR = clamp(baseCoord - safeNorm * split, float2(0.5), resMax);
+                float2 cB = clamp(baseCoord + safeNorm * split, float2(0.5), resMax);
+                bg = float3(
+                    float(backdrop.eval(cR).r),
+                    float(backdrop.eval(baseCoord).g),
+                    float(backdrop.eval(cB).b)
+                );
             } else {
-                float gradY = clamp((p.y / max(cardHalfSize.y, 1.0)) * 0.5 + 0.5, 0.0, 1.0);
-                bg = mix(float3(0.09, 0.11, 0.16), float3(0.04, 0.05, 0.09), gradY);
+                float gradY = clamp(normP.y * 0.5 + 0.5, 0.0, 1.0);
+                bg = mix(float3(0.03, 0.035, 0.06), float3(0.015, 0.018, 0.032), gradY);
             }
 
-            // Translucent smoked Liquid Glass veil (darker & cleaner in compact/expanded stages)
+            // Deep obsidian upper glass dome melting smoothly into luminous translucent lower crystal
+            float dropletDark = (1.0 - smoothstep(-0.28, 0.42, normP.y)) * 0.94;
+            float askDark = (1.0 - smoothstep(-0.12, 0.80, normP.y)) * 0.88;
+            float expDark = (1.0 - smoothstep(0.32, 0.96, normP.y)) * 0.93;
+            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.95);
             float frost = clamp(frostBlurIntensity, 0.0, 1.0);
-            float3 glassTint = mix(float3(0.08, 0.10, 0.15), ambientPrimary * 0.22 + float3(0.06, 0.07, 0.10), clamp(ambientStrength, 0.0, 1.0) * 0.45);
-            float3 col = mix(bg, glassTint, 0.34 + frost * 0.24);
+            float3 obsidian = float3(0.012, 0.014, 0.024);
+            float3 col = mix(bg, obsidian, clamp(darkMask * 0.86 + frost * 0.16, 0.0, 0.95));
 
-            // Clean top studio specular reflection & crisp silver-white Fresnel meniscus rim
-            float topHighlight = smoothstep(0.15, -0.95, p.y / max(cardHalfSize.y, 1.0)) * exp(-insideDepth * 0.09);
-            float rimLine = exp(-abs(insideDepth - 1.35) * 1.15);
-            float innerGlow = exp(-insideDepth * 0.22) * (0.20 + 0.35 * clamp(voiceEnergy + audioLevel * 0.5, 0.0, 1.0));
+            // Flowing Siri AI multi-ribbon iridescent aurora inside the dome (zero loops, ultra smooth)
+            float waveEnergy = clamp(0.58 + activeEnergy * 0.92 + morphGlow * 0.65, 0.58, 1.75);
+            float waveZone = smoothstep(-0.74, -0.06, normP.y) * (1.0 - smoothstep(0.24, 0.84, normP.y));
+            float arcY = -0.05 + 0.16 * (normP.x * normP.x) + (askWeight * 0.12 - expWeight * 0.24);
+            float dy = normP.y - arcY;
+            float xEnv = smoothstep(0.99, 0.14, abs(normP.x)) * waveZone;
+
+            float wCyan    = exp(-abs(dy - (-0.065 + sin(normP.x * 3.6 - time * 2.1) * 0.052 * waveEnergy)) / 0.095) * xEnv;
+            float wViolet  = exp(-abs(dy - (-0.010 + cos(normP.x * 4.2 + time * 1.8 + 1.2) * 0.048 * waveEnergy)) / 0.092) * xEnv;
+            float wMagenta = exp(-abs(dy - ( 0.042 + sin(normP.x * 4.0 - time * 2.4 + 2.4) * 0.050 * waveEnergy)) / 0.088) * xEnv;
+            float wAmber   = exp(-abs(dy - ( 0.090 + cos(normP.x * 3.5 + time * 1.9 + 3.8) * 0.044 * waveEnergy)) / 0.086) * xEnv;
+            float wCore    = exp(-abs(dy - ( 0.005 + sin(normP.x * 3.1 - time * 2.0 + 0.6) * 0.032 * waveEnergy)) / 0.026) * xEnv;
+
+            float auroraVis = clamp(dropletWeight * 0.96 + askWeight * (0.48 + activeEnergy * 0.44) + expWeight * (0.24 + activeEnergy * 0.48) + morphGlow * 0.45, 0.0, 1.0);
+            float3 auroraCol = (float3(0.16, 0.88, 1.00) * wCyan    * 0.56) +
+                               (float3(0.56, 0.32, 1.00) * wViolet  * 0.54) +
+                               (float3(1.00, 0.28, 0.72) * wMagenta * 0.50) +
+                               (float3(1.00, 0.60, 0.24) * wAmber   * 0.44) +
+                               (float3(1.00, 0.99, 0.98) * wCore    * 0.42);
+            col += auroraCol * auroraVis * (0.85 + 0.45 * activeEnergy);
+
+            // Inner iridescent bleed glowing inward from the Siri AI rim
+            float innerBleed = exp(-insideDepth / (11.0 + activeEnergy * 11.0));
+            col += rimAurora * innerBleed * (0.26 + 0.42 * activeEnergy + 0.22 * morphGlow + 0.14 * dropletWeight);
+
+            // Crisp glowing Siri AI chromatic meniscus stroke + studio top specular gloss
+            float rimLine = exp(-abs(insideDepth - 1.55) / (1.35 + activeEnergy * 0.55));
+            float rimCore = exp(-abs(insideDepth - 1.15) / 0.62);
+            float topHighlight = smoothstep(0.05, -0.92, normP.y) * exp(-insideDepth * 0.085);
             float specMul = clamp(specularIntensity, 0.0, 2.0);
+            col += mix(float3(0.95, 0.97, 1.0), rimAurora, 0.58 + 0.32 * activeEnergy) * (rimLine * 0.86 * specMul);
+            col += float3(1.0, 0.99, 1.0) * (rimCore * 0.36 * specMul);
+            col += float3(0.96, 0.98, 1.0) * (topHighlight * 0.24 * specMul);
+            col = clamp(col, 0.0, 1.0);
 
-            col += float3(0.95, 0.97, 1.0) * (rimLine * 0.42 * specMul);
-            col += float3(0.92, 0.96, 1.0) * (topHighlight * 0.20 * specMul);
-            col += mix(float3(0.86, 0.92, 1.0), ambientAccent, 0.22) * (innerGlow * 0.16);
-
-            float aa = clamp(-d / 1.5, 0.0, 1.0);
-            float alpha = (0.74 + 0.16 * edgeRatio + 0.06 * stageProgress) * aa;
-            return half4(half3(clamp(col, 0.0, 1.0)) * half(alpha), half(alpha));
+            float bodyAlpha = clamp(0.84 + 0.14 * edgeRatio + 0.08 * auroraVis, 0.82, 1.0);
+            float edgeAa = 1.0 - smoothstep(-1.0, 1.0, d);
+            if (d > -1.0) {
+                float extDist = max(d, 0.0);
+                float auraWidth = 10.0 + activeEnergy * 14.0 + morphGlow * 9.0 + dropletWeight * 4.0;
+                float siriHalo = exp(-extDist / auraWidth) * (0.30 + 0.34 * activeEnergy + 0.22 * morphGlow + 0.14 * dropletWeight);
+                float shadow = exp(-extDist * 0.075) * mix(0.28, 0.42, clamp(stageProgress, 0.0, 1.0));
+                float extAlpha = clamp(shadow + siriHalo * 0.72, 0.0, 0.86);
+                float3 extRgb = min(rimAurora * siriHalo * 0.85, float3(extAlpha));
+                float3 blendedRgb = mix(extRgb, col * bodyAlpha, edgeAa);
+                float blendedAlpha = mix(extAlpha, bodyAlpha, edgeAa);
+                return half4(half3(clamp(blendedRgb, 0.0, blendedAlpha)), half(blendedAlpha));
+            }
+            return half4(half3(col * bodyAlpha), half(bodyAlpha));
         }
     """
 

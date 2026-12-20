@@ -184,4 +184,24 @@ class GeminiIntelligenceBridgeTest {
         assertTrue(snap.isLivePaused)
         assertEquals(VoiceSessionState.IDLE, snap.voiceState)
     }
+
+    @Test
+    fun capturesShortFastAnswersImmediatelyAndFiltersActionChrome() {
+        val snap = GeminiIntelligenceAnalyzer.analyzeGeminiNodes(
+            packageName = GeminiIntelligenceAnalyzer.GOOGLE_APP_PACKAGE,
+            windowClassName = "com.google.android.apps.search.assistant.surfaces.voice.robin.RobinSheet",
+            windowTitle = "Gemini",
+            isOverlaySheet = true,
+            nodes = listOf(
+                RawNodeText(text = "Ask Gemini", isEditable = true, className = "android.widget.EditText"),
+                RawNodeText(text = "Stop", isClickable = false),
+                RawNodeText(text = "Retry", isClickable = false),
+                RawNodeText(text = "72°F"),
+                RawNodeText(text = "•••")
+            )
+        )
+
+        assertTrue(snap.isGeminiActive)
+        assertEquals("72°F", snap.latestResponseText)
+    }
 }

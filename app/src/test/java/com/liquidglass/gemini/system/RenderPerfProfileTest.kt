@@ -105,6 +105,7 @@ class RenderPerfProfileTest {
         assertTrue(src.contains("uniform float2 cardHalfSize;"))
         assertTrue(src.contains("uniform float cornerRadius;"))
         assertTrue(src.contains("half4 main(float2 fragCoord)"))
+        assertTrue(src.contains("siriAuroraPalette"))
         assertFalse("Lightweight shader must not contain heavy for-loops", src.contains("for ("))
     }
 }
