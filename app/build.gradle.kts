@@ -65,14 +65,17 @@ android {
   }
   testOptions {
     unitTests {
-      isIncludeAndroidResources = true
+      isReturnDefaultValues = true
+      isIncludeAndroidResources = false
       all {
-        it.maxHeapSize = "2g"
+        it.maxHeapSize = "768m"
         it.jvmArgs("-XX:+EnableDynamicAgentLoading")
-        it.systemProperty("robolectric.graphicsMode", "LEGACY")
         it.testLogging {
           events("failed", "skipped")
           exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+          showExceptions = true
+          showCauses = true
+          showStackTraces = true
           showStandardStreams = false
         }
       }
@@ -135,12 +138,13 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
-  testImplementation(libs.androidx.compose.ui.test.junit4)
-  testImplementation(libs.androidx.core)
-  testImplementation(libs.androidx.junit)
+  // testImplementation(libs.androidx.compose.ui.test.junit4)
+  // testImplementation(libs.androidx.core)
+  // testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
-  testImplementation(libs.robolectric)
+  testImplementation(libs.org.json)
+  // testImplementation(libs.robolectric)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)

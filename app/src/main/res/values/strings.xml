@@ -147,7 +147,7 @@
     <string name="half_sheet_stage_label">Half</string>
     <string name="full_page_stage_label">Full</string>
     <string name="full_page_ask_placeholder">Ask Gemini</string>
-    <string name="full_page_ask_intelligence_placeholder">Ask Siri</string>
+    <string name="full_page_ask_intelligence_placeholder">Ask Gemini</string>
     <string name="full_page_action_capture">Capture Screen</string>
     <string name="full_page_action_new_chat">New Chat</string>
     <string name="full_page_action_recipe">Find Recipe</string>
@@ -178,7 +178,7 @@
     <string name="visual_only_badge">Visual Only</string>
     <string name="only_on_gemini_activation_title">Show Only on Gemini Activation</string>
     <string name="only_on_gemini_activation_subtitle">Auto-appears when you activate Google Gemini Intelligence; stays hidden otherwise</string>
-    <string name="gemini_intelligence_overlay_desc">Restyles Google Gemini Intelligence with Liquid Glass while keeping Google\'s native assistant engine completely untouched. Never opens the Google app.</string>
+    <string name="gemini_intelligence_overlay_desc">Overlays live Google Gemini Intelligence using Google\'s native engine underneath while completely replacing Google\'s UI, GUI, and animations with Liquid Glass.</string>
     <string name="button_assist_settings">Assist Trigger</string>
     <string name="button_preview_overlay">Preview Glass</string>
 </resources>

@@ -121,6 +121,8 @@ class GeminiIntelligenceBridgeTest {
             detectedLowerTopPx = detectedTop
         )
         assertTrue(geom.sideStripWidthPx >= 84f)
+        assertTrue(geom.topStripHeightPx >= 60f)
+        assertTrue(geom.topFeatherPx >= 40f)
         assertTrue(geom.lowerMaskTopPx <= 1680f)
         assertTrue(geom.lowerMaskTopPx >= screenH * 0.42f)
 
@@ -132,5 +134,54 @@ class GeminiIntelligenceBridgeTest {
             detectedLowerTopPx = 200
         )
         assertEquals(screenH * 0.42f, clampedGeom.lowerMaskTopPx, 0.5f)
+    }
+
+    @Test
+    fun detectsFullScreenGoogleGeminiLiveSessionAndFiltersLiveChrome() {
+        val snap = GeminiIntelligenceAnalyzer.analyzeGeminiNodes(
+            packageName = GeminiIntelligenceAnalyzer.GOOGLE_APP_PACKAGE,
+            windowClassName = "com.google.android.apps.search.assistant.surfaces.voice.robin.live.LiveActivity",
+            windowTitle = "Gemini Live",
+            isOverlaySheet = false,
+            nodes = listOf(
+                RawNodeText(text = "Live", isClickable = false),
+                RawNodeText(text = "Share screen with Live", isClickable = true),
+                RawNodeText(text = "", contentDescription = "Hold", isClickable = true),
+                RawNodeText(text = "", contentDescription = "End Live", isClickable = true),
+                RawNodeText(text = "Sure, I can walk you through that step by step right now.")
+            )
+        )
+
+        assertTrue(snap.isGeminiActive)
+        assertTrue(snap.isGeminiLiveSession)
+        assertFalse(snap.isOverlaySheet)
+        assertFalse(snap.isLivePaused)
+        assertTrue(snap.hasPauseLiveButton)
+        assertTrue(snap.hasEndLiveButton)
+        assertEquals(VoiceSessionState.LISTENING, snap.voiceState)
+        assertEquals(
+            "Sure, I can walk you through that step by step right now.",
+            snap.latestResponseText
+        )
+    }
+
+    @Test
+    fun detectsPausedGoogleGeminiLiveSession() {
+        val snap = GeminiIntelligenceAnalyzer.analyzeGeminiNodes(
+            packageName = GeminiIntelligenceAnalyzer.GOOGLE_APP_PACKAGE,
+            windowClassName = "com.google.android.apps.search.assistant.surfaces.voice.robin.live.LiveActivity",
+            windowTitle = "Gemini Live",
+            isOverlaySheet = false,
+            nodes = listOf(
+                RawNodeText(text = "On hold"),
+                RawNodeText(text = "", contentDescription = "Resume Live", isClickable = true),
+                RawNodeText(text = "", contentDescription = "End", isClickable = true)
+            )
+        )
+
+        assertTrue(snap.isGeminiActive)
+        assertTrue(snap.isGeminiLiveSession)
+        assertTrue(snap.isLivePaused)
+        assertEquals(VoiceSessionState.IDLE, snap.voiceState)
     }
 }

@@ -291,6 +291,7 @@ data class OverlayUiState(
     val isVoicePlaceholderMode: Boolean = false,
     val onlyShowOnGeminiActivation: Boolean = true,
     val isGeminiIntelligenceActive: Boolean = false,
+    val isGeminiLiveSession: Boolean = false,
     val isOverlaySummoned: Boolean = false
 )
 
@@ -559,7 +560,12 @@ object OverlayRuntimeBus {
     }
 
     fun setGeminiIntelligenceActive(active: Boolean) {
-        _state.update { it.copy(isGeminiIntelligenceActive = active) }
+        _state.update {
+            it.copy(
+                isGeminiIntelligenceActive = active,
+                isGeminiLiveSession = if (active) it.isGeminiLiveSession else false
+            )
+        }
     }
 
     fun summonOverlay(
@@ -582,6 +588,7 @@ object OverlayRuntimeBus {
                 isInputFocused = false,
                 isOverlaySummoned = false,
                 isGeminiIntelligenceActive = false,
+                isGeminiLiveSession = false,
                 backdropBitmap = null
             )
         }

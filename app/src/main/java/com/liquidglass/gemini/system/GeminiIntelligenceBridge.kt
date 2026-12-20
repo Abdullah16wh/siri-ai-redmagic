@@ -9,14 +9,16 @@ import androidx.compose.runtime.Immutable
 import com.liquidglass.gemini.model.VoiceSessionState
 
 /**
- * Live state snapshot extracted from an active Google Gemini Intelligence window
- * (`com.google.android.apps.bard` or the `com.google.android.googlequicksearchbox`
- * Gemini/Robin/Assistant overlay).
+ * Live state snapshot extracted from an active Google Gemini Intelligence or Google Gemini Live
+ * window (`com.google.android.apps.bard` or the `com.google.android.googlequicksearchbox`
+ * Gemini/Robin/Assistant/Live surface).
  */
 @Immutable
 data class GeminiIntelligenceSnapshot(
     val isGeminiActive: Boolean = false,
     val isOverlaySheet: Boolean = false,
+    val isGeminiLiveSession: Boolean = false,
+    val isLivePaused: Boolean = false,
     val sourcePackage: String = "",
     val windowClassName: String = "",
     val voiceState: VoiceSessionState = VoiceSessionState.IDLE,
@@ -24,14 +26,18 @@ data class GeminiIntelligenceSnapshot(
     val latestResponseText: String = "",
     val hasEditableInput: Boolean = false,
     val hasMicButton: Boolean = false,
+    val hasGoLiveButton: Boolean = false,
+    val hasPauseLiveButton: Boolean = false,
+    val hasEndLiveButton: Boolean = false,
+    val hasAskScreenButton: Boolean = false,
     val lowerSheetTopPx: Int = -1,
     val screenHeightPx: Int = 0
 )
 
 /**
- * Pure Kotlin classifier & text-filtering logic for detecting Google Gemini Intelligence
- * activation and extracting live prompts/responses from Accessibility node trees.
- * Kept pure so Robolectric / JVM unit tests can verify every edge case deterministically.
+ * Pure Kotlin classifier & text-filtering logic for detecting Google Gemini Intelligence and
+ * Google Gemini Live activation, extracting live prompts/responses from Accessibility node trees,
+ * and computing exact mask bounds to replace Google's native UI and animations with Liquid Glass.
  */
 object GeminiIntelligenceAnalyzer {
 
@@ -44,10 +50,15 @@ object GeminiIntelligenceAnalyzer {
         "assistant",
         "assist",
         "voiceplate",
+        "voicemode",
         "nga",
         "opa",
         "tng.assistant",
-        "bard"
+        "bard",
+        "live",
+        "bisto",
+        "morris",
+        "immersive"
     )
 
     private val GEMINI_UI_TEXT_MARKERS = listOf(
@@ -55,13 +66,51 @@ object GeminiIntelligenceAnalyzer {
         "gemini live",
         "talk live",
         "go live",
+        "end live",
         "hey google",
         "ask about screen",
         "ask about this screen",
         "ask about this video",
         "ask about this pdf",
         "share screen with live",
-        "gemini can make mistakes"
+        "gemini can make mistakes",
+        "live session active",
+        "gemini live is listening"
+    )
+
+    private val LIVE_SESSION_CLASS_MARKERS = listOf(
+        "geminilive",
+        "robinlive",
+        "liveactivity",
+        "liveoverlay",
+        "voicemode",
+        "immersivevoice",
+        "liveconversation"
+    )
+
+    private val LIVE_SESSION_SIGNAL_MARKERS = listOf(
+        "end live",
+        "end conversation",
+        "pause live",
+        "resume live",
+        "hold live",
+        "live session active",
+        "gemini live is listening",
+        "mute microphone",
+        "unmute microphone",
+        "share camera with live",
+        "turn on camera",
+        "turn off camera",
+        "stop sharing screen",
+        "on hold"
+    )
+
+    private val LIVE_PAUSED_MARKERS = listOf(
+        "on hold",
+        "paused",
+        "resume live",
+        "tap to resume",
+        "muted"
     )
 
     private val LISTENING_MARKERS = listOf(
@@ -71,7 +120,8 @@ object GeminiIntelligenceAnalyzer {
         "listening…",
         "stop listening",
         "gemini live is listening",
-        "live session active"
+        "live session active",
+        "go ahead, i'm listening"
     )
 
     private val THINKING_MARKERS = listOf(
@@ -87,7 +137,8 @@ object GeminiIntelligenceAnalyzer {
         "stop speaking",
         "pause response",
         "mute gemini",
-        "end live"
+        "speaking",
+        "interrupt"
     )
 
     private val BOILERPLATE_EXACT = setOf(
@@ -100,6 +151,19 @@ object GeminiIntelligenceAnalyzer {
         "talk live",
         "go live",
         "live",
+        "hold",
+        "on hold",
+        "pause",
+        "paused",
+        "resume",
+        "end",
+        "end live",
+        "end conversation",
+        "mute",
+        "unmute",
+        "captions",
+        "turn on captions",
+        "turn off captions",
         "send",
         "submit",
         "use microphone",
@@ -127,6 +191,7 @@ object GeminiIntelligenceAnalyzer {
         "ask about this screen",
         "ask about this video",
         "share screen with live",
+        "stop sharing screen",
         "thinking",
         "show thinking",
         "listening",
@@ -144,9 +209,11 @@ object GeminiIntelligenceAnalyzer {
         "double-check",
         "ask about ",
         "share screen",
+        "stop sharing",
         "open in ",
         "suggested ",
-        "try asking"
+        "try asking",
+        "tap to resume"
     )
 
     data class RawNodeText(
@@ -160,8 +227,8 @@ object GeminiIntelligenceAnalyzer {
 
     /**
      * Quick check on package/class/window title to decide if an event or window belongs
-     * to Google Gemini Intelligence (either the standalone Gemini app or the system Gemini
-     * overlay sheet hosted by Google App / Robin).
+     * to Google Gemini Intelligence or Google Gemini Live (either the standalone Gemini app
+     * or the system Gemini overlay hosted by Google App / Robin).
      */
     fun isGeminiWindowCandidate(
         packageName: String?,
@@ -179,7 +246,7 @@ object GeminiIntelligenceAnalyzer {
         if (GEMINI_CLASS_MARKERS.any { clsLower.contains(it) }) {
             return true
         }
-        if (titleLower.contains("gemini") || titleLower.contains("assistant")) {
+        if (titleLower.contains("gemini") || titleLower.contains("assistant") || titleLower.contains("live")) {
             return true
         }
         return visibleHints.any { hint ->
@@ -189,8 +256,8 @@ object GeminiIntelligenceAnalyzer {
     }
 
     /**
-     * Classifies the live Gemini Intelligence state and extracts the latest assistant
-     * response text from a flattened list of visible nodes collected from a Gemini window.
+     * Classifies the live Google Gemini Intelligence / Gemini Live state and extracts the latest
+     * assistant response text and available native engine controls from visible Accessibility nodes.
      */
     fun analyzeGeminiNodes(
         packageName: String,
@@ -219,22 +286,51 @@ object GeminiIntelligenceAnalyzer {
             return GeminiIntelligenceSnapshot(isGeminiActive = false)
         }
 
+        val lowerClass = windowClassName.lowercase()
         val lowerSignals = signalPool.map { it.lowercase() }
-        val isListening = lowerSignals.any { s -> LISTENING_MARKERS.any { s.contains(it) } }
-        val isThinking = lowerSignals.any { s -> THINKING_MARKERS.any { s.contains(it) } }
-        val isSpeaking = lowerSignals.any { s -> SPEAKING_MARKERS.any { s.contains(it) } }
-
-        val voiceState = when {
-            isSpeaking -> VoiceSessionState.SPEAKING
-            isListening -> VoiceSessionState.LISTENING
-            isThinking -> VoiceSessionState.THINKING
-            else -> VoiceSessionState.IDLE
-        }
 
         val hasEditable = nodes.any { it.isEditable || it.className.contains("EditText", ignoreCase = true) }
         val hasMic = nodes.any { n ->
             val d = (n.contentDescription + " " + n.text).lowercase()
             n.isClickable && (d.contains("mic") || d.contains("voice") || d.contains("talk live") || d.contains("go live"))
+        }
+        val hasGoLive = nodes.any { n ->
+            val d = (n.contentDescription + " " + n.text).lowercase().trim()
+            n.isClickable && (d == "live" || d.contains("go live") || d.contains("talk live") || d.contains("gemini live"))
+        }
+        val hasPauseLive = nodes.any { n ->
+            val d = (n.contentDescription + " " + n.text).lowercase().trim()
+            n.isClickable && (d == "hold" || d == "pause" || d == "resume" ||
+                d.contains("pause live") || d.contains("resume live") || d.contains("mute"))
+        }
+        val hasEndLive = nodes.any { n ->
+            val d = (n.contentDescription + " " + n.text).lowercase().trim()
+            n.isClickable && (d == "end" || d.contains("end live") || d.contains("end conversation"))
+        }
+        val hasAskScreen = nodes.any { n ->
+            val d = (n.contentDescription + " " + n.text).lowercase()
+            n.isClickable && (d.contains("ask about screen") || d.contains("ask about this screen") || d.contains("share screen"))
+        }
+
+        val isGeminiLiveSession =
+            LIVE_SESSION_CLASS_MARKERS.any { lowerClass.contains(it) } ||
+                lowerSignals.any { s -> LIVE_SESSION_SIGNAL_MARKERS.any { s.contains(it) } } ||
+                (hasEndLive && hasPauseLive && !hasEditable)
+
+        val isLivePaused = isGeminiLiveSession &&
+            lowerSignals.any { s -> LIVE_PAUSED_MARKERS.any { s == it || s.contains(it) } }
+
+        val isListening = lowerSignals.any { s -> LISTENING_MARKERS.any { s.contains(it) } }
+        val isThinking = lowerSignals.any { s -> THINKING_MARKERS.any { s.contains(it) } }
+        val isSpeaking = lowerSignals.any { s -> SPEAKING_MARKERS.any { s.contains(it) } }
+
+        val voiceState = when {
+            isLivePaused -> VoiceSessionState.IDLE
+            isSpeaking -> VoiceSessionState.SPEAKING
+            isListening -> VoiceSessionState.LISTENING
+            isThinking -> VoiceSessionState.THINKING
+            isGeminiLiveSession -> VoiceSessionState.LISTENING
+            else -> VoiceSessionState.IDLE
         }
 
         val normalizedPrompt = lastKnownPrompt.trim()
@@ -260,14 +356,20 @@ object GeminiIntelligenceAnalyzer {
 
         return GeminiIntelligenceSnapshot(
             isGeminiActive = true,
-            isOverlaySheet = isOverlaySheet,
+            isOverlaySheet = isOverlaySheet && !isGeminiLiveSession,
+            isGeminiLiveSession = isGeminiLiveSession,
+            isLivePaused = isLivePaused,
             sourcePackage = packageName,
             windowClassName = windowClassName,
             voiceState = voiceState,
             latestUserPrompt = editableText.ifBlank { normalizedPrompt },
             latestResponseText = responseText,
             hasEditableInput = hasEditable,
-            hasMicButton = hasMic
+            hasMicButton = hasMic,
+            hasGoLiveButton = hasGoLive,
+            hasPauseLiveButton = hasPauseLive,
+            hasEndLiveButton = hasEndLive,
+            hasAskScreenButton = hasAskScreen
         )
     }
 
@@ -311,10 +413,13 @@ object GeminiIntelligenceAnalyzer {
 }
 
 /**
- * Real-time Accessibility bridge between [com.liquidglass.gemini.service.LiquidGlassOverlayService]
- * and Google Gemini Intelligence. Inspects active Accessibility windows to detect Gemini activation,
- * mirrors Gemini's live listening/thinking/response output into Liquid Glass, and forwards typed
- * prompts or voice clicks straight into Gemini's native input bar.
+ * Real-time Accessibility engine bridge between [com.liquidglass.gemini.service.LiquidGlassOverlayService]
+ * and Google Gemini Intelligence / Google Gemini Live.
+ *
+ * Uses Google's native Gemini engine underneath (detecting activation, mirroring live voice state
+ * and streamed answers, and forwarding prompts / Live voice / Hold / End / Ask-about-screen taps
+ * directly into Google's real controls) while our Liquid Glass overlay replaces Google's UI and
+ * animations visually.
  */
 object GeminiIntelligenceBridge {
 
@@ -325,7 +430,7 @@ object GeminiIntelligenceBridge {
         if (event == null) return false
         val pkg = event.packageName?.toString()
         val cls = event.className?.toString()
-        val eventTexts = event.text?.mapNotNull { it?.toString() }.orEmpty()
+        val eventTexts = event.text.mapNotNull { it?.toString() }
         return GeminiIntelligenceAnalyzer.isGeminiWindowCandidate(
             packageName = pkg,
             className = cls,
@@ -335,9 +440,8 @@ object GeminiIntelligenceBridge {
     }
 
     /**
-     * Scans active Accessibility windows for a live Google Gemini Intelligence window
-     * (either the floating Robin/Gemini system overlay or the standalone Gemini app)
-     * and extracts its live state & latest response text.
+     * Scans active Accessibility windows for a live Google Gemini Intelligence or Google Gemini
+     * Live window and extracts its real-time state, live captions/answers, and mask bounds.
      */
     fun inspectActiveGemini(
         service: AccessibilityService,
@@ -439,8 +543,6 @@ object GeminiIntelligenceBridge {
     /**
      * Injects a typed prompt from our Liquid Glass Ask Bar directly into an open Google Gemini
      * Intelligence window's EditText and clicks its Send button via Accessibility actions.
-     *
-     * @return true if the prompt was injected into Gemini's input field.
      */
     fun forwardPromptToActiveGemini(
         service: AccessibilityService,
@@ -463,7 +565,6 @@ object GeminiIntelligenceBridge {
         val setOk = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (!setOk) return false
 
-        // Trigger the Send / Submit button inside Gemini immediately after setting text
         val sendNode = findFirstNode(root) { node ->
             if (!node.isVisibleToUser || !node.isClickable) return@findFirstNode false
             val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
@@ -476,7 +577,7 @@ object GeminiIntelligenceBridge {
     }
 
     /**
-     * Triggers Gemini Intelligence's native microphone / Live voice button if Gemini is already open.
+     * Triggers Google Gemini Intelligence's native microphone or Live voice button underneath.
      */
     fun triggerMicInActiveGemini(service: AccessibilityService): Boolean {
         val root = findGeminiRootNode(service) ?: return false
@@ -486,9 +587,74 @@ object GeminiIntelligenceBridge {
             val txt = node.text?.toString()?.lowercase().orEmpty()
             desc.contains("microphone") || desc.contains("use mic") ||
                 desc.contains("voice") || desc.contains("talk live") ||
-                desc.contains("go live") || txt.contains("live")
+                desc.contains("go live") || txt == "live"
         } ?: return false
         return micNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    /**
+     * Starts Google's native Gemini Live conversation inside an active Google Gemini overlay.
+     */
+    fun triggerGoLiveInActiveGemini(service: AccessibilityService): Boolean {
+        val root = findGeminiRootNode(service) ?: return false
+        val liveNode = findFirstNode(root) { node ->
+            if (!node.isVisibleToUser || !node.isClickable) return@findFirstNode false
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val txt = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            desc.contains("talk live") || desc.contains("go live") ||
+                desc.contains("gemini live") || desc == "live" || txt == "live"
+        } ?: return triggerMicInActiveGemini(service)
+        return liveNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    /**
+     * Toggles Hold / Pause / Resume / Mute inside an active Google Gemini Live session underneath.
+     */
+    fun toggleHoldOrMuteInActiveGemini(service: AccessibilityService): Boolean {
+        val root = findGeminiRootNode(service) ?: return false
+        val controlNode = findFirstNode(root) { node ->
+            if (!node.isVisibleToUser || !node.isClickable) return@findFirstNode false
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val txt = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            desc == "hold" || txt == "hold" ||
+                desc == "pause" || txt == "pause" ||
+                desc == "resume" || txt == "resume" ||
+                desc.contains("pause live") || desc.contains("resume live") ||
+                desc.contains("mute") || desc.contains("unmute")
+        } ?: return false
+        return controlNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    /**
+     * Ends an active Google Gemini Live session cleanly via Google's native End button underneath.
+     */
+    fun endLiveInActiveGemini(service: AccessibilityService): Boolean {
+        val root = findGeminiRootNode(service) ?: return false
+        val endNode = findFirstNode(root) { node ->
+            if (!node.isVisibleToUser || !node.isClickable) return@findFirstNode false
+            val desc = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val txt = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            desc == "end" || txt == "end" ||
+                desc.contains("end live") || desc.contains("end conversation") ||
+                desc.contains("close live") || desc == "stop"
+        } ?: return false
+        return endNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    /**
+     * Clicks Google Gemini's native "Ask about screen" / "Share screen with Live" action underneath.
+     */
+    fun triggerAskAboutScreenInActiveGemini(service: AccessibilityService): Boolean {
+        val root = findGeminiRootNode(service) ?: return false
+        val screenNode = findFirstNode(root) { node ->
+            if (!node.isVisibleToUser || !node.isClickable) return@findFirstNode false
+            val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+            val txt = node.text?.toString()?.lowercase().orEmpty()
+            desc.contains("ask about screen") || txt.contains("ask about screen") ||
+                desc.contains("ask about this screen") || txt.contains("ask about this screen") ||
+                desc.contains("share screen") || txt.contains("share screen")
+        } ?: return false
+        return screenNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
     private fun findGeminiRootNode(service: AccessibilityService): AccessibilityNodeInfo? {

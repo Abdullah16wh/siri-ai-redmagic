@@ -407,7 +407,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 demoOverlayState = state.demoOverlayState.copy(
                     engineMode = mode,
                     statusBadge = if (mode == AiEngineMode.GEMINI_INTELLIGENCE) {
-                        "Siri · Gemini Intelligence"
+                        "Gemini Intelligence"
                     } else {
                         "Gemini Glass · 144Hz"
                     }

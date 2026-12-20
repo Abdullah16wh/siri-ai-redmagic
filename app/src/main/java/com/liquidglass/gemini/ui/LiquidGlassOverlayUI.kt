@@ -814,7 +814,7 @@ private fun SearchOrAskBarContent(
                         if (query.isEmpty()) {
                             Text(
                                 text = when {
-                                    isLive && engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Siri · Gemini Intelligence…"
+                                    isLive && engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Gemini Intelligence Live…"
                                     isLive -> "Listening to Gemini…"
                                     engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Ask Gemini Intelligence"
                                     else -> "Search or Ask"

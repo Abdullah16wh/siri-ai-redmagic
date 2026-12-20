@@ -68,6 +68,7 @@ import com.liquidglass.gemini.system.VisualSemanticsAnalyzer
 import com.liquidglass.gemini.tools.GeminiWidgetActionHandler
 import com.liquidglass.gemini.ui.FullPageAssistantSheet
 import com.liquidglass.gemini.ui.GeminiEdgeMaskView
+import com.liquidglass.gemini.ui.GeminiMaskCoverageMode
 import com.liquidglass.gemini.ui.LiquidGlassOverlayUI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +113,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
     private var transcriptBuffer = StringBuilder()
     private val siriOverlayAnalyzer = AudioSpectrumAnalyzer()
     private var siriOverlayJob: Job? = null
+    private var geminiLiveSyncJob: Job? = null
     private val isCapturingScreenshot = AtomicBoolean(false)
     private val isCapturingPreGeminiSnapshot = AtomicBoolean(false)
     private val overlayRippleController = TouchRippleController()
@@ -121,6 +123,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
     private var lastPreGeminiCaptureMs: Long = 0L
     @Volatile
     private var isGeminiOverlaySheetActive: Boolean = false
+    @Volatile
+    private var isGeminiLiveSessionActive: Boolean = false
     @Volatile
     private var detectedGeminiLowerTopPx: Int = -1
     @Volatile
@@ -349,11 +353,15 @@ class LiquidGlassOverlayService : AccessibilityService() {
             geminiDismissRunnable?.let { mainHandler.removeCallbacks(it) }
             geminiDismissRunnable = null
             isGeminiOverlaySheetActive = snapshot.isOverlaySheet
+            isGeminiLiveSessionActive = snapshot.isGeminiLiveSession
             if (snapshot.lowerSheetTopPx > 0) {
                 detectedGeminiLowerTopPx = snapshot.lowerSheetTopPx
             }
 
             val justActivated = !current.isGeminiIntelligenceActive
+            if (justActivated || geminiLiveSyncJob?.isActive != true) {
+                startGeminiLiveSyncLoop()
+            }
 
             // Forward any prompt queued right before Gemini Intelligence opened
             val queued = pendingGeminiPrompt
@@ -378,18 +386,27 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 else -> current.mode
             }
 
-            val badge = when (snapshot.voiceState) {
-                VoiceSessionState.LISTENING -> "Gemini Listening"
-                VoiceSessionState.SPEAKING -> "Gemini Speaking"
-                VoiceSessionState.THINKING -> "Gemini Thinking…"
+            val badge = when {
+                snapshot.isGeminiLiveSession && snapshot.isLivePaused -> "Gemini Live · Paused"
+                snapshot.isGeminiLiveSession && snapshot.voiceState == VoiceSessionState.SPEAKING -> "Gemini Live · Speaking"
+                snapshot.isGeminiLiveSession -> "Gemini Live"
+                snapshot.voiceState == VoiceSessionState.LISTENING -> "Gemini Listening"
+                snapshot.voiceState == VoiceSessionState.SPEAKING -> "Gemini Speaking"
+                snapshot.voiceState == VoiceSessionState.THINKING -> "Gemini Thinking…"
                 else -> if (snapshot.isOverlaySheet) "Gemini Intelligence" else "Gemini"
             }
 
+            // Feed our clean pre-Gemini screen snapshot straight into the AGSL Liquid Glass
+            // refraction shader so the glass immediately refracts the real screen behind Google.
+            val cleanRefractionBackdrop = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
             OverlayRuntimeBus.update { state ->
                 state.copy(
                     isGeminiIntelligenceActive = true,
+                    isGeminiLiveSession = snapshot.isGeminiLiveSession,
+                    isMicMuted = if (geminiLiveClient.isActive()) state.isMicMuted else snapshot.isLivePaused,
                     isOverlaySummoned = true,
                     mode = targetMode,
+                    backdropBitmap = state.backdropBitmap ?: cleanRefractionBackdrop,
                     voiceState = if (geminiLiveClient.isActive()) state.voiceState else snapshot.voiceState,
                     lastUserPrompt = snapshot.latestUserPrompt.ifBlank { state.lastUserPrompt },
                     transcriptText = if (mirroredAnswer.isNotBlank()) mirroredAnswer else state.transcriptText,
@@ -397,18 +414,20 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 )
             }
 
-            // Sync liquid glass wave pulse with Gemini Intelligence's live listening/thinking/speaking state
+            // Keep Liquid Glass fluid wave animation alive while Google's live engine is listening,
+            // thinking, or speaking underneath.
             if (!geminiLiveClient.isActive()) {
-                val shouldPulse = justActivated ||
-                    snapshot.voiceState == VoiceSessionState.LISTENING ||
+                val isEngineActivelyVoicing = snapshot.voiceState == VoiceSessionState.LISTENING ||
                     snapshot.voiceState == VoiceSessionState.SPEAKING ||
-                    snapshot.voiceState == VoiceSessionState.THINKING
+                    snapshot.voiceState == VoiceSessionState.THINKING ||
+                    (snapshot.isGeminiLiveSession && !snapshot.isLivePaused)
+                val shouldPulse = justActivated || isEngineActivelyVoicing
                 if (shouldPulse && siriOverlayJob?.isActive != true) {
                     startSiriOverlayPulse(
                         badge = badge,
-                        durationMs = if (snapshot.voiceState == VoiceSessionState.IDLE) 3800L else 12000L
+                        durationMs = if (snapshot.isGeminiLiveSession) 20_000L else if (isEngineActivelyVoicing) 12_000L else 3_800L
                     )
-                } else if (snapshot.voiceState == VoiceSessionState.IDLE && hasNewAnswer && siriOverlayJob?.isActive == true) {
+                } else if (!isEngineActivelyVoicing && (hasNewAnswer || snapshot.isLivePaused) && siriOverlayJob?.isActive == true) {
                     stopSiriOverlayPulse(preserveBadge = badge)
                 }
             }
@@ -416,6 +435,22 @@ class LiquidGlassOverlayService : AccessibilityService() {
             syncWindowLayoutForCurrentState()
         } else if (current.isGeminiIntelligenceActive) {
             scheduleGeminiDismissCheck()
+        }
+    }
+
+    private fun startGeminiLiveSyncLoop() {
+        geminiLiveSyncJob?.cancel()
+        geminiLiveSyncJob = serviceScope.launch {
+            while (isActive && OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+                delay(360L)
+                val bus = OverlayRuntimeBus.state.value
+                if (!bus.isGeminiIntelligenceActive) break
+                val latest = GeminiIntelligenceBridge.inspectActiveGemini(
+                    service = this@LiquidGlassOverlayService,
+                    lastKnownPrompt = bus.lastUserPrompt
+                )
+                handleGeminiIntelligenceSnapshot(latest)
+            }
         }
     }
 
@@ -432,7 +467,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 return@Runnable
             }
             val bus = OverlayRuntimeBus.state.value
+            geminiLiveSyncJob?.cancel()
+            geminiLiveSyncJob = null
             isGeminiOverlaySheetActive = false
+            isGeminiLiveSessionActive = false
             detectedGeminiLowerTopPx = -1
             OverlayRuntimeBus.setGeminiIntelligenceActive(false)
             if (bus.onlyShowOnGeminiActivation && !bus.isInputFocused && !geminiLiveClient.isActive()) {
@@ -446,6 +484,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        geminiLiveSyncJob?.cancel()
+        geminiLiveSyncJob = null
         stopSiriOverlayPulse()
         geminiLiveClient.stopSession()
         if (::orbHapticEngine.isInitialized) {
@@ -455,6 +495,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        geminiLiveSyncJob?.cancel()
+        geminiLiveSyncJob = null
         stopSiriOverlayPulse()
         if (::orbHapticEngine.isInitialized) {
             orbHapticEngine.cancelAll()
@@ -561,10 +603,20 @@ class LiquidGlassOverlayService : AccessibilityService() {
                                 onToggleMute = {
                                     if (geminiLiveClient.isActive()) {
                                         geminiLiveClient.setMuted(!geminiLiveClient.isMuted())
+                                    } else if (OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+                                        GeminiIntelligenceBridge.toggleHoldOrMuteInActiveGemini(this@LiquidGlassOverlayService)
                                     }
                                 },
                                 onStopLiveVoice = {
-                                    geminiLiveClient.stopSession()
+                                    if (geminiLiveClient.isActive()) {
+                                        geminiLiveClient.stopSession()
+                                    } else if (OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+                                        val ended = GeminiIntelligenceBridge.endLiveInActiveGemini(this@LiquidGlassOverlayService)
+                                        if (!ended) {
+                                            performGlobalAction(GLOBAL_ACTION_BACK)
+                                        }
+                                        stopSiriOverlayPulse()
+                                    }
                                 },
                                 onCaptureScreen = { handleSwipeDownCapture() },
                                 onNewChat = {
@@ -839,14 +891,19 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
         geminiMaskView?.let { mask ->
             val shouldMaskGemini = state.isGeminiIntelligenceActive &&
-                isGeminiOverlaySheetActive &&
                 !state.isHostAppForeground &&
                 state.mode != OverlayMode.FULL_PAGE
             if (shouldMaskGemini) {
                 val activeBackdrop = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
+                val coverageMode = if (isGeminiLiveSessionActive || !isGeminiOverlaySheetActive) {
+                    GeminiMaskCoverageMode.FULL_SCREEN_REPLACEMENT
+                } else {
+                    GeminiMaskCoverageMode.PERIMETER_AND_LOWER_SHEET
+                }
                 mask.updateMaskState(
                     cleanBackdrop = activeBackdrop,
-                    lowerSheetTopPx = detectedGeminiLowerTopPx
+                    lowerSheetTopPx = detectedGeminiLowerTopPx,
+                    mode = coverageMode
                 )
                 if (mask.visibility != View.VISIBLE) {
                     mask.visibility = View.VISIBLE
@@ -1210,14 +1267,33 @@ class LiquidGlassOverlayService : AccessibilityService() {
             geminiLiveClient.stopSession()
             return
         }
-        if (siriOverlayJob?.isActive == true) {
-            stopSiriOverlayPulse()
-            return
-        }
         val engineMode = preferences.getEngineMode()
         val apiKey = preferences.getApiKey()
-        if (engineMode == AiEngineMode.GEMINI_INTELLIGENCE || apiKey.isBlank()) {
-            val triggeredInsideGemini = GeminiIntelligenceBridge.triggerMicInActiveGemini(this)
+        val currentState = OverlayRuntimeBus.state.value
+        if (currentState.isGeminiIntelligenceActive || engineMode == AiEngineMode.GEMINI_INTELLIGENCE || apiKey.isBlank()) {
+            if (currentState.isGeminiLiveSession) {
+                val toggledHold = GeminiIntelligenceBridge.toggleHoldOrMuteInActiveGemini(this)
+                if (toggledHold) {
+                    val nextMuted = !currentState.isMicMuted
+                    OverlayRuntimeBus.update {
+                        it.copy(
+                            isMicMuted = nextMuted,
+                            statusBadge = if (nextMuted) "Gemini Live · Paused" else "Gemini Live"
+                        )
+                    }
+                    if (nextMuted) {
+                        stopSiriOverlayPulse(preserveBadge = "Gemini Live · Paused")
+                    } else {
+                        startSiriOverlayPulse(badge = "Gemini Live", durationMs = 20_000L)
+                    }
+                    return
+                }
+            }
+            if (siriOverlayJob?.isActive == true && !currentState.isGeminiIntelligenceActive) {
+                stopSiriOverlayPulse()
+                return
+            }
+            val triggeredInsideGemini = GeminiIntelligenceBridge.triggerGoLiveInActiveGemini(this)
             OverlayRuntimeBus.update {
                 it.copy(
                     mode = when (it.mode) {
@@ -1228,13 +1304,13 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     engineMode = engineMode,
                     isOverlaySummoned = true,
                     isInputFocused = false,
-                    statusBadge = if (triggeredInsideGemini) "Gemini Listening" else "Liquid Glass"
+                    statusBadge = if (triggeredInsideGemini) "Gemini Live" else "Liquid Glass"
                 )
             }
             syncWindowLayoutForCurrentState()
             startSiriOverlayPulse(
-                badge = if (triggeredInsideGemini) "Gemini Listening" else "Liquid Glass",
-                durationMs = if (triggeredInsideGemini) 9500L else 4200L
+                badge = if (triggeredInsideGemini) "Gemini Live" else "Liquid Glass",
+                durationMs = if (triggeredInsideGemini) 16_000L else 4_200L
             )
             return
         }
@@ -1351,6 +1427,13 @@ class LiquidGlassOverlayService : AccessibilityService() {
     }
 
     private fun handleSwipeDownCapture() {
+        if (OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+            val askedScreen = GeminiIntelligenceBridge.triggerAskAboutScreenInActiveGemini(this)
+            if (askedScreen) {
+                OverlayRuntimeBus.update { it.copy(statusBadge = "Gemini · Reading screen…") }
+                return
+            }
+        }
         OverlayRuntimeBus.update { it.copy(statusBadge = "Refracting screen…") }
         val refreshedContext = refreshScreenContextSnapshot(force = true)
         val mergedVisualAndUi = resolveProjectionAwareContext(refreshedContext?.summaryPromptBlock)

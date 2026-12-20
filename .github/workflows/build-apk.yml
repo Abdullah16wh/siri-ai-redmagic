@@ -272,12 +272,29 @@ jobs:
           retention-days: 30
 
       - name: Run unit tests
+        env:
+          GRADLE_OPTS: "-Xmx512m -Dfile.encoding=UTF-8"
         run: >-
           ${{ steps.gradle_cmd.outputs.cmd }} :app:testDebugUnitTest
           --no-daemon
           --no-configuration-cache
+          --max-workers=2
           --stacktrace
-          -Dorg.gradle.jvmargs="-Xmx2560m -Dfile.encoding=UTF-8"
+          -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8"
+
+      - name: Print failed unit test details
+        if: failure()
+        run: |
+          if [ -d app/build/test-results/testDebugUnitTest ]; then
+            echo "=== Failed Unit Test Summaries ==="
+            grep -rnE "<failure|<error" app/build/test-results/testDebugUnitTest/ || true
+            for f in app/build/test-results/testDebugUnitTest/TEST-*.xml; do
+              if grep -qE 'failures="[1-9]|errors="[1-9]' "$f"; then
+                echo "--- $f ---"
+                cat "$f"
+              fi
+            done
+          fi
 
       - name: Upload unit test report on failure
         if: failure()
