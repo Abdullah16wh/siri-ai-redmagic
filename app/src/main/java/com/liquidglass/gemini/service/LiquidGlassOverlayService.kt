@@ -1832,10 +1832,13 @@ class LiquidGlassOverlayService : AccessibilityService() {
         }
         lastPreGeminiCaptureMs = System.currentTimeMillis()
 
+        val view = overlayView
+        view?.alpha = 0f
         val completed = AtomicBoolean(false)
         val watchdog = Runnable {
             if (completed.compareAndSet(false, true)) {
                 isCapturingPreGeminiSnapshot.set(false)
+                view?.alpha = 1f
                 onDone?.invoke()
             }
         }
@@ -1847,6 +1850,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 mainExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
+                        view?.alpha = 1f
                         val hwBuffer = screenshot.hardwareBuffer
                         val colorSpace = screenshot.colorSpace
                         if (!completed.compareAndSet(false, true)) {
@@ -1877,6 +1881,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
+                        view?.alpha = 1f
                         if (completed.compareAndSet(false, true)) {
                             mainHandler.removeCallbacks(watchdog)
                             isCapturingPreGeminiSnapshot.set(false)
@@ -1886,6 +1891,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 }
             )
         } catch (_: Exception) {
+            view?.alpha = 1f
             if (completed.compareAndSet(false, true)) {
                 mainHandler.removeCallbacks(watchdog)
                 isCapturingPreGeminiSnapshot.set(false)

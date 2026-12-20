@@ -1,5 +1,6 @@
 package com.liquidglass.gemini.ui
 
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -379,10 +380,26 @@ fun LiquidGlassOverlayUI(
         val pullVelocityTracker = remember { VelocityTracker() }
         val windowLocation = remember { IntArray(2) }
         var cachedHostScreenOrigin by remember { mutableStateOf(Offset.Zero) }
+        val initialScreenBounds = remember(context) {
+            val wm = context.getSystemService(WindowManager::class.java)
+            val bounds = wm?.maximumWindowMetrics?.bounds
+            val dm = context.resources.displayMetrics
+            Offset(
+                (bounds?.width() ?: dm.widthPixels).toFloat().coerceAtLeast(1f),
+                (bounds?.height() ?: dm.heightPixels).toFloat().coerceAtLeast(1f)
+            )
+        }
+        var cachedScreenWidthPx by remember { mutableFloatStateOf(initialScreenBounds.x) }
+        var cachedScreenHeightPx by remember { mutableFloatStateOf(initialScreenBounds.y) }
         var lastOriginQueryMs by remember { mutableLongStateOf(0L) }
         val timeProvider = remember { { shaderTime } }
 
-        LaunchedEffect(state.mode, state.geometry.offsetX, state.geometry.offsetY) {
+        LaunchedEffect(state.mode, state.geometry.offsetX, state.geometry.offsetY, state.backdropBitmap) {
+            val wm = context.getSystemService(WindowManager::class.java)
+            val bounds = wm?.maximumWindowMetrics?.bounds
+            val dm = context.resources.displayMetrics
+            cachedScreenWidthPx = (bounds?.width() ?: dm.widthPixels).toFloat().coerceAtLeast(1f)
+            cachedScreenHeightPx = (bounds?.height() ?: dm.heightPixels).toFloat().coerceAtLeast(1f)
             if (stageOriginInRoot == Offset.Zero) {
                 hostView.getLocationOnScreen(windowLocation)
                 cachedHostScreenOrigin = Offset(
@@ -511,6 +528,25 @@ fun LiquidGlassOverlayUI(
                 )
 
                 if (shaderBrush != null) {
+                    val bmp = state.backdropBitmap
+                    val autoScaleBackdrop = backdropScale == 1f &&
+                        backdropOriginOverride == null &&
+                        bmp != null &&
+                        !bmp.isRecycled &&
+                        bmp.width > 0 &&
+                        bmp.height > 0 &&
+                        cachedScreenWidthPx > 0f &&
+                        cachedScreenHeightPx > 0f
+                    val effectiveScaleX = if (autoScaleBackdrop) {
+                        cachedScreenWidthPx / bmp!!.width.toFloat()
+                    } else {
+                        backdropScale
+                    }
+                    val effectiveScaleY = if (autoScaleBackdrop) {
+                        cachedScreenHeightPx / bmp!!.height.toFloat()
+                    } else {
+                        backdropScale
+                    }
                     shaderController.updateUniforms(
                         canvasSize = size,
                         cardCenter = Offset(size.width * 0.5f, topPx + cardH * 0.5f),
@@ -521,9 +557,11 @@ fun LiquidGlassOverlayUI(
                         voiceEnergy = voiceEnergy,
                         time = timeProvider(),
                         audioLevel = smoothedAudioLevel,
-                        backdrop = state.backdropBitmap,
+                        backdrop = bmp,
                         backdropOffsetInScreen = backdropOrigin,
                         backdropScale = backdropScale,
+                        backdropScaleX = effectiveScaleX,
+                        backdropScaleY = effectiveScaleY,
                         ambientPrimaryR = smoothAmbPrimary.red,
                         ambientPrimaryG = smoothAmbPrimary.green,
                         ambientPrimaryB = smoothAmbPrimary.blue,

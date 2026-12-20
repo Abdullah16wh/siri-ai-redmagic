@@ -55,15 +55,15 @@ fun computeGeminiMaskGeometry(
     val safeH = screenHeightPx.coerceAtLeast(1)
     val safeDensity = density.coerceAtLeast(1f)
 
-    // Cover ~46dp of solid + feathered side glow on left and right edges (clamped to <= 16% width)
-    val maxSideW = safeW * 0.16f
-    val sideStripW = (46f * safeDensity).coerceIn(28f * safeDensity, maxSideW)
-    val sideFeather = (18f * safeDensity).coerceAtMost(sideStripW * 0.45f)
+    // Surgical thin edge strips (~14dp sides, ~12dp top) erase Google's glowing border
+    // without slicing off Google toasts, notifications, or UI text (e.g. "Microphone...")
+    val maxSideW = safeW * 0.08f
+    val sideStripW = (14f * safeDensity).coerceIn(8f * safeDensity, maxSideW)
+    val sideFeather = (6f * safeDensity).coerceAtMost(sideStripW * 0.50f)
 
-    // Cover Google's glowing top edge aura (~52dp, clamped to <= 8% screen height)
-    val maxTopH = safeH * 0.08f
-    val topStripH = (52f * safeDensity).coerceIn(24f * safeDensity, maxTopH)
-    val topFeather = (18f * safeDensity).coerceAtMost(topStripH * 0.48f)
+    val maxTopH = safeH * 0.04f
+    val topStripH = (12f * safeDensity).coerceIn(8f * safeDensity, maxTopH)
+    val topFeather = (6f * safeDensity).coerceAtMost(topStripH * 0.50f)
 
     // Default lower Gemini sheet covers the bottom ~38% of screen; if Accessibility reports a
     // taller bottom sheet, expand upward (with 28dp top margin for Google's top sheet glow) while

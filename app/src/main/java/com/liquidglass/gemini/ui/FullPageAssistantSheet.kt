@@ -2,6 +2,7 @@ package com.liquidglass.gemini.ui
 
 import android.graphics.Bitmap
 import android.os.Build
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -91,6 +92,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -893,10 +895,20 @@ private fun HalfSheetWarmSmokedBackdrop(
     animateClock: Boolean,
     morphEnergy: Float
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
     val backdropBitmap = state.backdropBitmap
     val ambientPrimary = Color(state.ambientPrimaryArgb)
     val ambientAccent = Color(state.ambientAccentArgb)
+    val screenBoundsPx = remember(context, backdropBitmap) {
+        val wm = context.getSystemService(WindowManager::class.java)
+        val bounds = wm?.maximumWindowMetrics?.bounds
+        val dm = context.resources.displayMetrics
+        Offset(
+            (bounds?.width() ?: dm.widthPixels).toFloat().coerceAtLeast(1f),
+            (bounds?.height() ?: dm.heightPixels).toFloat().coerceAtLeast(1f)
+        )
+    }
 
     val useHalfSheetAgsl = backdropBitmap != null &&
         !backdropBitmap.isRecycled &&
@@ -932,6 +944,8 @@ private fun HalfSheetWarmSmokedBackdrop(
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val radiusPx = with(density) { cornerRadiusDp.toPx() }
+            val scaleX = if (backdropBitmap.width > 0) screenBoundsPx.x / backdropBitmap.width.toFloat() else 1f
+            val scaleY = if (backdropBitmap.height > 0) screenBoundsPx.y / backdropBitmap.height.toFloat() else 1f
             shaderController.updateUniforms(
                 canvasSize = size,
                 cardCenter = Offset(size.width * 0.5f, size.height * 0.5f - 6f),
@@ -944,6 +958,8 @@ private fun HalfSheetWarmSmokedBackdrop(
                 audioLevel = state.audioLevel,
                 backdrop = backdropBitmap,
                 backdropOffsetInScreen = sheetOriginInRoot,
+                backdropScaleX = scaleX,
+                backdropScaleY = scaleY,
                 ambientPrimaryR = ambientPrimary.red,
                 ambientPrimaryG = ambientPrimary.green,
                 ambientPrimaryB = ambientPrimary.blue,

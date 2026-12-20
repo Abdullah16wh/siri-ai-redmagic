@@ -226,6 +226,8 @@ class LiquidGlassShaderTest {
         assertTrue(LiquidGlassShader.AGSL_SOURCE.contains("effectiveDisp < 0.025 || frostFactor > 0.92"))
         assertTrue(LiquidGlassShader.AGSL_SOURCE.contains("if (distSq >= 0.42)"))
         assertTrue(LiquidGlassShader.PHOTO_WAVE_AGSL.contains("if (photoParticleActivity > 0.015)"))
+        assertTrue(LiquidGlassShader.AGSL_SOURCE.contains("float3 chromaticRimEdge = float3(1.0);"))
+        assertTrue(!LiquidGlassShader.AGSL_SOURCE.contains("siriInnerHalo"))
         assertEquals(188, com.liquidglass.gemini.ui.computeExpandedCardHeightDp("", hasRichWidget = false))
         assertEquals(248, com.liquidglass.gemini.ui.computeExpandedCardHeightDp("", hasRichWidget = true))
     }

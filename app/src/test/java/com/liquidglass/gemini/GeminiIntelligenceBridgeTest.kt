@@ -120,9 +120,9 @@ class GeminiIntelligenceBridgeTest {
             density = 3.0f,
             detectedLowerTopPx = detectedTop
         )
-        assertTrue(geom.sideStripWidthPx >= 84f)
-        assertTrue(geom.topStripHeightPx >= 60f)
-        assertTrue(geom.topFeatherPx >= 40f)
+        assertTrue(geom.sideStripWidthPx in 24f..66f)
+        assertTrue(geom.topStripHeightPx in 24f..(screenH * 0.05f))
+        assertTrue(geom.topFeatherPx >= 12f)
         assertTrue(geom.lowerMaskTopPx <= 1680f)
         assertTrue(geom.lowerMaskTopPx >= screenH * 0.42f)
 
