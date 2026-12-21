@@ -924,6 +924,22 @@ class LiquidGlassOverlayService : AccessibilityService() {
         captureSilentBackdropAndThen(onCaptured)
     }
 
+    private fun resolveStatusBarTopInsetPx(): Int {
+        return runCatching {
+            val metrics = windowManager.currentWindowMetrics
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                android.view.WindowInsets.Type.statusBars() or
+                    android.view.WindowInsets.Type.displayCutout()
+            )
+            if (insets.top > 0) {
+                insets.top + dpToPx(2f)
+            } else {
+                val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+                if (resId > 0) resources.getDimensionPixelSize(resId) + dpToPx(2f) else dpToPx(28f)
+            }
+        }.getOrElse { dpToPx(28f) }
+    }
+
     private fun createOverlayLayoutParams(
         mode: OverlayMode,
         allowKeyboardFocus: Boolean,
@@ -949,7 +965,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = if (isCompact) dpToPx(geometry.offsetX) else 0
-            y = dpToPx(geometry.offsetY)
+            y = resolveStatusBarTopInsetPx() + dpToPx(geometry.offsetY)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             DisplayRefreshHelper.applyUltraSmoothOverlayParams(
                 this,
@@ -974,7 +990,12 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 state.mode != OverlayMode.FULL_PAGE
             if (shouldMaskGemini) {
                 val activeBackdrop = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
-                val coverageMode = if (isGeminiLiveSessionActive || !isGeminiOverlaySheetActive) {
+                val isTypingInAskBar = state.mode == OverlayMode.ASK_BAR || state.isInputFocused
+                val coverageMode = if (
+                    isGeminiLiveSessionActive ||
+                    !isGeminiOverlaySheetActive ||
+                    (!isTypingInAskBar && state.mode != OverlayMode.HALF_SHEET)
+                ) {
                     GeminiMaskCoverageMode.FULL_SCREEN_REPLACEMENT
                 } else {
                     GeminiMaskCoverageMode.PERIMETER_AND_LOWER_SHEET
@@ -1015,7 +1036,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
             isCompact -> dpToPx(state.geometry.offsetX)
             else -> 0
         }
-        val targetY = if (isSheetOverlay) 0 else dpToPx(state.geometry.offsetY)
+        val targetY = if (isSheetOverlay) 0 else resolveStatusBarTopInsetPx() + dpToPx(state.geometry.offsetY)
         var targetFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -1664,34 +1685,74 @@ class LiquidGlassOverlayService : AccessibilityService() {
         }
     }
 
+    /**
+     * Hides both our interactive overlay and the edge mask, then waits for two compositor
+     * frames plus a brief settle so SurfaceFlinger commits the transparent frame before
+     * `takeScreenshot` runs (prevents ghosted text/droplet/prism waves inside the backdrop).
+     */
+    private fun hideOverlaysAndWaitForCleanFrame(
+        restoreMaskVisibility: Boolean,
+        onReady: (restore: () -> Unit) -> Unit
+    ) {
+        val view = overlayView
+        val mask = geminiMaskView
+        val maskWasVisible = mask?.visibility == View.VISIBLE
+        view?.alpha = 0f
+        if (restoreMaskVisibility && maskWasVisible) {
+            mask?.alpha = 0f
+        }
+        view?.invalidate()
+        val restored = AtomicBoolean(false)
+        val restore: () -> Unit = {
+            if (restored.compareAndSet(false, true)) {
+                view?.alpha = 1f
+                if (restoreMaskVisibility && maskWasVisible) {
+                    mask?.alpha = 1f
+                }
+            }
+        }
+        val anchor = view ?: mask
+        if (anchor != null) {
+            anchor.postOnAnimation {
+                anchor.postOnAnimation {
+                    mainHandler.postDelayed({ onReady(restore) }, 24L)
+                }
+            }
+        } else {
+            mainHandler.postDelayed({ onReady(restore) }, 48L)
+        }
+    }
+
     private fun captureSilentBackdropAndThen(onCaptured: (Bitmap?, ByteArray?) -> Unit) {
         if (!isCapturingScreenshot.compareAndSet(false, true)) {
             onCaptured(OverlayRuntimeBus.state.value.backdropBitmap, null)
             return
         }
-        val view = overlayView
-        view?.alpha = 0f
-
         val completed = AtomicBoolean(false)
+        var restoreOverlay: (() -> Unit)? = null
         val watchdogRunnable = Runnable {
             if (completed.compareAndSet(false, true)) {
                 Log.w(TAG, "takeScreenshot timed out; restoring overlay visibility")
                 isCapturingScreenshot.set(false)
-                view?.alpha = 1f
+                restoreOverlay?.invoke() ?: run { overlayView?.alpha = 1f }
                 onCaptured(null, null)
             }
         }
         mainHandler.postDelayed(watchdogRunnable, 1500L)
 
-        mainHandler.postDelayed({
-            if (completed.get()) return@postDelayed
+        hideOverlaysAndWaitForCleanFrame(restoreMaskVisibility = true) { restore ->
+            restoreOverlay = restore
+            if (completed.get()) {
+                restore()
+                return@hideOverlaysAndWaitForCleanFrame
+            }
             try {
                 takeScreenshot(
                     Display.DEFAULT_DISPLAY,
                     mainExecutor,
                     object : TakeScreenshotCallback {
                         override fun onSuccess(screenshot: ScreenshotResult) {
-                            view?.alpha = 1f
+                            restore()
                             val hwBuffer = screenshot.hardwareBuffer
                             val colorSpace = screenshot.colorSpace
                             if (!completed.compareAndSet(false, true)) {
@@ -1709,9 +1770,15 @@ class LiquidGlassOverlayService : AccessibilityService() {
                                     val jpeg = compressForGemini(softBitmap)
                                     isCapturingScreenshot.set(false)
                                     mainHandler.post {
+                                        val cleanRef = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
+                                        val displayBackdrop = if (OverlayRuntimeBus.state.value.isGeminiIntelligenceActive && cleanRef != null) {
+                                            cleanRef
+                                        } else {
+                                            softBitmap
+                                        }
                                         OverlayRuntimeBus.update {
                                             it.copy(
-                                                backdropBitmap = softBitmap,
+                                                backdropBitmap = displayBackdrop,
                                                 ambientPrimaryArgb = palette.primaryArgb,
                                                 ambientAccentArgb = palette.accentArgb,
                                                 lastCaptureTimestamp = System.currentTimeMillis()
@@ -1728,7 +1795,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
                         override fun onFailure(errorCode: Int) {
                             Log.w(TAG, "takeScreenshot failed with errorCode=$errorCode")
-                            view?.alpha = 1f
+                            restore()
                             if (completed.compareAndSet(false, true)) {
                                 mainHandler.removeCallbacks(watchdogRunnable)
                                 isCapturingScreenshot.set(false)
@@ -1739,14 +1806,14 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "takeScreenshot exception", e)
-                view?.alpha = 1f
+                restore()
                 if (completed.compareAndSet(false, true)) {
                     mainHandler.removeCallbacks(watchdogRunnable)
                     isCapturingScreenshot.set(false)
                     onCaptured(null, null)
                 }
             }
-        }, 32L)
+        }
     }
 
     private fun compressForGemini(source: Bitmap): ByteArray {
@@ -1834,70 +1901,76 @@ class LiquidGlassOverlayService : AccessibilityService() {
         }
         lastPreGeminiCaptureMs = System.currentTimeMillis()
 
-        val view = overlayView
-        view?.alpha = 0f
         val completed = AtomicBoolean(false)
+        var restoreOverlay: (() -> Unit)? = null
         val watchdog = Runnable {
             if (completed.compareAndSet(false, true)) {
                 isCapturingPreGeminiSnapshot.set(false)
-                view?.alpha = 1f
+                restoreOverlay?.invoke() ?: run { overlayView?.alpha = 1f }
                 onDone?.invoke()
             }
         }
         mainHandler.postDelayed(watchdog, timeoutMs)
 
-        try {
-            takeScreenshot(
-                Display.DEFAULT_DISPLAY,
-                mainExecutor,
-                object : TakeScreenshotCallback {
-                    override fun onSuccess(screenshot: ScreenshotResult) {
-                        view?.alpha = 1f
-                        val hwBuffer = screenshot.hardwareBuffer
-                        val colorSpace = screenshot.colorSpace
-                        if (!completed.compareAndSet(false, true)) {
-                            try {
-                                hwBuffer.close()
-                            } catch (_: Exception) {
+        hideOverlaysAndWaitForCleanFrame(restoreMaskVisibility = false) { restore ->
+            restoreOverlay = restore
+            if (completed.get()) {
+                restore()
+                return@hideOverlaysAndWaitForCleanFrame
+            }
+            try {
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: ScreenshotResult) {
+                            restore()
+                            val hwBuffer = screenshot.hardwareBuffer
+                            val colorSpace = screenshot.colorSpace
+                            if (!completed.compareAndSet(false, true)) {
+                                try {
+                                    hwBuffer.close()
+                                } catch (_: Exception) {
+                                }
+                                return
                             }
-                            return
-                        }
-                        mainHandler.removeCallbacks(watchdog)
-                        serviceScope.launch(Dispatchers.Default) {
-                            val softBitmap = copyHardwareScreenshotSafely(hwBuffer, colorSpace)
-                            mainHandler.post {
-                                isCapturingPreGeminiSnapshot.set(false)
-                                if (softBitmap != null) {
-                                    if (!OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
-                                        replaceCleanPreGeminiBitmap(softBitmap)
-                                    } else {
-                                        try {
-                                            softBitmap.recycle()
-                                        } catch (_: Exception) {
+                            mainHandler.removeCallbacks(watchdog)
+                            serviceScope.launch(Dispatchers.Default) {
+                                val softBitmap = copyHardwareScreenshotSafely(hwBuffer, colorSpace)
+                                mainHandler.post {
+                                    isCapturingPreGeminiSnapshot.set(false)
+                                    if (softBitmap != null) {
+                                        if (!OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+                                            replaceCleanPreGeminiBitmap(softBitmap)
+                                        } else {
+                                            try {
+                                                softBitmap.recycle()
+                                            } catch (_: Exception) {
+                                            }
                                         }
                                     }
+                                    onDone?.invoke()
                                 }
+                            }
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            restore()
+                            if (completed.compareAndSet(false, true)) {
+                                mainHandler.removeCallbacks(watchdog)
+                                isCapturingPreGeminiSnapshot.set(false)
                                 onDone?.invoke()
                             }
                         }
                     }
-
-                    override fun onFailure(errorCode: Int) {
-                        view?.alpha = 1f
-                        if (completed.compareAndSet(false, true)) {
-                            mainHandler.removeCallbacks(watchdog)
-                            isCapturingPreGeminiSnapshot.set(false)
-                            onDone?.invoke()
-                        }
-                    }
+                )
+            } catch (_: Exception) {
+                restore()
+                if (completed.compareAndSet(false, true)) {
+                    mainHandler.removeCallbacks(watchdog)
+                    isCapturingPreGeminiSnapshot.set(false)
+                    onDone?.invoke()
                 }
-            )
-        } catch (_: Exception) {
-            view?.alpha = 1f
-            if (completed.compareAndSet(false, true)) {
-                mainHandler.removeCallbacks(watchdog)
-                isCapturingPreGeminiSnapshot.set(false)
-                onDone?.invoke()
             }
         }
     }

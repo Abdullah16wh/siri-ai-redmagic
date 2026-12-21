@@ -390,7 +390,7 @@ object LiquidGlassShader {
 
             float rawDist = sdRoundBox(p, cardHalfSize, r);
             float viscousWave = sin(p.x * 0.045 - time * 8.5) * cos(p.y * 0.055 + time * 6.8);
-            float dist = rawDist + viscousWave * (morphGlow * 2.2 + audioRefrEnergy * 0.65);
+            float dist = rawDist + viscousWave * (morphGlow * 1.1 + audioRefrEnergy * 0.12);
 
             float dropletWeight = 1.0 - smoothstep(0.05, 0.45, stageProgress);
             float askBarWeight = smoothstep(0.08, 0.46, stageProgress) * (1.0 - smoothstep(0.55, 0.92, stageProgress));
@@ -458,9 +458,9 @@ object LiquidGlassShader {
             float3 glassNormal = normalize(float3(tiltXY.x, tiltXY.y, tiltZ));
 
             // Precompute crisp smoked-obsidian darkMask & photoTopMask so blacks stay pure & unmuddied
-            float dropletDark = (1.0 - smoothstep(-0.30, 0.22, normP.y)) * 0.99;
-            float askBarDark = (1.0 - smoothstep(-0.08, 0.72, normP.y)) * 0.96;
-            float expandedDark = (1.0 - smoothstep(0.42, 0.93, normP.y)) * 0.975;
+            float dropletDark = mix(0.99, 0.72, smoothstep(-0.22, 0.62, normP.y));
+            float askBarDark = mix(0.97, 0.78, smoothstep(-0.08, 0.85, normP.y));
+            float expandedDark = mix(0.98, 0.88, smoothstep(0.32, 0.96, normP.y));
 
             float darkMask = clamp(
                 dropletWeight * dropletDark +
@@ -480,24 +480,24 @@ object LiquidGlassShader {
             float3 refracted = float3(0.0);
 
             if (darkMask < 0.985 && photoTopMask < 0.985 && (hasBackdrop > 0.5 || darkMask < 0.98)) {
-                float bendGain = clamp(((nCenter - 1.0) / 0.46) * refrScale, 0.0, 3.2);
-                float baseThickness = mix(cardHalfSize.y * 0.66, 36.0, clamp(stageProgress, 0.0, 1.0)) *
-                    (1.0 + audioRefrEnergy * 0.22 + morphGlow * 0.16) * refrScale;
+                float bendGain = clamp(((nCenter - 1.0) / 0.46) * refrScale, 0.0, 2.2);
+                float baseThickness = mix(cardHalfSize.y * 0.28, 18.0, clamp(stageProgress, 0.0, 1.0)) *
+                    (1.0 + audioRefrEnergy * 0.14 + morphGlow * 0.10) * refrScale;
                 float thicknessMid = baseThickness * (0.35 + 0.65 * bendGain);
 
-                float edgeRimBand = pow(max(1.0 - depthFromEdge, 0.0001), 3.1);
-                float rimWrapDepth = mix(44.0, 22.0, clamp(stageProgress, 0.0, 1.0));
+                float edgeRimBand = pow(max(1.0 - depthFromEdge, 0.0001), 3.2);
+                float rimWrapDepth = mix(18.0, 11.0, clamp(stageProgress, 0.0, 1.0));
                 float2 rimWrapMid = -sdfNormal * edgeRimBand * rimWrapDepth * bendGain;
 
-                float lowerWindow = (dropletWeight + askBarWeight * 0.55 + expandedWeight * 0.38) *
-                    smoothstep(-0.04, 0.68, normP.y) * smoothstep(0.04, 0.38, depthFromEdge);
-                float cornerCurlY = pow(abs(normP.x), 2.4) * 24.0;
-                float2 lensMagBase = float2(-normP.x * 13.0, 15.0 * (1.0 - normP.y * 0.50) + cornerCurlY) * lowerWindow;
+                float lowerWindow = (dropletWeight + askBarWeight * 0.48 + expandedWeight * 0.30) *
+                    smoothstep(-0.04, 0.68, normP.y) * smoothstep(0.06, 0.42, depthFromEdge);
+                float cornerCurlY = pow(abs(normP.x), 2.6) * 8.0;
+                float2 lensMagBase = float2(-normP.x * 5.0, 6.0 * (1.0 - normP.y * 0.50) + cornerCurlY) * lowerWindow;
                 float2 lensMagnifyMid = lensMagBase * bendGain;
                 float2 parallaxShift = float2(-safeTilt.x, safeTilt.y) *
-                    (mix(18.0, 14.0, clamp(stageProgress, 0.0, 1.0)) * parallaxScale *
+                    (mix(12.0, 10.0, clamp(stageProgress, 0.0, 1.0)) * parallaxScale *
                      (0.65 + 0.35 * bendGain) * (0.68 + 0.32 * (1.0 - depthFromEdge)));
-                float2 baseShiftMid = rimWrapMid + lensMagnifyMid + rippleShift * (0.65 + 0.45 * bendGain) + parallaxShift;
+                float2 baseShiftMid = rimWrapMid + lensMagnifyMid + rippleShift * (0.55 + 0.35 * bendGain) + parallaxShift;
 
                 float2 offMid = snellOffset(glassNormal, 1.0 / max(nCenter, 1.00), thicknessMid);
                 if (hasBackdrop < 0.5) {
@@ -1357,12 +1357,12 @@ object LiquidGlassShader {
             float3 surfNormal = normalize(float3(normalXY, sqrt(max(1.0 - dot(normalXY, normalXY), 0.05))));
 
             float baseIor = clamp(refractionIndex, 1.0, 2.2);
-            float disp = clamp(dispersionIntensity, 0.0, 2.5);
-            float refrScale = clamp(refractionIntensity, 0.0, 2.0);
-            float thicknessPx = (18.0 + 20.0 * edgeRatio) * refrScale;
-            float2 parallaxShift = tiltClamped * (12.0 * clamp(parallaxDepth, 0.0, 1.5)) * (0.45 + 0.55 * refrScale);
-            float2 rippleShift = evalRippleFast(fragCoord, ripple0, 0.65 + 0.35 * refrScale) +
-                                 evalRippleFast(fragCoord, ripple1, 0.65 + 0.35 * refrScale);
+            float disp = clamp(dispersionIntensity, 0.0, 2.2);
+            float refrScale = clamp(refractionIntensity, 0.0, 1.8);
+            float thicknessPx = (10.0 + 10.0 * edgeRatio) * refrScale;
+            float2 parallaxShift = tiltClamped * (9.0 * clamp(parallaxDepth, 0.0, 1.5)) * (0.45 + 0.55 * refrScale);
+            float2 rippleShift = evalRippleFast(fragCoord, ripple0, 0.55 + 0.30 * refrScale) +
+                                 evalRippleFast(fragCoord, ripple1, 0.55 + 0.30 * refrScale);
 
             float2 shiftR = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.656), thicknessPx) + parallaxShift + rippleShift;
             float2 shiftG = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.532), thicknessPx) + parallaxShift + rippleShift;
@@ -1371,10 +1371,10 @@ object LiquidGlassShader {
             float3 bg;
             if (hasBackdrop > 0.5) {
                 float2 resMax = max(resolution - float2(0.5), float2(1.0));
-                float2 spectralSplit = outNormal2D * (disp * (edgeRatio * 2.0 + activeEnergy * 0.4) * refrScale);
-                float2 cR = clamp(fragCoord + shiftR - spectralSplit * 0.45, float2(0.5), resMax);
+                float2 spectralSplit = outNormal2D * (disp * (edgeRatio * 1.4 + activeEnergy * 0.25) * refrScale);
+                float2 cR = clamp(fragCoord + shiftR - spectralSplit * 0.40, float2(0.5), resMax);
                 float2 cG = clamp(fragCoord + shiftG, float2(0.5), resMax);
-                float2 cB = clamp(fragCoord + shiftB + spectralSplit * 0.48, float2(0.5), resMax);
+                float2 cB = clamp(fragCoord + shiftB + spectralSplit * 0.42, float2(0.5), resMax);
                 bg = float3(
                     float(backdrop.eval(cR).r),
                     float(backdrop.eval(cG).g),
@@ -1390,10 +1390,10 @@ object LiquidGlassShader {
             float fresnel = schlickFresnelFast(ndv, baseIor);
 
             // Deep smoked-obsidian upper glass dome melting smoothly into crystal-clear lower lens
-            float dropletDark = (1.0 - smoothstep(-0.24, 0.40, normP.y)) * 0.94;
-            float askDark = (1.0 - smoothstep(-0.10, 0.78, normP.y)) * 0.88;
-            float expDark = (1.0 - smoothstep(0.32, 0.96, normP.y)) * 0.93;
-            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.95);
+            float dropletDark = mix(0.95, 0.72, smoothstep(-0.20, 0.60, normP.y));
+            float askDark = mix(0.94, 0.78, smoothstep(-0.08, 0.85, normP.y));
+            float expDark = mix(0.96, 0.88, smoothstep(0.32, 0.96, normP.y));
+            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.96);
             float frost = clamp(frostBlurIntensity, 0.0, 1.0);
             float3 obsidian = float3(0.008, 0.010, 0.016);
             float3 col = mix(bg, obsidian, clamp(darkMask * 0.88 + frost * 0.14, 0.0, 0.95));

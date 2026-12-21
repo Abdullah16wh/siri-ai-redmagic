@@ -346,8 +346,8 @@ fun LiquidGlassOverlayUI(
         val compactRadius = 59.dp * scale
 
         val askBarWidth = 378.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
-        val askBarHeight = 114.dp
-        val askBarRadius = 56.dp
+        val askBarHeight = 104.dp
+        val askBarRadius = 46.dp
 
         val expandedWidth = 382.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
         val hasRichWidget = state.richWidget != null
@@ -357,7 +357,7 @@ fun LiquidGlassOverlayUI(
                 hasRichWidget = hasRichWidget
             ).dp
         }
-        val expandedRadius = (expandedHeight * 0.28f).coerceIn(52.dp, 64.dp)
+        val expandedRadius = (expandedHeight * 0.24f).coerceIn(38.dp, 46.dp)
 
         val targetWidth = when (state.mode) {
             OverlayMode.COMPACT_DROPLET -> compactWidth
@@ -581,6 +581,12 @@ fun LiquidGlassOverlayUI(
                     } else {
                         backdropScale
                     }
+                    // Keep one cohesive wave: dim shader horizon ribbon when foreground SiriWaveRibbon is active
+                    val effectiveShaderWaveVis = if (state.mode == OverlayMode.COMPACT_DROPLET) {
+                        waveVisibility
+                    } else {
+                        (waveVisibility * (1f - reactiveWaveAlpha * 0.88f)).coerceIn(0f, 1f)
+                    }
                     val effectiveSpectrum = if (showAmbientWaves) smoothSpectrumBands else zeroSpectrumBands
                     shaderController.updateUniforms(
                         canvasSize = size,
@@ -603,7 +609,7 @@ fun LiquidGlassOverlayUI(
                         ambientAccentR = smoothAmbAccent.red,
                         ambientAccentG = smoothAmbAccent.green,
                         ambientAccentB = smoothAmbAccent.blue,
-                        waveVisibility = waveVisibility,
+                        waveVisibility = effectiveShaderWaveVis,
                         refractionIndex = state.geometry.refractionIndex,
                         dispersionIntensity = state.geometry.dispersionIntensity,
                         frostBlurIntensity = state.geometry.frostBlurIntensity,
@@ -818,16 +824,28 @@ private fun SiriWaveRibbon(
     val spineStroke = remember(strokePx) {
         Stroke(width = strokePx * 0.42f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     }
-    val auraColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.28f) } }
-    val bodyColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.98f) } }
-    val spineColor = remember { Color.White.copy(alpha = 0.80f) }
+    val auraColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.22f) } }
+    val bodyColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.92f) } }
+    val spineColor = remember { Color.White.copy(alpha = 0.72f) }
+    val edgeFadeBrush = remember {
+        Brush.horizontalGradient(
+            0.0f to Color.Transparent,
+            0.16f to Color.White,
+            0.84f to Color.White,
+            1.0f to Color.Transparent
+        )
+    }
 
-    Canvas(modifier = modifier) {
+    Canvas(
+        modifier = modifier.graphicsLayer(
+            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+        )
+    ) {
         val phase = timeProvider()
         val w = size.width
         val h = size.height
         val midY = h * 0.5f
-        val energy = (0.35f + audioLevel * 0.85f).coerceIn(0.35f, 1.25f)
+        val energy = (0.30f + audioLevel * 0.92f).coerceIn(0.30f, 1.25f)
 
         val steps = 64
         val twoPi = 2f * PI.toFloat()
@@ -844,9 +862,9 @@ private fun SiriWaveRibbon(
             } else {
                 0f
             }
-            val trackEnergy = (energy * 0.65f + bandSlice * 0.65f).coerceIn(0.34f, 1.30f)
-            val maxAmp = (h * 0.38f) * trackEnergy * spec.ampMul
-            val trackY = midY + h * spec.baselineFrac
+            val trackEnergy = (energy * 0.65f + bandSlice * 0.68f).coerceIn(0.28f, 1.32f)
+            val maxAmp = (h * 0.42f) * trackEnergy * spec.ampMul
+            val trackY = midY + h * spec.baselineFrac * 0.65f
 
             var prevX = 0f
             var prevY = trackY
@@ -855,10 +873,10 @@ private fun SiriWaveRibbon(
                 val u = i.toFloat() / steps
                 val x = u * w
                 val sEnv = sin(u * PI).toFloat()
-                val taper = sEnv * sEnv * sEnv
+                val taper = sEnv * sEnv
                 val yOff = (
                     sin(u * twoPi * spec.freq + phase * spec.speed + spec.phaseOffset) +
-                        0.32f * cos(u * twoPi * spec.freq * 1.65f - phase * spec.speed * 0.76f + spec.phaseOffset * 1.3f)
+                        0.38f * cos(u * twoPi * spec.freq * 1.55f - phase * spec.speed * 0.80f + spec.phaseOffset * 1.2f)
                     ) * maxAmp * taper
                 val y = trackY + yOff
                 if (i == 0) {
@@ -887,6 +905,10 @@ private fun SiriWaveRibbon(
                 style = spineStroke
             )
         }
+        drawRect(
+            brush = edgeFadeBrush,
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn
+        )
     }
 }
 
@@ -915,7 +937,7 @@ private fun SearchOrAskBarContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+            .padding(start = 28.dp, end = 18.dp, top = 14.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.Top
     ) {
         Row(
@@ -1209,9 +1231,9 @@ private fun ExpandedGlassCardContent(
         modifier = Modifier
             .fillMaxSize()
             .padding(
-                start = 26.dp,
-                end = 26.dp,
-                top = 22.dp,
+                start = 32.dp,
+                end = 32.dp,
+                top = 26.dp,
                 bottom = if (hasWidget) 14.dp else 10.dp
             ),
         verticalArrangement = Arrangement.SpaceBetween
