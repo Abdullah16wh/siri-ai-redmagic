@@ -1,28 +1,15 @@
 package com.liquidglass.gemini.shader
 
+import android.content.Context
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
 import com.liquidglass.gemini.system.RenderPerfProfile
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -75,7 +62,35 @@ data class LiveUiRefractionParams(
     val voiceEnergy: Float = 0f,
     val lensOpacity: Float = 1.0f,
     val ambientTint: Color = Color(0xFF8AB4F8)
-)
+) {
+    /**
+     * Converts live-UI refraction parameters into a [LiquidGlassRefractionConfig] for
+     * `res/raw/liquid_glass_refraction.agsl` with Cauchy-derived per-channel RGB IORs.
+     */
+    fun toRefractionConfig(
+        waveFrequency: Float = 0.042f,
+        waveSpeed: Float = 1.65f,
+        waveAmplitude: Float = (0.018f + morphEnergy * 0.065f + voiceEnergy * 0.055f).coerceIn(0f, 0.25f),
+        waveVisibility: Float = 1.0f,
+        edgeRefractionThicknessPx: Float = 32f
+    ): LiquidGlassRefractionConfig = LiquidGlassRefractionConfig.fromCauchy(
+        refractionIndex = refractionIndex,
+        dispersionIntensity = dispersionIntensity,
+        refractionIntensity = refractionIntensity,
+        edgeRefractionThicknessPx = edgeRefractionThicknessPx,
+        waveFrequency = waveFrequency,
+        waveSpeed = waveSpeed,
+        waveAmplitude = waveAmplitude,
+        waveVisibility = waveVisibility,
+        voiceEnergy = voiceEnergy,
+        frostBlurIntensity = frostBlurIntensity,
+        gaussianScatter = gaussianScatter,
+        specularIntensity = specularIntensity,
+        parallaxDepth = parallaxDepth,
+        lensTint = ambientTint,
+        lensOpacity = lensOpacity
+    )
+}
 
 /**
  * Pure-Kotlin optical math and geometry utilities mirroring [LiveUiRefractionShader.LIVE_UI_REFRACTION_AGSL].
@@ -447,15 +462,217 @@ object LiveUiRefractionShader {
     """
 
     /**
+     * Zero-loop, low-register Android 13+ AGSL [RenderEffect] refraction shader tuned for
+     * Qualcomm Snapdragon 888 (Adreno 660), MediaTek Dimensity 1200 (Mali-G77 MC9), and
+     * Xiaomi HyperOS 1 SkSL drivers. Preserves real Snell optical refraction, 3-channel Cauchy
+     * chromatic dispersion, 5-tap frosted scatter, Schlick Fresnel sheen, touch ripples, and
+     * gyroscope tilt parallax using the exact same uniform signature as [LIVE_UI_REFRACTION_AGSL].
+     */
+    const val LIVE_UI_REFRACTION_LIGHTWEIGHT_AGSL: String = """
+        uniform shader content;
+        uniform float2 resolution;
+        uniform float2 lensCenter;
+        uniform float2 lensHalfSize;
+        uniform float cornerRadius;
+        uniform float refractionIndex;
+        uniform float dispersionIntensity;
+        uniform float frostBlurIntensity;
+        uniform float gaussianScatter;
+        uniform float specularIntensity;
+        uniform float refractionIntensity;
+        uniform float parallaxDepth;
+        uniform float2 envTilt;
+        uniform float time;
+        uniform float morphEnergy;
+        uniform float voiceEnergy;
+        uniform float4 ripple0;
+        uniform float4 ripple1;
+        uniform float3 lensTint;
+        uniform float lensOpacity;
+
+        float sdRoundBoxFast(float2 p, float2 b, float r) {
+            float cr = clamp(r, 0.0, min(b.x, b.y));
+            float2 q = abs(p) - b + float2(cr);
+            return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
+        }
+
+        float2 gradRoundBoxFast(float2 p, float2 b, float r) {
+            float e = 1.5;
+            float dx = sdRoundBoxFast(p + float2(e, 0.0), b, r) - sdRoundBoxFast(p - float2(e, 0.0), b, r);
+            float dy = sdRoundBoxFast(p + float2(0.0, e), b, r) - sdRoundBoxFast(p - float2(0.0, e), b, r);
+            float2 g = float2(dx, dy);
+            float len = length(g);
+            return len > 0.0001 ? g / len : float2(0.0, -1.0);
+        }
+
+        float2 evalRippleFast(float2 coord, float4 rip, float strength) {
+            if (rip.z <= 0.001 || rip.w <= 0.001) {
+                return float2(0.0);
+            }
+            float2 d = coord - rip.xy;
+            float dist = length(d);
+            float ringDist = dist - rip.z * 320.0;
+            float envelope = exp(-(ringDist * ringDist) / 1800.0) * rip.w;
+            float wave = sin(ringDist * 0.135 - rip.z * 10.0) * envelope;
+            float2 dir = dist > 0.5 ? (d / dist) : float2(0.0, 1.0);
+            return dir * wave * 14.0 * strength;
+        }
+
+        half4 sampleClampedFast(float2 coord) {
+            float2 safeMax = max(resolution - float2(1.0), float2(1.0));
+            return content.eval(clamp(coord, float2(0.5), safeMax));
+        }
+
+        half3 sampleFrostedFast(float2 coord, float blurRadiusPx) {
+            if (blurRadiusPx < 0.45) {
+                return sampleClampedFast(coord).rgb;
+            }
+            float r = blurRadiusPx * 0.72;
+            half3 acc = sampleClampedFast(coord).rgb * half(0.36);
+            acc += sampleClampedFast(coord + float2( r,  0.0)).rgb * half(0.16);
+            acc += sampleClampedFast(coord + float2(-r,  0.0)).rgb * half(0.16);
+            acc += sampleClampedFast(coord + float2( 0.0,  r)).rgb * half(0.16);
+            acc += sampleClampedFast(coord + float2( 0.0, -r)).rgb * half(0.16);
+            return acc;
+        }
+
+        float evalCauchyIorFast(float nD, float disp, float lambdaUm) {
+            float B = 0.0155 * disp * (0.65 + 0.35 * (max(nD - 1.0, 0.08) / 0.46));
+            float invL2 = 1.0 / (lambdaUm * lambdaUm);
+            return clamp(nD + B * (invL2 - 2.89660), 1.0, 2.55);
+        }
+
+        float2 snellShiftFast(float3 normal, float ior, float thicknessPx) {
+            float3 refracted = refract(float3(0.0, 0.0, -1.0), normal, 1.0 / max(ior, 1.0));
+            return (refracted.xy / max(-refracted.z, 0.24)) * thicknessPx;
+        }
+
+        float schlickFresnelFast(float ndv, float ior) {
+            float r0 = (ior - 1.0) / (ior + 1.0);
+            float f0 = r0 * r0;
+            float c = clamp(1.0 - ndv, 0.0, 1.0);
+            float c2 = c * c;
+            return f0 + (1.0 - f0) * (c2 * c2 * c);
+        }
+
+        half4 main(float2 fragCoord) {
+            float safeRefrMult = clamp(refractionIntensity, 0.0, 2.5);
+            float rippleGain = 0.55 + 0.45 * safeRefrMult;
+            float2 globalRipple =
+                evalRippleFast(fragCoord, ripple0, rippleGain) +
+                evalRippleFast(fragCoord, ripple1, rippleGain);
+
+            if (lensHalfSize.x < 2.0 || lensHalfSize.y < 2.0 || lensOpacity <= 0.005) {
+                return sampleClampedFast(fragCoord + globalRipple);
+            }
+
+            float2 localP = fragCoord - lensCenter;
+            float sdf = sdRoundBoxFast(localP, lensHalfSize, cornerRadius);
+            if (sdf > 28.0) {
+                return sampleClampedFast(fragCoord + globalRipple);
+            }
+
+            half4 baseOutside = sampleClampedFast(fragCoord + globalRipple);
+            if (sdf > 0.0) {
+                float shadowT = exp(-sdf * 0.125) * lensOpacity;
+                float causticHalo = exp(-sdf * 0.18) * 0.24 * specularIntensity * lensOpacity;
+                half3 shaded = baseOutside.rgb * half(1.0 - shadowT * 0.30);
+                shaded += half3(lensTint) * half(causticHalo * 0.10);
+                return half4(clamp(shaded, half3(0.0), half3(1.0)), baseOutside.a);
+            }
+
+            float depthPx = -sdf;
+            float minAxis = max(min(lensHalfSize.x, lensHalfSize.y), 12.0);
+            float rimWidth = clamp(minAxis * 0.42, 16.0, 44.0);
+            float edgeRatio = clamp(1.0 - depthPx / rimWidth, 0.0, 1.0);
+            float meniscusSlope = edgeRatio * edgeRatio;
+
+            float2 outNormal2D = gradRoundBoxFast(localP, lensHalfSize, cornerRadius);
+            float wavePhase = time * 1.5;
+            float fluidAmp = (0.014 + morphEnergy * 0.075 + voiceEnergy * 0.055) * (0.35 + 0.65 * edgeRatio);
+            float2 fluidPerturb = float2(
+                sin(localP.y * 0.040 + wavePhase),
+                cos(localP.x * 0.040 - wavePhase * 0.85)
+            ) * fluidAmp;
+
+            float2 normLocal = localP / max(lensHalfSize, float2(1.0));
+            float2 tiltClamped = clamp(envTilt, float2(-1.0), float2(1.0));
+            float2 normalXY = outNormal2D * (0.14 + 0.78 * meniscusSlope) + normLocal * 0.22 + fluidPerturb;
+            float nxyLen = length(normalXY);
+            if (nxyLen > 0.94) {
+                normalXY = (normalXY / nxyLen) * 0.94;
+            }
+            float3 surfNormal = normalize(float3(normalXY, sqrt(max(1.0 - dot(normalXY, normalXY), 0.05))));
+
+            float thicknessPx = (20.0 + 20.0 * edgeRatio) * safeRefrMult;
+            float2 parallaxShift = tiltClamped * (18.0 * clamp(parallaxDepth, 0.0, 2.0)) * (0.45 + 0.55 * safeRefrMult);
+            float2 centerMagPull = -localP * (0.045 * (1.0 - edgeRatio * 0.6) * safeRefrMult);
+
+            float baseIor = clamp(refractionIndex, 1.0, 2.2);
+            float disp = clamp(dispersionIntensity, 0.0, 3.0);
+            float2 shiftR = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.656), thicknessPx) + centerMagPull + parallaxShift + globalRipple * 1.35;
+            float2 shiftG = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.532), thicknessPx) + centerMagPull + parallaxShift + globalRipple * 1.35;
+            float2 shiftB = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.450), thicknessPx) + centerMagPull + parallaxShift + globalRipple * 1.35;
+
+            float2 spectralAxis = outNormal2D * (disp * (1.8 + 4.8 * meniscusSlope) * safeRefrMult);
+            float frostRadius = clamp(frostBlurIntensity, 0.0, 1.0) * clamp(gaussianScatter, 0.0, 14.0) * 0.75;
+
+            half3 colR = sampleFrostedFast(fragCoord + shiftR - spectralAxis * 0.48, frostRadius);
+            half3 colG = sampleFrostedFast(fragCoord + shiftG, frostRadius);
+            half3 colB = sampleFrostedFast(fragCoord + shiftB + spectralAxis * 0.52, frostRadius);
+            half3 refractedRgb = half3(colR.r, colG.g, colB.b);
+
+            float ndv = clamp(surfNormal.z, 0.03, 1.0);
+            float fresnel = schlickFresnelFast(ndv, baseIor);
+            float3 keyLightDir = normalize(float3(-0.42 + tiltClamped.x * 0.5, -0.78 + tiltClamped.y * 0.4, 0.68));
+            float3 halfVecKey = normalize(keyLightDir + float3(0.0, 0.0, 1.0));
+            float specKey = pow(max(dot(surfNormal, halfVecKey), 0.0), 34.0);
+            float crispBevel = exp(-abs(depthPx - 1.5) * 0.85);
+            float specScale = clamp(specularIntensity, 0.0, 2.0);
+
+            half frostVeil = half(clamp(frostBlurIntensity, 0.0, 1.0) * 0.14);
+            half3 glassBody = mix(refractedRgb, refractedRgb * half(0.88) + half3(0.94, 0.97, 1.0) * half(0.16), frostVeil);
+            glassBody = mix(glassBody, half3(lensTint), half(0.04 + fresnel * 0.08));
+            glassBody += half3(0.98, 0.99, 1.0) * half((specKey * 0.65 * (0.3 + 0.7 * edgeRatio) + crispBevel * 0.46 * (0.45 + 0.55 * fresnel)) * specScale);
+
+            float edgeAA = clamp(-sdf / 1.5, 0.0, 1.0) * clamp(lensOpacity, 0.0, 1.0);
+            half3 finalRgb = mix(baseOutside.rgb, clamp(glassBody, half3(0.0), half3(1.0)), half(edgeAA));
+            return half4(finalRgb, baseOutside.a);
+        }
+    """
+
+    /**
      * Stateful GPU controller wrapping Android 13+ [RuntimeShader] for live UI [RenderEffect] refraction.
+     * Automatically selects [LIVE_UI_REFRACTION_LIGHTWEIGHT_AGSL] on Snapdragon 888, Dimensity 1200,
+     * and HyperOS 1 (or if full shader compilation fails on a specific GPU driver).
      */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    class Controller {
-        val runtimeShader: RuntimeShader? = if (RenderPerfProfile.useLightweightShaderPath) {
-            null
-        } else {
-            runCatching { RuntimeShader(LIVE_UI_REFRACTION_AGSL) }.getOrNull()
+    class Controller(context: Context? = null) {
+        private val rawController: LiquidGlassRefractionShader.Controller? =
+            context?.let {
+                runCatching {
+                    LiquidGlassRefractionShader.Controller(
+                        context = it,
+                        fallbackSource = null
+                    )
+                }.getOrNull()
+                    ?.takeIf { ctrl -> ctrl.runtimeShader != null }
+            }
+
+        val usesExternalAgslFile: Boolean = rawController != null
+
+        val runtimeShader: RuntimeShader? = rawController?.runtimeShader ?: run {
+            val primarySource = if (RenderPerfProfile.useLightweightShaderPath) {
+                LIVE_UI_REFRACTION_LIGHTWEIGHT_AGSL
+            } else {
+                LIVE_UI_REFRACTION_AGSL
+            }
+            runCatching { RuntimeShader(primarySource) }.getOrNull()
+                ?: runCatching { RuntimeShader(LIVE_UI_REFRACTION_LIGHTWEIGHT_AGSL) }.getOrNull()
         }
+
+        val isLightweightShader: Boolean =
+            rawController == null && RenderPerfProfile.useLightweightShaderPath
 
         fun buildRenderEffect(
             containerWidthPx: Float,
@@ -465,8 +682,30 @@ object LiveUiRefractionShader {
             envTilt: Offset,
             timeSeconds: Float,
             ripple0: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
-            ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE
+            ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
+            waveFrequency: Float = 0.042f,
+            waveSpeed: Float = 1.65f,
+            waveAmplitude: Float = (0.018f + params.morphEnergy * 0.065f + params.voiceEnergy * 0.055f).coerceIn(0f, 0.25f),
+            waveVisibility: Float = 1.0f
         ): androidx.compose.ui.graphics.RenderEffect? {
+            rawController?.let { external ->
+                return external.buildRenderEffect(
+                    containerWidthPx = containerWidthPx,
+                    containerHeightPx = containerHeightPx,
+                    lensBounds = lensBounds,
+                    config = params.toRefractionConfig(
+                        waveFrequency = waveFrequency,
+                        waveSpeed = waveSpeed,
+                        waveAmplitude = waveAmplitude,
+                        waveVisibility = waveVisibility
+                    ),
+                    envTilt = envTilt,
+                    timeSeconds = timeSeconds,
+                    ripple0 = ripple0,
+                    ripple1 = ripple1
+                )
+            }
+
             val shader = runtimeShader ?: return null
             if (containerWidthPx < 2f || containerHeightPx < 2f) return null
 
@@ -548,80 +787,25 @@ fun Modifier.liveUiLiquidGlassRefraction(
     paramsProvider: () -> LiveUiRefractionParams,
     envTiltProvider: () -> Offset = { Offset.Zero },
     rippleController: TouchRippleController? = null,
-    animateWaves: Boolean = true
-): Modifier = composed {
-    if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-        return@composed this
-    }
-
-    val controller = remember {
-        runCatching { LiveUiRefractionShader.Controller() }.getOrNull()
-    } ?: return@composed this
-
-    var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    var shaderTime by remember { mutableFloatStateOf(0f) }
-    var rippleTickNanos by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(enabled, animateWaves) {
-        if (!enabled || !animateWaves) return@LaunchedEffect
-        var startNanos = 0L
-        var lastAdvanceNanos = 0L
-        while (true) {
-            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
-            if (delayMs > 0L) delay(delayMs)
-            withFrameNanos { frameNanos ->
-                if (startNanos == 0L) startNanos = frameNanos
-                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isActivelyAnimating = true)) {
-                    lastAdvanceNanos = frameNanos
-                    shaderTime = (frameNanos - startNanos) / 1_000_000_000f
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(enabled, rippleController, rippleController?.rippleEpoch) {
-        val rc = rippleController ?: return@LaunchedEffect
-        var now = System.nanoTime()
-        if (!rc.hasActiveRipples(now)) return@LaunchedEffect
-        rippleTickNanos = now
-        while (rc.hasActiveRipples(now)) {
-            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
-            if (delayMs > 0L) delay(delayMs)
-            withFrameNanos {
-                now = System.nanoTime()
-                rippleTickNanos = now
-            }
-        }
-    }
-
-    this
-        .onSizeChanged { containerSize = it }
-        .graphicsLayer {
-            val w = if (size.width > 1f) size.width else containerSize.width.toFloat()
-            val h = if (size.height > 1f) size.height else containerSize.height.toFloat()
-            val bounds = lensBoundsProvider()
-            val params = paramsProvider()
-            val tilt = envTiltProvider()
-            val nowNanos = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
-            val (r0, r1) = rippleController?.sampleSlots(nowNanos)
-                ?: (ActiveRippleUniform.INACTIVE to ActiveRippleUniform.INACTIVE)
-
-            val hasActiveLens = bounds.isValid && params.lensOpacity > 0.005f
-            val hasActiveRipple = r0.strength > 0.001f || r1.strength > 0.001f
-
-            renderEffect = if (hasActiveLens || hasActiveRipple) {
-                controller.buildRenderEffect(
-                    containerWidthPx = w,
-                    containerHeightPx = h,
-                    lensBounds = bounds,
-                    params = params,
-                    envTilt = tilt,
-                    timeSeconds = shaderTime,
-                    ripple0 = r0,
-                    ripple1 = r1
-                )
-            } else {
-                null
-            }
-        }
-}
+    animateWaves: Boolean = true,
+    waveFrequency: Float = 0.042f,
+    waveSpeed: Float = 1.65f,
+    waveAmplitude: Float? = null,
+    waveVisibility: Float = 1.0f
+): Modifier = liquidGlassRefractionEffect(
+    enabled = enabled,
+    lensBoundsProvider = lensBoundsProvider,
+    configProvider = {
+        val params = paramsProvider()
+        params.toRefractionConfig(
+            waveFrequency = waveFrequency,
+            waveSpeed = waveSpeed,
+            waveAmplitude = waveAmplitude
+                ?: (0.018f + params.morphEnergy * 0.065f + params.voiceEnergy * 0.055f).coerceIn(0f, 0.25f),
+            waveVisibility = waveVisibility
+        )
+    },
+    envTiltProvider = envTiltProvider,
+    rippleController = rippleController,
+    animateWaves = animateWaves
+)

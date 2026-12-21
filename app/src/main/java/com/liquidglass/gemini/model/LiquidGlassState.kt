@@ -151,7 +151,10 @@ data class OverlayGeometryConfig(
     val envReflectionIntensity: Float = 0.90f, // 3D cubemap environment lighting & reflections (0.00..2.00)
     val parallaxDepth: Float = 1.00f,     // gyroscope-driven refraction depth parallax (0.00..2.00)
     val refractionIntensity: Float = 1.00f, // master AGSL optical refraction intensity multiplier (0.00..2.50)
-    val audioRefractionMultiplier: Float = 1.00f // voice-activity AGSL refraction & wave multiplier (0.00..2.50)
+    val audioRefractionMultiplier: Float = 1.00f, // voice-activity AGSL refraction & wave multiplier (0.00..2.50)
+    val waveFrequency: Float = 0.042f,    // spatial frequency of liquid surface waves (0.00..0.25)
+    val waveSpeed: Float = 1.65f,         // temporal wave propagation speed (0.00..8.00)
+    val waveAmplitude: Float = 0.032f     // normal ripple amplitude (0.00..0.25)
 )
 
 enum class GeminiWidgetType {
@@ -706,7 +709,10 @@ class OverlayPreferences(context: Context) {
         envReflectionIntensity = prefs.getFloat(KEY_ENV_REFLECTION_INTENSITY, 0.90f).coerceIn(0f, 2.0f),
         parallaxDepth = prefs.getFloat(KEY_PARALLAX_DEPTH, 1.00f).coerceIn(0f, 2.0f),
         refractionIntensity = prefs.getFloat(KEY_REFRACTION_INTENSITY, 1.00f).coerceIn(0f, 2.5f),
-        audioRefractionMultiplier = prefs.getFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, 1.00f).coerceIn(0f, 2.5f)
+        audioRefractionMultiplier = prefs.getFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, 1.00f).coerceIn(0f, 2.5f),
+        waveFrequency = prefs.getFloat(KEY_WAVE_FREQUENCY, 0.042f).coerceIn(0f, 0.25f),
+        waveSpeed = prefs.getFloat(KEY_WAVE_SPEED, 1.65f).coerceIn(0f, 8.0f),
+        waveAmplitude = prefs.getFloat(KEY_WAVE_AMPLITUDE, 0.032f).coerceIn(0f, 0.25f)
     )
 
     fun saveGeometry(config: OverlayGeometryConfig) {
@@ -724,6 +730,9 @@ class OverlayPreferences(context: Context) {
             .putFloat(KEY_PARALLAX_DEPTH, config.parallaxDepth)
             .putFloat(KEY_REFRACTION_INTENSITY, config.refractionIntensity)
             .putFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, config.audioRefractionMultiplier)
+            .putFloat(KEY_WAVE_FREQUENCY, config.waveFrequency)
+            .putFloat(KEY_WAVE_SPEED, config.waveSpeed)
+            .putFloat(KEY_WAVE_AMPLITUDE, config.waveAmplitude)
             .apply()
     }
 
@@ -757,6 +766,9 @@ class OverlayPreferences(context: Context) {
         private const val KEY_PARALLAX_DEPTH = "optical_parallax_depth"
         private const val KEY_REFRACTION_INTENSITY = "optical_refraction_intensity"
         private const val KEY_AUDIO_REFRACTION_MULTIPLIER = "optical_audio_refraction_multiplier"
+        private const val KEY_WAVE_FREQUENCY = "optical_wave_frequency"
+        private const val KEY_WAVE_SPEED = "optical_wave_speed"
+        private const val KEY_WAVE_AMPLITUDE = "optical_wave_amplitude"
         private const val KEY_AUTO_SCREEN_CONTEXT = "auto_screen_context_enabled"
         private const val KEY_PHOTO_CROSS_REF_ENABLED = "photo_cross_ref_enabled"
         private const val KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION = "only_show_on_gemini_activation"

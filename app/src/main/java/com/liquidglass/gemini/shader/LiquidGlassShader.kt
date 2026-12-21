@@ -1276,6 +1276,47 @@ object LiquidGlassShader {
             return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
         }
 
+        float2 gradRoundedBoxFast(float2 p, float2 b, float r) {
+            float e = 1.5;
+            float dx = sdRoundedBoxFast(p + float2(e, 0.0), b, r) - sdRoundedBoxFast(p - float2(e, 0.0), b, r);
+            float dy = sdRoundedBoxFast(p + float2(0.0, e), b, r) - sdRoundedBoxFast(p - float2(0.0, e), b, r);
+            float2 g = float2(dx, dy);
+            float len = length(g);
+            return len > 0.0001 ? g / len : float2(0.0, -1.0);
+        }
+
+        float evalCauchyIorFast(float nD, float disp, float lambdaUm) {
+            float B = 0.0155 * disp * (0.65 + 0.35 * (max(nD - 1.0, 0.08) / 0.46));
+            float invL2 = 1.0 / (lambdaUm * lambdaUm);
+            return clamp(nD + B * (invL2 - 2.89660), 1.0, 2.55);
+        }
+
+        float2 snellShiftFast(float3 normal, float ior, float thicknessPx) {
+            float3 refracted = refract(float3(0.0, 0.0, -1.0), normal, 1.0 / max(ior, 1.0));
+            return (refracted.xy / max(-refracted.z, 0.24)) * thicknessPx;
+        }
+
+        float schlickFresnelFast(float ndv, float ior) {
+            float r0 = (ior - 1.0) / (ior + 1.0);
+            float f0 = r0 * r0;
+            float c = clamp(1.0 - ndv, 0.0, 1.0);
+            float c2 = c * c;
+            return f0 + (1.0 - f0) * (c2 * c2 * c);
+        }
+
+        float2 evalRippleFast(float2 coord, float4 rip, float strength) {
+            if (rip.z <= 0.001 || rip.w <= 0.001) {
+                return float2(0.0);
+            }
+            float2 d = coord - rip.xy;
+            float dist = length(d);
+            float ringDist = dist - rip.z * 300.0;
+            float envelope = exp(-(ringDist * ringDist) / 1800.0) * rip.w;
+            float wave = sin(ringDist * 0.14 - rip.z * 10.0) * envelope;
+            float2 dir = dist > 0.5 ? (d / dist) : float2(0.0, 1.0);
+            return dir * wave * 12.0 * strength;
+        }
+
         half4 main(float2 fragCoord) {
             float2 p = fragCoord - cardCenter;
             float r = min(cornerRadius, min(cardHalfSize.x, cardHalfSize.y));
@@ -1301,30 +1342,52 @@ object LiquidGlassShader {
 
             float insideDepth = max(-d, 0.0);
             float minAxis = max(min(cardHalfSize.x, cardHalfSize.y), 12.0);
-            float rimWidth = clamp(minAxis * 0.46, 16.0, 40.0);
+            float rimWidth = clamp(minAxis * 0.46, 16.0, 42.0);
             float edgeRatio = clamp(1.0 - insideDepth / rimWidth, 0.0, 1.0);
-            float2 safeNorm = (length(p) > 0.001) ? normalize(normP) : float2(0.0, -1.0);
+            float meniscusSlope = edgeRatio * edgeRatio;
 
-            float refrScale = clamp(refractionIntensity, 0.0, 2.0) * (0.45 + 0.55 * clamp(refractionIndex - 1.0, 0.1, 1.2));
-            float2 shift = -safeNorm * (edgeRatio * edgeRatio * 18.0 * refrScale) +
-                envTilt * (10.0 * clamp(parallaxDepth, 0.0, 1.5));
+            // Curved convex meniscus normal for real Snell optical refraction
+            float2 outNormal2D = gradRoundedBoxFast(p, cardHalfSize, r);
+            float2 tiltClamped = clamp(envTilt, float2(-1.0), float2(1.0));
+            float2 normalXY = outNormal2D * (0.14 + 0.80 * meniscusSlope) + normP * 0.20;
+            float nxyLen = length(normalXY);
+            if (nxyLen > 0.94) {
+                normalXY = (normalXY / nxyLen) * 0.94;
+            }
+            float3 surfNormal = normalize(float3(normalXY, sqrt(max(1.0 - dot(normalXY, normalXY), 0.05))));
+
+            float baseIor = clamp(refractionIndex, 1.0, 2.2);
+            float disp = clamp(dispersionIntensity, 0.0, 2.5);
+            float refrScale = clamp(refractionIntensity, 0.0, 2.0);
+            float thicknessPx = (18.0 + 20.0 * edgeRatio) * refrScale;
+            float2 parallaxShift = tiltClamped * (12.0 * clamp(parallaxDepth, 0.0, 1.5)) * (0.45 + 0.55 * refrScale);
+            float2 rippleShift = evalRippleFast(fragCoord, ripple0, 0.65 + 0.35 * refrScale) +
+                                 evalRippleFast(fragCoord, ripple1, 0.65 + 0.35 * refrScale);
+
+            float2 shiftR = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.656), thicknessPx) + parallaxShift + rippleShift;
+            float2 shiftG = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.532), thicknessPx) + parallaxShift + rippleShift;
+            float2 shiftB = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.450), thicknessPx) + parallaxShift + rippleShift;
 
             float3 bg;
             if (hasBackdrop > 0.5) {
                 float2 resMax = max(resolution - float2(0.5), float2(1.0));
-                float2 baseCoord = clamp(fragCoord + shift, float2(0.5), resMax);
-                float split = clamp(dispersionIntensity, 0.0, 2.0) * (edgeRatio * 2.2 + activeEnergy * 0.4);
-                float2 cR = clamp(baseCoord - safeNorm * split, float2(0.5), resMax);
-                float2 cB = clamp(baseCoord + safeNorm * split, float2(0.5), resMax);
+                float2 spectralSplit = outNormal2D * (disp * (edgeRatio * 2.0 + activeEnergy * 0.4) * refrScale);
+                float2 cR = clamp(fragCoord + shiftR - spectralSplit * 0.45, float2(0.5), resMax);
+                float2 cG = clamp(fragCoord + shiftG, float2(0.5), resMax);
+                float2 cB = clamp(fragCoord + shiftB + spectralSplit * 0.48, float2(0.5), resMax);
                 bg = float3(
                     float(backdrop.eval(cR).r),
-                    float(backdrop.eval(baseCoord).g),
+                    float(backdrop.eval(cG).g),
                     float(backdrop.eval(cB).b)
                 );
             } else {
                 float gradY = clamp(normP.y * 0.5 + 0.5, 0.0, 1.0);
                 bg = mix(float3(0.024, 0.026, 0.036), float3(0.012, 0.014, 0.022), gradY);
             }
+
+            // Physical Schlick Fresnel grazing reflectance
+            float ndv = clamp(surfNormal.z, 0.03, 1.0);
+            float fresnel = schlickFresnelFast(ndv, baseIor);
 
             // Deep smoked-obsidian upper glass dome melting smoothly into crystal-clear lower lens
             float dropletDark = (1.0 - smoothstep(-0.24, 0.40, normP.y)) * 0.94;
@@ -1355,14 +1418,17 @@ object LiquidGlassShader {
                                 (float3(0.38, 0.54, 1.00) * wCobalt * 0.36);
             col += prismWaves * prismVis * (0.82 + 0.58 * activeEnergy);
 
-            // Crisp silver-white chrome meniscus rim stroke + top studio specular highlight
+            // Crisp silver-white chrome meniscus rim stroke + Fresnel sheen + top studio specular highlight
             float3 silverRim = mix(float3(0.98, 0.98, 0.99), float3(0.90, 0.94, 0.98), smoothstep(-0.4, 0.6, normP.y));
             float rimLine = exp(-abs(insideDepth - 1.35) / 1.05);
             float bottomRimBoost = 0.32 + 0.68 * smoothstep(-0.25, 0.75, normP.y);
             float topHighlight = smoothstep(0.05, -0.92, normP.y) * exp(-insideDepth * 0.095);
+            float3 keyLightDir = normalize(float3(-0.38 + tiltClamped.x * 0.45, -0.78 + tiltClamped.y * 0.35, 0.68));
+            float3 halfVec = normalize(keyLightDir + float3(0.0, 0.0, 1.0));
+            float studioSpec = pow(max(dot(surfNormal, halfVec), 0.0), 36.0) * (0.30 + 0.70 * edgeRatio);
             float specMul = clamp(specularIntensity, 0.0, 2.0);
-            col += silverRim * (rimLine * 0.72 * bottomRimBoost * specMul);
-            col += float3(0.96, 0.98, 1.0) * (topHighlight * 0.18 * specMul);
+            col += silverRim * ((rimLine * 0.72 * bottomRimBoost + fresnel * 0.22 * edgeRatio) * specMul);
+            col += float3(0.96, 0.98, 1.0) * ((topHighlight * 0.18 + studioSpec * 0.28) * specMul);
             col = clamp(col, 0.0, 1.0);
 
             float bodyAlpha = clamp(0.88 + 0.10 * edgeRatio + 0.06 * prismVis, 0.86, 1.0);

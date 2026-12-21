@@ -412,7 +412,7 @@ fun FullPageAssistantSheet(
         val fullProgress = ((currentFraction - FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION) /
             (FullPageAssistantFormatter.FULL_PAGE_HEIGHT_FRACTION - FullPageAssistantFormatter.HALF_SHEET_HEIGHT_FRACTION))
             .coerceIn(0f, 1f)
-        val dynamicCorner = 48.dp * (1f - fullProgress)
+        val dynamicCorner = 52.dp * (1f - fullProgress)
         val sheetShape = RoundedCornerShape(
             topStart = 0.dp,
             topEnd = 0.dp,
@@ -921,7 +921,10 @@ private fun HalfSheetWarmSmokedBackdrop(
     }
 
     if (useHalfSheetAgsl && shaderController != null && shaderBrush != null) {
-        val isSheetShaderActive = state.audioLevel > 0.02f || morphEnergy > 0.02f
+        val isTypingInSheet = state.isInputFocused ||
+            (state.searchQuery.isNotBlank() && state.voiceState != VoiceSessionState.SPEAKING)
+        val sheetWaveVisibility = if (isTypingInSheet) 0f else 1f
+        val isSheetShaderActive = !isTypingInSheet && (state.audioLevel > 0.02f || morphEnergy > 0.02f)
         val envTiltState = rememberEnvironmentTiltState(enabled = animateClock && isSheetShaderActive)
         var shaderTime by remember { mutableFloatStateOf(0f) }
 
@@ -952,10 +955,10 @@ private fun HalfSheetWarmSmokedBackdrop(
                 cardHalfSize = Offset(size.width * 0.5f - 1.5f, size.height * 0.5f - 1.5f),
                 cornerRadius = radiusPx,
                 stageProgress = 1.0f,
-                morphEnergy = morphEnergy,
-                voiceEnergy = state.audioLevel,
+                morphEnergy = if (isTypingInSheet) 0f else morphEnergy,
+                voiceEnergy = if (isTypingInSheet) 0f else state.audioLevel,
                 time = shaderTime,
-                audioLevel = state.audioLevel,
+                audioLevel = if (isTypingInSheet) 0f else state.audioLevel,
                 backdrop = backdropBitmap,
                 backdropOffsetInScreen = sheetOriginInRoot,
                 backdropScaleX = scaleX,
@@ -966,6 +969,7 @@ private fun HalfSheetWarmSmokedBackdrop(
                 ambientAccentR = ambientAccent.red,
                 ambientAccentG = ambientAccent.green,
                 ambientAccentB = ambientAccent.blue,
+                waveVisibility = sheetWaveVisibility,
                 refractionIndex = state.geometry.refractionIndex,
                 dispersionIntensity = state.geometry.dispersionIntensity,
                 frostBlurIntensity = state.geometry.frostBlurIntensity,
@@ -1553,7 +1557,7 @@ private fun LiveVoiceSessionStrip(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(28.dp))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -1570,7 +1574,7 @@ private fun LiveVoiceSessionStrip(
                         Color.White.copy(alpha = 0.14f)
                     )
                 ),
-                shape = RoundedCornerShape(22.dp)
+                shape = RoundedCornerShape(28.dp)
             )
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("live_voice_session_strip"),

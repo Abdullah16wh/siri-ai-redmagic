@@ -47,6 +47,43 @@ class LiveUiRefractionShaderTest {
     }
 
     @Test
+    fun lightweightAgslShaderSource_declaresMatchingUniformsAndOpticsWithoutLoops() {
+        val fullSrc = LiveUiRefractionShader.LIVE_UI_REFRACTION_AGSL
+        val lightSrc = LiveUiRefractionShader.LIVE_UI_REFRACTION_LIGHTWEIGHT_AGSL
+        val uniformRegex = Regex("""uniform\s+\w+\s+(\w+)\s*;""")
+
+        val fullUniforms = uniformRegex.findAll(fullSrc).map { it.groupValues[1] }.toList()
+        val lightUniforms = uniformRegex.findAll(lightSrc).map { it.groupValues[1] }.toList()
+
+        assertEquals(
+            "Lightweight live-UI shader must match full shader uniform signature",
+            fullUniforms.toSet(),
+            lightUniforms.toSet()
+        )
+        for (uniformName in lightUniforms) {
+            val occurrences = Regex("""\b$uniformName\b""").findAll(lightSrc).count()
+            assertTrue(
+                "Uniform '$uniformName' must be used in lightweight AGSL code beyond its declaration",
+                occurrences >= 2
+            )
+        }
+
+        assertTrue(lightSrc.contains("uniform shader ${LiveUiRefractionShader.CONTENT_UNIFORM};"))
+        assertTrue(lightSrc.contains("content.eval("))
+        assertTrue(lightSrc.contains("half4 main(float2 fragCoord)"))
+        assertTrue(lightSrc.contains("refract(float3(0.0, 0.0, -1.0)"))
+        assertTrue(lightSrc.contains("evalCauchyIorFast("))
+        assertTrue(lightSrc.contains("schlickFresnelFast("))
+        assertTrue(lightSrc.contains("sampleFrostedFast("))
+        assertTrue(lightSrc.contains("evalRippleFast("))
+
+        assertFalse("Lightweight shader must not contain heavy for-loops", lightSrc.contains("for ("))
+        assertFalse(lightSrc.contains("sampler2D"))
+        assertFalse(lightSrc.contains("gl_FragCoord"))
+        assertFalse(lightSrc.contains("texture2D"))
+    }
+
+    @Test
     fun sdRoundBox_matchesExpectedSignedDistances() {
         val halfW = 100f
         val halfH = 60f

@@ -240,17 +240,33 @@ fun LiquidGlassOverlayUI(
     }
 
     var localInputFocused by remember { mutableStateOf(false) }
+    var lastInputWasTyped by remember { mutableStateOf(false) }
     val effectiveInputFocused = state.isInputFocused || localInputFocused
+    LaunchedEffect(effectiveInputFocused, state.searchQuery, state.voiceState) {
+        if (effectiveInputFocused || state.searchQuery.isNotBlank()) {
+            lastInputWasTyped = true
+        } else if (state.voiceState == VoiceSessionState.LISTENING || state.voiceState == VoiceSessionState.SPEAKING) {
+            lastInputWasTyped = false
+        } else if (state.voiceState == VoiceSessionState.IDLE) {
+            lastInputWasTyped = false
+        }
+    }
+    val suppressForTyping = effectiveInputFocused ||
+        (state.searchQuery.isNotBlank() && state.voiceState != VoiceSessionState.SPEAKING) ||
+        (lastInputWasTyped && (state.voiceState == VoiceSessionState.THINKING || state.voiceState == VoiceSessionState.CONNECTING))
+
     val showAmbientWaves = shouldShowAmbientGlassWaves(
         isInputFocused = effectiveInputFocused,
         searchQuery = state.searchQuery,
-        voiceState = state.voiceState
+        voiceState = state.voiceState,
+        lastInputWasTyped = lastInputWasTyped
     )
     val showReactiveWaves = shouldShowReactiveWaves(
         voiceState = state.voiceState,
         isInputFocused = effectiveInputFocused,
         searchQuery = state.searchQuery,
-        audioLevel = state.audioLevel
+        audioLevel = state.audioLevel,
+        lastInputWasTyped = lastInputWasTyped
     )
     val waveVisibility by animateFloatAsState(
         targetValue = if (showAmbientWaves) 1f else 0f,
@@ -263,21 +279,14 @@ fun LiquidGlassOverlayUI(
         label = "reactive_wave_alpha"
     )
 
-    val isThinkingOrConnecting = state.voiceState == VoiceSessionState.CONNECTING ||
-        state.voiceState == VoiceSessionState.THINKING
-
     val smoothedAudioLevel by animateFloatAsState(
-        targetValue = when {
-            !showAmbientWaves -> 0f
-            isThinkingOrConnecting && state.audioLevel < 0.18f -> 0.22f
-            else -> state.audioLevel.coerceIn(0f, 1f)
-        },
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f),
+        targetValue = if (suppressForTyping) 0f else state.audioLevel.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 400f),
         label = "audio_level"
     )
 
     val voiceEnergy by animateFloatAsState(
-        targetValue = if (isLiveVoice && showAmbientWaves) 1f else 0f,
+        targetValue = if (isLiveVoice && !suppressForTyping) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
         label = "voice_energy"
     )
@@ -348,7 +357,7 @@ fun LiquidGlassOverlayUI(
                 hasRichWidget = hasRichWidget
             ).dp
         }
-        val expandedRadius = 52.dp
+        val expandedRadius = (expandedHeight * 0.28f).coerceIn(52.dp, 64.dp)
 
         val targetWidth = when (state.mode) {
             OverlayMode.COMPACT_DROPLET -> compactWidth
@@ -680,14 +689,23 @@ fun LiquidGlassOverlayUI(
                             animateClock = animateClock,
                             ambientPrimary = smoothAmbPrimary,
                             ambientAccent = smoothAmbAccent,
-                            onQueryChange = onSearchQueryChange,
-                            onSubmitQuery = onSubmitQuery,
+                            onQueryChange = { q ->
+                                if (q.isNotBlank()) lastInputWasTyped = true
+                                onSearchQueryChange(q)
+                            },
+                            onSubmitQuery = { submitted ->
+                                localInputFocused = false
+                                lastInputWasTyped = true
+                                onSubmitQuery(submitted)
+                            },
                             onFocusChanged = { focused ->
                                 localInputFocused = focused
+                                if (focused) lastInputWasTyped = true
                                 onInputFocusChanged(focused)
                             },
                             onMicClick = {
                                 localInputFocused = false
+                                lastInputWasTyped = false
                                 onLongPressVoice()
                             }
                         )
@@ -717,6 +735,7 @@ fun LiquidGlassOverlayUI(
                             ambientAccent = smoothAmbAccent,
                             onToggleVoice = {
                                 localInputFocused = false
+                                lastInputWasTyped = false
                                 onLongPressVoice()
                             },
                             onRefreshCapture = onSwipeDownCapture,
@@ -743,26 +762,29 @@ private data class SiriWaveSpec(
 internal fun shouldShowAmbientGlassWaves(
     isInputFocused: Boolean,
     searchQuery: String,
-    voiceState: VoiceSessionState
+    voiceState: VoiceSessionState,
+    lastInputWasTyped: Boolean = false
 ): Boolean {
-    return !(isInputFocused ||
-        (searchQuery.isNotBlank() && voiceState != VoiceSessionState.SPEAKING))
+    val isTypingNow = isInputFocused ||
+        (searchQuery.isNotBlank() && voiceState != VoiceSessionState.SPEAKING)
+    val isPendingTypedReply = lastInputWasTyped &&
+        (voiceState == VoiceSessionState.THINKING || voiceState == VoiceSessionState.CONNECTING)
+    return !(isTypingNow || isPendingTypedReply)
 }
 
 internal fun shouldShowReactiveWaves(
     voiceState: VoiceSessionState,
     isInputFocused: Boolean,
     searchQuery: String,
-    audioLevel: Float
+    audioLevel: Float,
+    lastInputWasTyped: Boolean = false
 ): Boolean {
-    if (!shouldShowAmbientGlassWaves(isInputFocused, searchQuery, voiceState)) {
+    if (!shouldShowAmbientGlassWaves(isInputFocused, searchQuery, voiceState, lastInputWasTyped)) {
         return false
     }
-    val isVoiceActive = voiceState == VoiceSessionState.LISTENING ||
-        voiceState == VoiceSessionState.SPEAKING ||
-        voiceState == VoiceSessionState.CONNECTING ||
-        voiceState == VoiceSessionState.THINKING
-    return isVoiceActive || audioLevel > 0.08f
+    val isTalking = voiceState == VoiceSessionState.LISTENING ||
+        voiceState == VoiceSessionState.SPEAKING
+    return isTalking || audioLevel > 0.08f
 }
 
 private val SIRI_WAVE_SPECS = listOf(
@@ -786,26 +808,26 @@ private fun SiriWaveRibbon(
 ) {
     val density = LocalDensity.current
     val wavePaths = remember { List(SIRI_WAVE_SPECS.size) { Path() } }
-    val strokePx = remember(density) { (1.55f * density.density).coerceIn(2.0f, 4.8f) }
+    val strokePx = remember(density) { (1.85f * density.density).coerceIn(2.4f, 5.4f) }
     val auraStroke = remember(strokePx) {
-        Stroke(width = strokePx * 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        Stroke(width = strokePx * 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     }
     val bodyStroke = remember(strokePx) {
-        Stroke(width = strokePx * 1.05f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        Stroke(width = strokePx * 1.12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     }
     val spineStroke = remember(strokePx) {
-        Stroke(width = strokePx * 0.38f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        Stroke(width = strokePx * 0.42f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     }
-    val auraColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.24f) } }
-    val bodyColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.96f) } }
-    val spineColor = remember { Color.White.copy(alpha = 0.72f) }
+    val auraColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.28f) } }
+    val bodyColors = remember { SIRI_WAVE_SPECS.map { it.color.copy(alpha = 0.98f) } }
+    val spineColor = remember { Color.White.copy(alpha = 0.80f) }
 
     Canvas(modifier = modifier) {
         val phase = timeProvider()
         val w = size.width
         val h = size.height
         val midY = h * 0.5f
-        val energy = (0.28f + audioLevel * 0.72f).coerceIn(0.28f, 1.0f)
+        val energy = (0.35f + audioLevel * 0.85f).coerceIn(0.35f, 1.25f)
 
         val steps = 64
         val twoPi = 2f * PI.toFloat()
@@ -822,8 +844,8 @@ private fun SiriWaveRibbon(
             } else {
                 0f
             }
-            val trackEnergy = (energy * 0.65f + bandSlice * 0.55f).coerceIn(0.28f, 1.15f)
-            val maxAmp = (h * 0.31f) * trackEnergy * spec.ampMul
+            val trackEnergy = (energy * 0.65f + bandSlice * 0.65f).coerceIn(0.34f, 1.30f)
+            val maxAmp = (h * 0.38f) * trackEnergy * spec.ampMul
             val trackY = midY + h * spec.baselineFrac
 
             var prevX = 0f
@@ -1353,7 +1375,7 @@ fun NestedFrostedWidgetPill(
             .fillMaxWidth()
             .height(74.dp)
             .testTag("nested_frosted_widget_pill")
-            .clip(RoundedCornerShape(30.dp))
+            .clip(RoundedCornerShape(32.dp))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -1370,7 +1392,7 @@ fun NestedFrostedWidgetPill(
                         Color.White.copy(alpha = 0.04f)
                     )
                 ),
-                shape = RoundedCornerShape(30.dp)
+                shape = RoundedCornerShape(32.dp)
             )
     ) {
         GeminiRichWidgetBody(

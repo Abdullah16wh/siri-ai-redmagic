@@ -1396,6 +1396,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     mode = when (it.mode) {
                         OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
                         OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
+                        OverlayMode.ASK_BAR -> OverlayMode.ASK_BAR
+                        OverlayMode.EXPANDED_CARD -> OverlayMode.EXPANDED_CARD
                         else -> OverlayMode.COMPACT_DROPLET
                     },
                     engineMode = engineMode,

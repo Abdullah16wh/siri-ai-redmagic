@@ -23,6 +23,9 @@ class LiquidGlassShaderTest {
         assertEquals(1.00f, defaults.parallaxDepth, 0.001f)
         assertEquals(1.00f, defaults.refractionIntensity, 0.001f)
         assertEquals(1.00f, defaults.audioRefractionMultiplier, 0.001f)
+        assertEquals(0.042f, defaults.waveFrequency, 0.001f)
+        assertEquals(1.65f, defaults.waveSpeed, 0.001f)
+        assertEquals(0.032f, defaults.waveAmplitude, 0.001f)
         assertTrue(defaults.frostBlurIntensity in 0.0f..1.0f)
         assertTrue(defaults.gaussianScatter in 0.0f..18.0f)
         assertTrue(defaults.specularIntensity in 0.0f..2.0f)
@@ -30,6 +33,9 @@ class LiquidGlassShaderTest {
         assertTrue(defaults.parallaxDepth in 0.0f..2.0f)
         assertTrue(defaults.refractionIntensity in 0.0f..2.5f)
         assertTrue(defaults.audioRefractionMultiplier in 0.0f..2.5f)
+        assertTrue(defaults.waveFrequency in 0.0f..0.25f)
+        assertTrue(defaults.waveSpeed in 0.0f..8.0f)
+        assertTrue(defaults.waveAmplitude in 0.0f..0.25f)
     }
 
     @Test
@@ -273,6 +279,24 @@ class LiquidGlassShaderTest {
                 isInputFocused = false,
                 searchQuery = "What is the weather?",
                 voiceState = com.liquidglass.gemini.model.VoiceSessionState.LISTENING
+            )
+        )
+        // Typed query submitted -> THINKING keeps ALL waves hidden
+        assertTrue(
+            !com.liquidglass.gemini.ui.shouldShowAmbientGlassWaves(
+                isInputFocused = false,
+                searchQuery = "",
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.THINKING,
+                lastInputWasTyped = true
+            )
+        )
+        assertTrue(
+            !com.liquidglass.gemini.ui.shouldShowReactiveWaves(
+                voiceState = com.liquidglass.gemini.model.VoiceSessionState.THINKING,
+                isInputFocused = false,
+                searchQuery = "",
+                audioLevel = 0f,
+                lastInputWasTyped = false
             )
         )
         // Idle unfocused state keeps ambient prism dome waves, but hides reactive voice ribbon

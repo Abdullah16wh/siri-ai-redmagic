@@ -639,6 +639,15 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         updateGeometry { it.copy(audioRefractionMultiplier = snapped.coerceIn(0f, 2.5f)) }
     }
 
+    fun updateWaveFrequency(value: Float) =
+        updateGeometry { it.copy(waveFrequency = value.coerceIn(0f, 0.25f)) }
+
+    fun updateWaveSpeed(value: Float) =
+        updateGeometry { it.copy(waveSpeed = value.coerceIn(0f, 8.0f)) }
+
+    fun updateWaveAmplitude(value: Float) =
+        updateGeometry { it.copy(waveAmplitude = value.coerceIn(0f, 0.25f)) }
+
     fun resetAudioSettings() {
         updateVoiceConfig {
             it.copy(
@@ -664,7 +673,10 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             envReflectionIntensity = 0.90f,
             parallaxDepth = 1.00f,
             refractionIntensity = 1.00f,
-            audioRefractionMultiplier = 1.00f
+            audioRefractionMultiplier = 1.00f,
+            waveFrequency = 0.042f,
+            waveSpeed = 1.65f,
+            waveAmplitude = 0.032f
         )
     }
 

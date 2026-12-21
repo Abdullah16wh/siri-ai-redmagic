@@ -1,0 +1,220 @@
+// Liquid-Glass Optical Refraction Runtime Shader (Android 13+ / API 33+ AGSL)
+// Features:
+// - Configurable base and per-channel RGB indices of refraction (IOR) with Cauchy dispersion
+// - Configurable spatial wave frequency, temporal wave speed, amplitude, and visibility gate
+// - Analytical rounded-box SDF meniscus normal with real Snell refraction & Schlick Fresnel sheen
+// - Zero for-loops for smooth execution on Snapdragon 888, Dimensity 1200, and HyperOS 1 GPUs
+
+uniform shader content;
+uniform float2 resolution;
+uniform float2 lensCenter;
+uniform float2 lensHalfSize;
+uniform float cornerRadius;
+
+// Configurable optical refraction indices & dispersion
+uniform float refractionIndex;          // Base Fraunhofer d-line refractive index n_d (1.0 .. 2.4)
+uniform float3 refractionIndicesRgb;    // Explicit per-channel (R, G, B) refractive indices
+uniform float dispersionIntensity;      // Extra Cauchy wavelength spread multiplier (0.0 .. 3.0)
+uniform float refractionIntensity;      // Overall optical bend strength multiplier (0.0 .. 2.5)
+uniform float edgeRefractionThickness;  // Apparent curved glass edge thickness in px (4.0 .. 96.0)
+
+// Configurable liquid wave frequency parameters
+uniform float waveFrequency;            // Spatial frequency of liquid surface waves (0.0 .. 0.25)
+uniform float waveSpeed;                // Temporal wave propagation speed (0.0 .. 8.0)
+uniform float waveAmplitude;            // Normal ripple amplitude (0.0 .. 0.25)
+uniform float waveVisibility;           // Smooth visibility gate: 0.0 (typing/quiet) .. 1.0 (active)
+uniform float time;                     // Elapsed animation time in seconds
+uniform float voiceEnergy;              // Reactive voice energy boost (0.0 .. 1.0)
+
+// Surface finish, depth parallax & interactive ripples
+uniform float frostBlurIntensity;       // Frosted body veil & scatter amount (0.0 .. 1.0)
+uniform float gaussianScatter;          // Scatter radius in px (0.0 .. 16.0)
+uniform float specularIntensity;        // Studio specular & silver bevel intensity (0.0 .. 2.0)
+uniform float2 envTilt;                 // Normalized device tilt (-1.0 .. 1.0)
+uniform float parallaxDepth;            // Gyroscope depth shift strength (0.0 .. 2.0)
+uniform float4 ripple0;                 // Touch ripple slot 0: (x, y, progress, strength)
+uniform float4 ripple1;                 // Touch ripple slot 1: (x, y, progress, strength)
+uniform float3 lensTint;                // Subtle glass tint color in linear RGB
+uniform float lensOpacity;              // Master opacity of the glass lens (0.0 .. 1.0)
+
+float sdRoundBox(float2 p, float2 b, float r) {
+    float cr = clamp(r, 0.0, min(b.x, b.y));
+    float2 q = abs(p) - b + float2(cr);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
+}
+
+float2 gradRoundBox(float2 p, float2 b, float r) {
+    float e = 1.5;
+    float dx = sdRoundBox(p + float2(e, 0.0), b, r) - sdRoundBox(p - float2(e, 0.0), b, r);
+    float dy = sdRoundBox(p + float2(0.0, e), b, r) - sdRoundBox(p - float2(0.0, e), b, r);
+    float2 g = float2(dx, dy);
+    float len = length(g);
+    return len > 0.0001 ? g / len : float2(0.0, -1.0);
+}
+
+// Computes orthogonal liquid wave normal perturbation driven by configurable frequency & speed
+float2 evalLiquidWaveNormal(float2 localP, float edgeRatio, float safeWaveVis) {
+    float amp = clamp(waveAmplitude, 0.0, 0.25) * safeWaveVis;
+    if (amp <= 0.0001) {
+        return float2(0.0);
+    }
+    float freq = clamp(waveFrequency, 0.0, 0.25);
+    float speed = clamp(waveSpeed, 0.0, 8.0);
+    float energyGain = 1.0 + clamp(voiceEnergy, 0.0, 1.0) * 1.45;
+    float phase = time * speed * (0.85 + 0.35 * clamp(voiceEnergy, 0.0, 1.0));
+    float crossFreq = freq * 0.72;
+
+    float wx = sin(localP.y * freq + phase) * cos(localP.x * crossFreq - phase * 0.68);
+    float wy = cos(localP.x * freq - phase * 0.92) * sin(localP.y * crossFreq + phase * 0.56);
+    float envelope = 0.30 + 0.70 * edgeRatio;
+    return float2(wx, wy) * (amp * energyGain * envelope);
+}
+
+// Radial touch ripple displacement scaled by spatial wave frequency
+float2 evalRippleDisplacement(float2 coord, float4 rip, float strength, float safeWaveVis) {
+    if (rip.z <= 0.001 || rip.w <= 0.001 || safeWaveVis <= 0.001) {
+        return float2(0.0);
+    }
+    float2 d = coord - rip.xy;
+    float dist = length(d);
+    float progress = rip.z;
+    float ringDist = dist - progress * 340.0;
+    float envelope = exp(-(ringDist * ringDist) / 1650.0) * rip.w * safeWaveVis;
+    float spatialK = clamp(waveFrequency * 3.2, 0.06, 0.32);
+    float speedK = clamp(waveSpeed * 5.8, 4.0, 18.0);
+    float wave = sin(ringDist * spatialK - progress * speedK) * envelope;
+    float2 dir = dist > 0.5 ? (d / dist) : float2(0.0, 1.0);
+    return dir * wave * 16.0 * strength;
+}
+
+half4 sampleClamped(float2 coord) {
+    float2 safeMax = max(resolution - float2(1.0), float2(1.0));
+    return content.eval(clamp(coord, float2(0.5), safeMax));
+}
+
+// Loop-free 5-tap frosted Gaussian micro-scatter
+half3 sampleFrosted(float2 coord, float blurRadiusPx) {
+    if (blurRadiusPx < 0.40) {
+        return sampleClamped(coord).rgb;
+    }
+    float r = blurRadiusPx * 0.72;
+    half3 acc = sampleClamped(coord).rgb * half(0.36);
+    acc += sampleClamped(coord + float2( r,  0.0)).rgb * half(0.16);
+    acc += sampleClamped(coord + float2(-r,  0.0)).rgb * half(0.16);
+    acc += sampleClamped(coord + float2( 0.0,  r)).rgb * half(0.16);
+    acc += sampleClamped(coord + float2( 0.0, -r)).rgb * half(0.16);
+    return acc;
+}
+
+// Resolves effective per-channel IOR by blending explicit RGB indices with base n_d & Cauchy dispersion
+float3 resolveChannelIors() {
+    float baseN = clamp(refractionIndex, 1.0, 2.4);
+    float disp = clamp(dispersionIntensity, 0.0, 3.0);
+    float3 explicitRgb = clamp(refractionIndicesRgb, float3(1.0), float3(2.65));
+
+    // Fraunhofer C (656 nm), Green (532 nm), and Blue (450 nm) Cauchy offsets relative to d-line (587.6 nm)
+    float B = 0.0165 * disp * (0.65 + 0.35 * (max(baseN - 1.0, 0.08) / 0.46));
+    float3 cauchyOffsets = float3(-0.5727, 0.6365, 2.0417) * B;
+
+    // Preserve explicit channel separation while letting dispersionIntensity scale chromatic spread
+    float3 deltaFromBase = (explicitRgb - float3(baseN)) * clamp(disp, 0.0, 2.0);
+    return clamp(float3(baseN) + deltaFromBase + cauchyOffsets * 0.45, float3(1.0), float3(2.65));
+}
+
+float2 snellShift(float3 normal, float ior, float thicknessPx) {
+    float3 refracted = refract(float3(0.0, 0.0, -1.0), normal, 1.0 / max(ior, 1.0));
+    float denom = max(-refracted.z, 0.22);
+    return (refracted.xy / denom) * thicknessPx;
+}
+
+float schlickFresnel(float ndv, float ior) {
+    float r0 = (ior - 1.0) / (ior + 1.0);
+    float f0 = r0 * r0;
+    float c = clamp(1.0 - ndv, 0.0, 1.0);
+    float c2 = c * c;
+    return f0 + (1.0 - f0) * (c2 * c2 * c);
+}
+
+half4 main(float2 fragCoord) {
+    float safeWaveVis = clamp(waveVisibility, 0.0, 1.0);
+    float safeRefrMult = clamp(refractionIntensity, 0.0, 2.5);
+    float rippleGain = 0.55 + 0.45 * safeRefrMult;
+    float2 globalRipple =
+        evalRippleDisplacement(fragCoord, ripple0, rippleGain, safeWaveVis) +
+        evalRippleDisplacement(fragCoord, ripple1, rippleGain, safeWaveVis);
+
+    if (lensHalfSize.x < 2.0 || lensHalfSize.y < 2.0 || lensOpacity <= 0.005) {
+        return sampleClamped(fragCoord + globalRipple);
+    }
+
+    float2 localP = fragCoord - lensCenter;
+    float sdf = sdRoundBox(localP, lensHalfSize, cornerRadius);
+    if (sdf > 30.0) {
+        return sampleClamped(fragCoord + globalRipple);
+    }
+
+    half4 baseOutside = sampleClamped(fragCoord + globalRipple);
+    if (sdf > 0.0) {
+        // Subtle neutral obsidian elevation shadow + soft cool caustic bloom below the rim
+        float shadowT = exp(-sdf * 0.12) * lensOpacity;
+        float causticHalo = exp(-sdf * 0.17) * 0.22 * clamp(specularIntensity, 0.0, 2.0) * lensOpacity;
+        half3 shaded = baseOutside.rgb * half(1.0 - shadowT * 0.30);
+        shaded += half3(lensTint) * half(causticHalo * 0.12);
+        return half4(clamp(shaded, half3(0.0), half3(1.0)), baseOutside.a);
+    }
+
+    float depthPx = -sdf;
+    float minAxis = max(min(lensHalfSize.x, lensHalfSize.y), 12.0);
+    float rimWidth = clamp(minAxis * 0.44, 16.0, 48.0);
+    float edgeRatio = clamp(1.0 - depthPx / rimWidth, 0.0, 1.0);
+    float meniscusSlope = edgeRatio * edgeRatio;
+
+    float2 outNormal2D = gradRoundBox(localP, lensHalfSize, cornerRadius);
+    float2 wavePerturb = evalLiquidWaveNormal(localP, edgeRatio, safeWaveVis);
+    float2 normLocal = localP / max(lensHalfSize, float2(1.0));
+    float2 tiltClamped = clamp(envTilt, float2(-1.0), float2(1.0));
+
+    float2 normalXY = outNormal2D * (0.14 + 0.80 * meniscusSlope) + normLocal * 0.22 + wavePerturb;
+    float nxyLen = length(normalXY);
+    if (nxyLen > 0.94) {
+        normalXY = (normalXY / nxyLen) * 0.94;
+    }
+    float normalZ = sqrt(max(1.0 - dot(normalXY, normalXY), 0.05));
+    float3 surfNormal = normalize(float3(normalXY, normalZ));
+
+    float baseThickness = clamp(edgeRefractionThickness, 4.0, 96.0);
+    float thicknessPx = baseThickness * (0.60 + 0.65 * edgeRatio) * safeRefrMult;
+    float2 parallaxShift = tiltClamped * (20.0 * clamp(parallaxDepth, 0.0, 2.0)) * (0.45 + 0.55 * safeRefrMult);
+    float2 centerMagPull = -localP * (0.045 * (1.0 - edgeRatio * 0.62) * safeRefrMult);
+
+    float3 iorRgb = resolveChannelIors();
+    float2 baseOffset = centerMagPull + parallaxShift + globalRipple * 1.35;
+    float2 shiftR = snellShift(surfNormal, iorRgb.r, thicknessPx) + baseOffset;
+    float2 shiftG = snellShift(surfNormal, iorRgb.g, thicknessPx) + baseOffset;
+    float2 shiftB = snellShift(surfNormal, iorRgb.b, thicknessPx) + baseOffset;
+
+    float frostRadius = clamp(frostBlurIntensity, 0.0, 1.0) * clamp(gaussianScatter, 0.0, 16.0) * 0.78;
+    half3 colR = sampleFrosted(fragCoord + shiftR, frostRadius);
+    half3 colG = sampleFrosted(fragCoord + shiftG, frostRadius);
+    half3 colB = sampleFrosted(fragCoord + shiftB, frostRadius);
+    half3 refractedRgb = half3(colR.r, colG.g, colB.b);
+
+    float ndv = clamp(surfNormal.z, 0.03, 1.0);
+    float fresnel = schlickFresnel(ndv, iorRgb.g);
+
+    float3 keyLightDir = normalize(float3(-0.40 + tiltClamped.x * 0.48, -0.78 + tiltClamped.y * 0.38, 0.68));
+    float3 halfVecKey = normalize(keyLightDir + float3(0.0, 0.0, 1.0));
+    float specKey = pow(max(dot(surfNormal, halfVecKey), 0.0), 36.0);
+    float crispBevel = exp(-abs(depthPx - 1.5) * 0.85);
+    float specScale = clamp(specularIntensity, 0.0, 2.0);
+
+    // Subtle frosted veil + tint wash + crisp silver-white meniscus bevel (no rainbow outer ring)
+    half frostVeil = half(clamp(frostBlurIntensity, 0.0, 1.0) * 0.16);
+    half3 glassBody = mix(refractedRgb, refractedRgb * half(0.86) + half3(0.95, 0.97, 1.0) * half(0.16), frostVeil);
+    glassBody = mix(glassBody, half3(lensTint), half(0.04 + fresnel * 0.09));
+    glassBody += half3(0.98, 0.99, 1.0) * half((specKey * 0.68 * (0.28 + 0.72 * edgeRatio) + crispBevel * 0.48 * (0.45 + 0.55 * fresnel)) * specScale);
+
+    float edgeAA = clamp(-sdf / 1.5, 0.0, 1.0) * clamp(lensOpacity, 0.0, 1.0);
+    half3 finalRgb = mix(baseOutside.rgb, clamp(glassBody, half3(0.0), half3(1.0)), half(edgeAA));
+    return half4(finalRgb, baseOutside.a);
+}
