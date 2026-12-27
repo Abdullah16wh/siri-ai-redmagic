@@ -28,8 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.ScreenShare
-import androidx.compose.material.icons.rounded.StopScreenShare
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
+import androidx.compose.material.icons.automirrored.rounded.StopScreenShare
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -107,7 +107,7 @@ fun ScreenContextCaptureCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isLive) Icons.Rounded.ScreenShare else Icons.Rounded.StopScreenShare,
+                        imageVector = if (isLive) Icons.AutoMirrored.Rounded.ScreenShare else Icons.AutoMirrored.Rounded.StopScreenShare,
                         contentDescription = null,
                         tint = if (isLive) EmeraldLive else ChromeSilver,
                         modifier = Modifier.size(19.dp)
@@ -323,7 +323,7 @@ fun ScreenContextCaptureCard(
                     .testTag(if (isLive) "stop_screen_capture_button" else "start_screen_capture_button")
             ) {
                 Icon(
-                    imageVector = if (isLive) Icons.Rounded.StopScreenShare else Icons.Rounded.ScreenShare,
+                    imageVector = if (isLive) Icons.AutoMirrored.Rounded.StopScreenShare else Icons.AutoMirrored.Rounded.ScreenShare,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(17.dp)

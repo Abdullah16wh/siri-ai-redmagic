@@ -228,27 +228,27 @@ object PhotoEmbeddingMath {
         minScore: Float = 0.16f
     ): List<PhotoCrossReferenceMatch> {
         if (records.isEmpty()) return emptyList()
-        val hasQueryEmb = queryEmbedding != null && queryEmbedding.isNotEmpty()
-        val hasScreenVis = screenVisualSignature != null && screenVisualSignature.isNotEmpty()
+        val qEmb = queryEmbedding?.takeIf { it.isNotEmpty() }
+        val sVis = screenVisualSignature?.takeIf { it.isNotEmpty() }
         val hasKeywords = tokenizeQuery(queryText).isNotEmpty()
 
         val scored = ArrayList<PhotoCrossReferenceMatch>(records.size)
         for (record in records) {
-            val canSemantic = hasQueryEmb &&
+            val canSemantic = qEmb != null &&
                 record.semanticEmbedding.isNotEmpty() &&
-                record.semanticEmbedding.size == queryEmbedding!!.size
+                record.semanticEmbedding.size == qEmb.size
             val semRaw = if (canSemantic) {
-                cosineSimilarity(queryEmbedding!!, record.semanticEmbedding).coerceIn(0f, 1f)
+                cosineSimilarity(qEmb, record.semanticEmbedding).coerceIn(0f, 1f)
             } else {
                 0f
             }
 
-            val canVisual = hasScreenVis &&
+            val canVisual = sVis != null &&
                 record.visualSignature.isNotEmpty() &&
-                record.visualSignature.size == screenVisualSignature!!.size
+                record.visualSignature.size == sVis.size
             val visRaw = if (canVisual) {
                 // Visual signatures are centered around 0; rescale positive range to 0..1
-                ((cosineSimilarity(screenVisualSignature!!, record.visualSignature) + 0.15f) / 1.15f)
+                ((cosineSimilarity(sVis, record.visualSignature) + 0.15f) / 1.15f)
                     .coerceIn(0f, 1f)
             } else {
                 0f

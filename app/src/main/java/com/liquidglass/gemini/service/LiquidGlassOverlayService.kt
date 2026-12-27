@@ -1696,18 +1696,20 @@ class LiquidGlassOverlayService : AccessibilityService() {
     ) {
         val view = overlayView
         val mask = geminiMaskView
-        val maskWasVisible = mask?.visibility == View.VISIBLE
+        val maskWasVisible = mask != null && mask.visibility == View.VISIBLE
+        view?.animate()?.cancel()
         view?.alpha = 0f
         if (restoreMaskVisibility && maskWasVisible) {
-            mask?.alpha = 0f
+            mask.animate().cancel()
+            mask.alpha = 0f
         }
         view?.invalidate()
         val restored = AtomicBoolean(false)
         val restore: () -> Unit = {
             if (restored.compareAndSet(false, true)) {
                 view?.alpha = 1f
-                if (restoreMaskVisibility && maskWasVisible) {
-                    mask?.alpha = 1f
+                if (restoreMaskVisibility && maskWasVisible && mask.visibility == View.VISIBLE) {
+                    mask.alpha = 1f
                 }
             }
         }
@@ -1734,7 +1736,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
             if (completed.compareAndSet(false, true)) {
                 Log.w(TAG, "takeScreenshot timed out; restoring overlay visibility")
                 isCapturingScreenshot.set(false)
-                restoreOverlay?.invoke() ?: run { overlayView?.alpha = 1f }
+                restoreOverlay?.invoke() ?: run {
+                    overlayView?.alpha = 1f
+                    geminiMaskView?.takeIf { it.visibility == View.VISIBLE }?.alpha = 1f
+                }
                 onCaptured(null, null)
             }
         }

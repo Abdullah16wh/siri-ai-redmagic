@@ -503,7 +503,7 @@ private fun StagePillTab(
 ) {
     Box(
         modifier = modifier
-            .height(40.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50))
             .then(
                 if (selected) {

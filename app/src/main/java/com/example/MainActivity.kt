@@ -156,10 +156,12 @@ import com.liquidglass.gemini.ui.LiquidGlassAmbientCanvas
 import com.liquidglass.gemini.ui.LiquidGlassButton
 import com.liquidglass.gemini.ui.LiquidGlassOverlayUI
 import com.liquidglass.gemini.ui.LiquidGlassPanel
+import com.liquidglass.gemini.ui.LiquidMetalOrbIcon
 import com.liquidglass.gemini.ui.ScreenContextCaptureCard
 import com.liquidglass.gemini.ui.ThreadDetailOverlay
 import com.liquidglass.gemini.ui.liquidGlassSurface
 import com.liquidglass.gemini.ui.liquidGlassWell
+import com.liquidglass.gemini.ui.toOrbStateMode
 import com.liquidglass.gemini.ui.renderTitaniumReferenceLockscreen
 import com.liquidglass.gemini.viewmodel.PermissionSnapshot
 import com.liquidglass.gemini.viewmodel.SetupViewModel
@@ -371,6 +373,7 @@ private fun LiquidGlassConsole(
                     isGeminiActive = uiState.isGeminiIntelligenceActive,
                     onlyOnGeminiActivation = uiState.onlyShowOnGeminiActivation,
                     isVoiceLive = headerLiveActive,
+                    voiceState = if (headerLiveActive) uiState.liveVoiceState else VoiceSessionState.IDLE,
                     audioLevel = headerAudioLevel,
                     audioSpectrum = headerSpectrum,
                     ambientPrimary = sysAmbPrimary,
@@ -632,6 +635,7 @@ private fun CompactConsoleHeader(
     isGeminiActive: Boolean,
     onlyOnGeminiActivation: Boolean,
     isVoiceLive: Boolean,
+    voiceState: VoiceSessionState,
     audioLevel: Float,
     audioSpectrum: List<Float>,
     ambientPrimary: Color,
@@ -651,26 +655,20 @@ private fun CompactConsoleHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .liquidGlassSurface(
-                        cornerRadius = 21.dp,
-                        tint = Color.Transparent,
-                        elevated = true
-                    )
-                    .clickable(onClick = onOrbClick)
-                    .testTag("hero_liquid_glass_badge"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = stringResource(R.string.cd_chrome_orb),
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            LiquidMetalOrbIcon(
+                size = 38.dp,
+                audioLevel = audioLevel,
+                spectrumBands = audioSpectrum,
+                isActive = isVoiceLive || isGeminiActive,
+                showSpectrum = isVoiceLive,
+                stateMode = if (isVoiceLive) voiceState.toOrbStateMode() else if (isGeminiActive) 1f else 0f,
+                animateClock = animateOrb,
+                ambientPrimary = ambientPrimary,
+                ambientAccent = ambientAccent,
+                contentDescriptionText = stringResource(R.string.cd_chrome_orb),
+                testTagName = "hero_liquid_glass_badge",
+                onClick = onOrbClick
+            )
             Column {
                 Text(
                     text = stringResource(R.string.app_name),
@@ -1196,7 +1194,8 @@ private fun MiniStageChip(
                 }
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp)
+            .height(40.dp)
+            .padding(horizontal = 13.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
@@ -1221,7 +1220,7 @@ private fun PrimaryActionBar(
     ) {
         LiquidGlassButton(
             onClick = onOpenAccessibility,
-            accentColor = null,
+            accentColor = if (isAccessibilityEnabled) EmeraldLive else null,
             height = 52.dp,
             modifier = Modifier
                 .weight(1.15f)
@@ -1230,7 +1229,7 @@ private fun PrimaryActionBar(
             Icon(
                 imageVector = Icons.Rounded.AccessibilityNew,
                 contentDescription = null,
-                tint = Color.White,
+                tint = if (isAccessibilityEnabled) EmeraldLive else Color.White,
                 modifier = Modifier.size(19.dp)
             )
             Spacer(modifier = Modifier.width(7.dp))
@@ -1249,7 +1248,7 @@ private fun PrimaryActionBar(
 
         LiquidGlassButton(
             onClick = onLaunchGemini,
-            accentColor = null,
+            accentColor = AppleBlue,
             height = 52.dp,
             modifier = Modifier
                 .weight(1f)
@@ -1357,23 +1356,6 @@ private fun GeminiEngineCard(
     onOpenAssistSettings: () -> Unit,
     onPreviewSiriOverlay: () -> Unit
 ) {
-    var keyVisible by rememberSaveable { mutableStateOf(false) }
-    val isIntelMode = engineMode == AiEngineMode.GEMINI_INTELLIGENCE
-
-    val badgeText = when {
-        isIntelMode -> "System AI"
-        isTestingGemini -> "Testing…"
-        isGeminiVerified -> "Verified"
-        isApiKeyConfigured -> "Saved"
-        else -> "No Key"
-    }
-    val badgeColor = when {
-        isIntelMode -> Color.White
-        isGeminiVerified -> EmeraldLive
-        isApiKeyConfigured -> AppleBlue
-        else -> ChromeMuted
-    }
-
     val hwBadge = RenderPerfProfile.hardwareBadgeLabel
 
     SleekGlassPanel {
@@ -1479,41 +1461,6 @@ private fun GeminiEngineCard(
                 maxLines = 1
             )
         }
-    }
-}
-
-@Composable
-private fun EngineOptionChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(50))
-            .then(
-                if (selected) {
-                    Modifier.liquidGlassSurface(
-                        cornerRadius = 50.dp,
-                        tint = Color.Transparent,
-                        elevated = true
-                    )
-                } else {
-                    Modifier
-                }
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else ChromeMuted,
-            maxLines = 1
-        )
     }
 }
 

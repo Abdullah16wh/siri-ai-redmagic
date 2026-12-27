@@ -22,7 +22,8 @@ data class HardwareRenderProfile(
     val isEmulator: Boolean,
     val isSnapdragon888: Boolean,
     val isDimensity1200: Boolean,
-    val isHyperOs1: Boolean
+    val isHyperOs1: Boolean,
+    val isRedMagic10Pro: Boolean = false
 ) {
     val isLegacyFlagshipSoc: Boolean
         get() = isSnapdragon888 || isDimensity1200
@@ -89,6 +90,7 @@ data class HardwareRenderProfile(
 
     val badgeLabel: String
         get() = when {
+            isRedMagic10Pro -> "REDMAGIC 10 Pro · 144Hz"
             isSnapdragon888 && isHyperOs1 -> "SD 888 · HyperOS 1"
             isDimensity1200 && isHyperOs1 -> "Dimensity 1200 · HyperOS 1"
             isSnapdragon888 -> "Snapdragon 888"
@@ -213,6 +215,16 @@ object RenderPerfProfile {
                 (isXiaomiFamily && sdkInt in 33..34 && (snapdragon888 || dimensity1200 || miui.isNotBlank()))
             )
 
+        val redMagic10Pro = !emulator && (
+            mdl.contains("nx789") ||
+                dev.contains("nx789") ||
+                prod.contains("nx789") ||
+                mdl.contains("redmagic 10") ||
+                mdl.contains("redmagic10") ||
+                ((mfg.contains("nubia") || br.contains("nubia") || br.contains("redmagic")) &&
+                    (chipTokens.contains("sm8750") || chipTokens.contains("sun")))
+            )
+
         val tier = when {
             emulator -> DeviceHardwareTier.EMULATOR
             snapdragon888 -> DeviceHardwareTier.SNAPDRAGON_888
@@ -226,7 +238,8 @@ object RenderPerfProfile {
             isEmulator = emulator,
             isSnapdragon888 = snapdragon888,
             isDimensity1200 = dimensity1200,
-            isHyperOs1 = hyperOs1
+            isHyperOs1 = hyperOs1,
+            isRedMagic10Pro = redMagic10Pro
         )
     }
 

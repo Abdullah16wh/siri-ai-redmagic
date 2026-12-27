@@ -816,6 +816,11 @@ fun FullPageAssistantSheet(
                         isMicMuted = state.isMicMuted,
                         isPlaceholderMode = state.isVoicePlaceholderMode,
                         liveInputTranscript = state.liveInputTranscript,
+                        audioLevel = state.audioLevel,
+                        audioSpectrum = state.audioSpectrum,
+                        animateClock = animateClock,
+                        ambientPrimary = Color(state.ambientPrimaryArgb),
+                        ambientAccent = Color(state.ambientAccentArgb),
                         onToggleMute = onToggleMute,
                         onStopSession = onStopLiveVoice
                     )
@@ -1001,10 +1006,41 @@ private fun HalfSheetWarmSmokedBackdrop(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.00f to Color(0xEA07080B),
-                            0.68f to Color(0xD80A0B0E),
-                            0.90f to Color(0xB4121419),
-                            1.00f to Color(0x94181B22)
+                            0.00f to Color(0xEC090C12),
+                            0.55f to Color(0xDC0C1018),
+                            0.86f to Color(0xBE141822),
+                            1.00f to Color(0x9E1A1F2A)
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.22f),
+                                ambientAccent.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.34f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(
+                            topStart = 0.dp,
+                            topEnd = 0.dp,
+                            bottomStart = cornerRadiusDp,
+                            bottomEnd = cornerRadiusDp
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(84.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                ambientPrimary.copy(alpha = 0.08f),
+                                ambientAccent.copy(alpha = 0.12f)
+                            )
                         )
                     )
             )
@@ -1195,31 +1231,13 @@ private fun EmbeddedSourceCitationCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = if (isWarmHalfGlass) {
-                        listOf(
-                            Color(0xFF282625).copy(alpha = 0.86f),
-                            Color(0xFF1A1918).copy(alpha = 0.90f)
-                        )
-                    } else {
-                        listOf(
-                            Color(0xFF1D1E24).copy(alpha = 0.88f),
-                            Color(0xFF14151A).copy(alpha = 0.92f)
-                        )
-                    }
-                )
-            )
-            .border(
-                width = 0.85.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.22f),
-                        Color.White.copy(alpha = 0.05f)
-                    )
-                ),
-                shape = RoundedCornerShape(28.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .liquidGlassSurface(
+                cornerRadius = 26.dp,
+                tint = if (isWarmHalfGlass) Color(0xFF4A3D34) else Color.Transparent,
+                elevated = true,
+                meniscusStrength = 1.15f,
+                rimStrength = 1.10f
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp)
@@ -1314,7 +1332,7 @@ private fun FullPageQuickActionPill(
 ) {
     Row(
         modifier = Modifier
-            .height(38.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50))
             .liquidGlassSurface(
                 cornerRadius = 50.dp,
@@ -1322,7 +1340,7 @@ private fun FullPageQuickActionPill(
                 elevated = true
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp)
+            .padding(horizontal = 14.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1493,9 +1511,7 @@ private fun FullPageBottomAskDock(
             if (query.isNotBlank()) {
                 IconButton(
                     onClick = { onSubmitQuery(query.trim()) },
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("full_page_send_button")
+                    modifier = Modifier.testTag("full_page_send_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
@@ -1507,6 +1523,16 @@ private fun FullPageBottomAskDock(
             }
         }
 
+        val micBorderBrush = if (isLiveVoice) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    ambientAccent.copy(alpha = 0.85f),
+                    ambientPrimary.copy(alpha = 0.55f)
+                )
+            )
+        } else {
+            glassBorderBrush
+        }
         IconButton(
             onClick = onMicClick,
             modifier = Modifier
@@ -1514,8 +1540,8 @@ private fun FullPageBottomAskDock(
                 .clip(CircleShape)
                 .background(Brush.verticalGradient(colors = micColors))
                 .border(
-                    width = 1.dp,
-                    brush = glassBorderBrush,
+                    width = if (isLiveVoice) 1.35.dp else 1.dp,
+                    brush = micBorderBrush,
                     shape = CircleShape
                 )
                 .testTag("full_page_mic_button")
@@ -1523,7 +1549,7 @@ private fun FullPageBottomAskDock(
             Icon(
                 imageVector = if (isLiveVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
                 contentDescription = stringResource(R.string.cd_mic_action),
-                tint = Color.White,
+                tint = if (isLiveVoice) PrismCyan else Color.White,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -1536,6 +1562,11 @@ private fun LiveVoiceSessionStrip(
     isMicMuted: Boolean,
     isPlaceholderMode: Boolean,
     liveInputTranscript: String,
+    audioLevel: Float,
+    audioSpectrum: List<Float>,
+    animateClock: Boolean,
+    ambientPrimary: Color,
+    ambientAccent: Color,
     onToggleMute: () -> Unit,
     onStopSession: () -> Unit
 ) {
@@ -1546,11 +1577,11 @@ private fun LiveVoiceSessionStrip(
         voiceState == VoiceSessionState.THINKING -> stringResource(R.string.live_voice_status_thinking)
         else -> stringResource(R.string.live_voice_status_listening)
     }
-    val dotColor = when {
-        isMicMuted -> Color.White.copy(alpha = 0.45f)
-        voiceState == VoiceSessionState.SPEAKING -> Color(0xFF4ADE80)
-        voiceState == VoiceSessionState.CONNECTING || voiceState == VoiceSessionState.THINKING -> Color(0xFFFBBF24)
-        else -> Color(0xFF38BDF8)
+    val stripTint = when {
+        isMicMuted -> Color.Transparent
+        voiceState == VoiceSessionState.SPEAKING -> EmeraldLive
+        voiceState == VoiceSessionState.CONNECTING || voiceState == VoiceSessionState.THINKING -> com.example.ui.theme.PrismAmber
+        else -> PrismCyan
     }
 
     Column(
@@ -1558,23 +1589,12 @@ private fun LiveVoiceSessionStrip(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(28.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.16f),
-                        Color(0xFF141820).copy(alpha = 0.34f)
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.48f),
-                        Color.White.copy(alpha = 0.14f)
-                    )
-                ),
-                shape = RoundedCornerShape(28.dp)
+            .liquidGlassSurface(
+                cornerRadius = 28.dp,
+                tint = stripTint,
+                elevated = true,
+                meniscusStrength = 1.15f,
+                rimStrength = 1.15f
             )
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("live_voice_session_strip"),
@@ -1587,14 +1607,20 @@ private fun LiveVoiceSessionStrip(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
+                LiquidMetalOrbIcon(
+                    size = 24.dp,
+                    audioLevel = if (isMicMuted) 0f else audioLevel,
+                    spectrumBands = if (isMicMuted) emptyList() else audioSpectrum,
+                    isActive = !isMicMuted,
+                    showSpectrum = !isMicMuted && (voiceState == VoiceSessionState.LISTENING || voiceState == VoiceSessionState.SPEAKING),
+                    stateMode = if (isMicMuted) 0f else voiceState.toOrbStateMode(),
+                    animateClock = animateClock,
+                    ambientPrimary = ambientPrimary,
+                    ambientAccent = ambientAccent,
+                    testTagName = "live_voice_strip_orb"
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

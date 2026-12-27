@@ -313,7 +313,12 @@ object ScreenContextExtractor {
                     stateDescription = state,
                     isInteractive = node.isClickable,
                     isEditable = node.isEditable,
-                    isChecked = if (node.isCheckable) node.isChecked else null,
+                    isChecked = if (node.isCheckable) {
+                        @Suppress("DEPRECATION")
+                        node.isChecked
+                    } else {
+                        null
+                    },
                     isFocused = node.isFocused,
                     region = region
                 )

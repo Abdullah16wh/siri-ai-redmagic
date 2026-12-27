@@ -190,26 +190,26 @@ class GeminiLiveClient(
         val request = Request.Builder().url(wsUrl).build()
 
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(ws: WebSocket, response: Response) {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.d(TAG, "Gemini Live WebSocket opened ($modelName)")
-                sendSetupMessage(ws, modelName)
+                sendSetupMessage(webSocket, modelName)
             }
 
-            override fun onMessage(ws: WebSocket, text: String) {
-                handleServerMessage(ws, text)
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleServerMessage(webSocket, text)
             }
 
-            override fun onMessage(ws: WebSocket, bytes: okio.ByteString) {
-                handleServerMessage(ws, bytes.utf8())
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                handleServerMessage(webSocket, bytes.utf8())
             }
 
-            override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 Log.d(TAG, "Gemini Live closing: $code $reason")
-                ws.close(1000, null)
+                webSocket.close(1000, null)
             }
 
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                if (ws !== webSocket) return
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== this@GeminiLiveClient.webSocket) return
                 Log.d(TAG, "Gemini Live closed: $code $reason")
                 if (isRunning.get() && !isSetupComplete.get() &&
                     activeModelIndex + 1 < GeminiLiveProtocol.LIVE_MODEL_CANDIDATES.size
@@ -231,8 +231,8 @@ class GeminiLiveClient(
                 }
             }
 
-            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                if (ws !== webSocket) return
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== this@GeminiLiveClient.webSocket) return
                 val errMsg = response?.message?.takeIf { it.isNotBlank() }
                     ?: t.localizedMessage
                     ?: "WebSocket connection failed"
@@ -247,7 +247,7 @@ class GeminiLiveClient(
                 isRunning.set(false)
                 isSetupComplete.set(false)
                 hasReceivedAudioInTurn.set(false)
-                webSocket = null
+                this@GeminiLiveClient.webSocket = null
                 audioPipeline.stop()
                 scope?.cancel()
                 scope = null

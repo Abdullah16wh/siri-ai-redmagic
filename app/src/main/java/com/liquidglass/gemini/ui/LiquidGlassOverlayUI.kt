@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MicOff
@@ -346,7 +347,7 @@ fun LiquidGlassOverlayUI(
         val compactRadius = 59.dp * scale
 
         val askBarWidth = 378.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
-        val askBarHeight = 104.dp
+        val askBarHeight = 108.dp
         val askBarRadius = 46.dp
 
         val expandedWidth = 382.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
@@ -778,6 +779,13 @@ internal fun shouldShowAmbientGlassWaves(
     return !(isTypingNow || isPendingTypedReply)
 }
 
+internal fun VoiceSessionState.toOrbStateMode(): Float = when (this) {
+    VoiceSessionState.IDLE, VoiceSessionState.ERROR -> 0f
+    VoiceSessionState.LISTENING -> 1f
+    VoiceSessionState.CONNECTING, VoiceSessionState.THINKING -> 2f
+    VoiceSessionState.SPEAKING -> 3f
+}
+
 internal fun shouldShowReactiveWaves(
     voiceState: VoiceSessionState,
     isInputFocused: Boolean,
@@ -937,7 +945,7 @@ private fun SearchOrAskBarContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 28.dp, end = 18.dp, top = 14.dp, bottom = 10.dp),
+            .padding(start = 28.dp, end = 18.dp, top = 12.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.Top
     ) {
         Row(
@@ -984,7 +992,6 @@ private fun SearchOrAskBarContent(
                             Text(
                                 text = when {
                                     voiceState == VoiceSessionState.THINKING -> "Thinking…"
-                                    isLive && engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Listening…"
                                     isLive -> "Listening…"
                                     engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Ask Gemini"
                                     else -> "Ask anything"
@@ -1005,6 +1012,35 @@ private fun SearchOrAskBarContent(
                         innerTextField()
                     }
                 )
+            }
+
+            if (query.isNotBlank()) {
+                IconButton(
+                    onClick = { onSubmitQuery(query.trim()) },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("ask_bar_send_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .liquidGlassSurface(
+                                cornerRadius = 17.dp,
+                                tint = PrismCyan,
+                                elevated = true,
+                                meniscusStrength = 1.2f
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = stringResource(R.string.threads_send_reply),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
 
             IconButton(
@@ -1029,7 +1065,7 @@ private fun SearchOrAskBarContent(
                 audioSpectrum = audioSpectrum,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp)
+                    .height(34.dp)
                     .padding(horizontal = 8.dp)
                     .graphicsLayer { alpha = reactiveWaveAlpha }
                     .testTag("ask_bar_voice_wave_ribbon")
@@ -1255,10 +1291,35 @@ private fun ExpandedGlassCardContent(
                 state.voiceState == VoiceSessionState.LISTENING -> "Listening…"
                 else -> stringResource(R.string.overlay_ready_prompt)
             }
-            FormattedGlassResponseText(
-                text = displayText,
-                isPlaceholder = isPlaceholder
-            )
+            if (isPlaceholder && (isLive || isWaitingForReply)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidMetalOrbIcon(
+                        size = 24.dp,
+                        audioLevel = audioLevel,
+                        spectrumBands = state.audioSpectrum,
+                        isActive = isLive,
+                        showSpectrum = state.voiceState == VoiceSessionState.LISTENING ||
+                            state.voiceState == VoiceSessionState.SPEAKING,
+                        stateMode = state.voiceState.toOrbStateMode(),
+                        animateClock = animateClock,
+                        ambientPrimary = ambientPrimary,
+                        ambientAccent = ambientAccent,
+                        testTagName = "expanded_card_status_orb"
+                    )
+                    FormattedGlassResponseText(
+                        text = displayText,
+                        isPlaceholder = true
+                    )
+                }
+            } else {
+                FormattedGlassResponseText(
+                    text = displayText,
+                    isPlaceholder = isPlaceholder
+                )
+            }
         }
 
         // Animated Nested Frosted Sub-Card Pill supporting ALL Gemini Widget types

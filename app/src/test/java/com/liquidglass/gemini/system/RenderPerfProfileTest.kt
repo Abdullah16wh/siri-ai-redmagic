@@ -93,6 +93,8 @@ class RenderPerfProfileTest {
         assertFalse(profile.isHyperOs1)
         assertFalse(profile.useLightweightShaderPath)
         assertTrue(profile.allowPreferredDisplayModeOverride)
+        assertTrue(profile.isRedMagic10Pro)
+        assertEquals("REDMAGIC 10 Pro · 144Hz", profile.badgeLabel)
         assertEquals(1080, profile.maxScreenshotDimensionPx)
         assertEquals(0L, profile.frameDelayMillis(isActivelyAnimating = true))
     }

@@ -1466,11 +1466,10 @@ object LiquidGlassShader {
             BitmapShader(fallbackBitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
 
         private var refBitmap: Bitmap? = peekSharedRefPhoto()
-        private var refShader: BitmapShader = if (refBitmap != null && refBitmap?.isRecycled == false) {
-            BitmapShader(refBitmap!!, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-        } else {
-            fallbackShader
-        }
+        private var refShader: BitmapShader = refBitmap
+            ?.takeIf { !it.isRecycled }
+            ?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+            ?: fallbackShader
 
         private var lastBoundBitmap: Bitmap? = null
         private var activeBackdropShader: BitmapShader = fallbackShader

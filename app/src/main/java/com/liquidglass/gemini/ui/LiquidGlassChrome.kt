@@ -217,7 +217,6 @@ fun Modifier.liquidGlassWell(
  * Studio obsidian backdrop with subtle gyroscope-reactive luminous chromatic caustics
  * so every translucent Liquid Glass panel visibly refracts ambient light and depth.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun LiquidGlassAmbientCanvas(
     primaryTint: Color,
@@ -225,18 +224,65 @@ fun LiquidGlassAmbientCanvas(
     animateTilt: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val tiltState = rememberEnvironmentTiltState(enabled = animateTilt)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianVoid)
             .drawWithCache {
+                val w = size.width.coerceAtLeast(1f)
+                val h = size.height.coerceAtLeast(1f)
                 val topSheen = Brush.verticalGradient(
-                    0.00f to Color.White.copy(alpha = 0.045f),
-                    0.32f to Color.Transparent,
+                    0.00f to Color.White.copy(alpha = 0.055f),
+                    0.28f to Color.Transparent,
                     1.00f to Color.Transparent
                 )
                 onDrawBehind {
+                    val tilt = tiltState.value
+                    val shiftX = tilt.x.coerceIn(-1f, 1f) * w * 0.06f
+                    val shiftY = tilt.y.coerceIn(-1f, 1f) * h * 0.04f
+
                     drawRect(brush = topSheen)
+                    // Subtle deep atmospheric caustic pools so translucent panels refract real depth
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primaryTint.copy(alpha = 0.14f),
+                                primaryTint.copy(alpha = 0.04f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.22f + shiftX, h * 0.14f + shiftY),
+                            radius = w * 0.72f
+                        ),
+                        center = Offset(w * 0.22f + shiftX, h * 0.14f + shiftY),
+                        radius = w * 0.72f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accentTint.copy(alpha = 0.12f),
+                                IndigoTrack.copy(alpha = 0.045f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.84f - shiftX * 0.8f, h * 0.34f - shiftY * 0.8f),
+                            radius = w * 0.68f
+                        ),
+                        center = Offset(w * 0.84f - shiftX * 0.8f, h * 0.34f - shiftY * 0.8f),
+                        radius = w * 0.68f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PrismCyan.copy(alpha = 0.065f),
+                                PrismMagenta.copy(alpha = 0.025f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.50f + shiftX * 0.5f, h * 0.86f + shiftY * 0.5f),
+                            radius = w * 0.62f
+                        ),
+                        center = Offset(w * 0.50f + shiftX * 0.5f, h * 0.86f + shiftY * 0.5f),
+                        radius = w * 0.62f
+                    )
                 }
             }
     )
@@ -271,7 +317,6 @@ fun LiquidGlassPanel(
 /**
  * Tactile glossy Liquid Glass capsule button with saturated optical core or smoked-crystal finish.
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun LiquidGlassButton(
     onClick: () -> Unit,
@@ -288,12 +333,13 @@ fun LiquidGlassButton(
         animationSpec = spring(dampingRatio = 0.56f, stiffness = 480f),
         label = "glass_button_press"
     )
+    val resolvedTint = accentColor ?: Color.Transparent
     val coreModifier = Modifier.liquidGlassSurface(
         cornerRadius = height * 0.5f,
-        tint = Color.Transparent,
+        tint = resolvedTint,
         elevated = true,
-        meniscusStrength = if (enabled) 1.2f else 0.6f,
-        rimStrength = if (enabled) 1.15f else 0.55f
+        meniscusStrength = if (enabled) 1.25f else 0.6f,
+        rimStrength = if (enabled) 1.20f else 0.55f
     )
 
     Row(

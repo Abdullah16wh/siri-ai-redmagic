@@ -48,6 +48,7 @@ private const val LIQUID_METAL_ORB_AGSL = """
     uniform float time;
     uniform float audioLevel;
     uniform float activeGlow;
+    uniform float stateMode;
     uniform float spectrumMix;
     uniform float4 spec0;
     uniform float4 spec1;
@@ -242,18 +243,29 @@ private const val LIQUID_METAL_ORB_AGSL = """
         }
 
         // --- 4 SEPARATE, CRISP MULTI-HARMONIC FREQUENCY-REACTIVE SIRI WAVE RIBBONS ---
-        float t = time * (1.18 + audioLevel * 1.15);
-        float amp = 0.56 + audioLevel * 0.64 + activeGlow * 0.20;
-        float thick = 0.037 + audioLevel * 0.014;
+        float thinkingWeight = clamp(1.0 - abs(stateMode - 2.0), 0.0, 1.0);
+        float speakingWeight = clamp(stateMode - 2.0, 0.0, 1.0);
+        float listeningWeight = clamp(1.0 - abs(stateMode - 1.0), 0.0, 1.0);
+        float idleWeight = clamp(1.0 - stateMode, 0.0, 1.0);
+
+        float t = time * (0.72 * idleWeight + 1.18 * listeningWeight + 1.75 * thinkingWeight + 1.48 * speakingWeight + audioLevel * 1.15);
+        float amp = 0.24 * idleWeight + (0.56 + audioLevel * 0.68) * (listeningWeight + speakingWeight) + 0.42 * thinkingWeight + activeGlow * 0.14;
+        float thick = 0.032 + audioLevel * 0.015 + speakingWeight * 0.006;
 
         float3 waveCyan    = evalSeparateWave(innerSp, t, amp * (1.02 + bassE * 0.55),    3.15,  1.62, 0.00, -0.125, float3(0.16, 0.94, 1.00), thick);
         float3 waveViolet  = evalSeparateWave(innerSp, t, amp * (0.94 + lowMidE * 0.55),  3.75, -1.42, 1.55, -0.042, float3(0.58, 0.36, 1.00), thick * 0.95);
         float3 waveMagenta = evalSeparateWave(innerSp, t, amp * (1.00 + highMidE * 0.55), 4.25,  1.92, 3.15,  0.042, float3(1.00, 0.32, 0.68), thick * 0.95);
         float3 waveAmber   = evalSeparateWave(innerSp, t, amp * (0.88 + trebleE * 0.55),  2.75, -1.24, 4.65,  0.125, float3(1.00, 0.74, 0.38), thick * 0.90);
 
+        // Swirling prism orbit ring highlighted during Thinking / Processing state
+        float orbitAngle = angle - time * 2.85;
+        float orbitGlow = pow(max(0.5 + 0.5 * cos(orbitAngle), 0.0), 3.2);
+        float orbitBand = exp(-abs(spLen - 0.68) * 18.0) * orbitGlow;
+        float3 thinkingRing = prismSweep(angle * 0.15915 - time * 0.32) * orbitBand * thinkingWeight * 1.15;
+
         // Layer separately with crisp optical contrast so waves & spectrum read cleanly together
         float3 wavesCombined = waveCyan * 0.94 + waveViolet * 0.92 + waveMagenta * 0.92 + waveAmber * 0.88;
-        float3 orbColor = obsidianBg + spectrumLayer + wavesCombined * clamp(0.76 + energy * 0.34, 0.0, 1.32);
+        float3 orbColor = obsidianBg + spectrumLayer + thinkingRing + wavesCombined * clamp(0.68 + energy * 0.38, 0.0, 1.38);
 
         // --- LIQUID GLASS CURVED CHROME SPECULAR & CHROMATIC FRESNEL RIM ---
         float fresnel = pow(max(1.0 - max(dot(baseNormal, viewDir), 0.0), 0.0001), 2.85);
@@ -312,6 +324,7 @@ fun LiquidMetalOrbIcon(
     isActive: Boolean = false,
     showSpectrum: Boolean = isActive,
     animateClock: Boolean = true,
+    stateMode: Float = if (isActive) 1f else 0f,
     ambientPrimary: Color = Color(0xFFD8AF82),
     ambientAccent: Color = Color(0xFF3CE4FF),
     contentDescriptionText: String = "Detailed oval liquid glass Siri Gemini orb",
@@ -386,6 +399,12 @@ fun LiquidMetalOrbIcon(
         label = "orb_ambient_accent"
     )
 
+    val smoothStateMode by animateFloatAsState(
+        targetValue = stateMode.coerceIn(0f, 3f),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 240f),
+        label = "orb_state_mode"
+    )
+
     val shader = remember { runCatching { RuntimeShader(LIQUID_METAL_ORB_AGSL) }.getOrNull() }
     val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
 
@@ -420,6 +439,7 @@ fun LiquidMetalOrbIcon(
                 shader.setFloatUniform("time", phase)
                 shader.setFloatUniform("audioLevel", smoothedAudio)
                 shader.setFloatUniform("activeGlow", if (isActive) 1f else 0.38f)
+                shader.setFloatUniform("stateMode", smoothStateMode)
                 shader.setFloatUniform("spectrumMix", spectrumMix)
                 shader.setFloatUniform("spec0", smoothBands[0], smoothBands[1], smoothBands[2], smoothBands[3])
                 shader.setFloatUniform("spec1", smoothBands[4], smoothBands[5], smoothBands[6], smoothBands[7])
@@ -430,7 +450,26 @@ fun LiquidMetalOrbIcon(
                 drawRect(brush = brush)
             }
         } else {
-            drawOval(color = Color.White.copy(alpha = 0.14f))
+            val coreBrush = androidx.compose.ui.graphics.Brush.radialGradient(
+                colors = listOf(
+                    smoothAmbAccent.copy(alpha = 0.36f + smoothedAudio * 0.28f),
+                    smoothAmbPrimary.copy(alpha = 0.22f),
+                    Color(0xFF0A0D16)
+                )
+            )
+            drawOval(brush = coreBrush)
+            val rimBrush = androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.72f),
+                    smoothAmbAccent.copy(alpha = 0.45f),
+                    smoothAmbPrimary.copy(alpha = 0.35f),
+                    Color.White.copy(alpha = 0.54f)
+                )
+            )
+            drawOval(
+                brush = rimBrush,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6f * density)
+            )
         }
     }
 }
