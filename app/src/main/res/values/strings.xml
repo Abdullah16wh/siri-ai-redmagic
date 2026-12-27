@@ -181,4 +181,8 @@
     <string name="gemini_intelligence_overlay_desc">Overlays live Google Gemini Intelligence using Google\'s native engine underneath while completely replacing Google\'s UI, GUI, and animations with Liquid Glass.</string>
     <string name="button_assist_settings">Assist Trigger</string>
     <string name="button_preview_overlay">Preview Glass</string>
+    <string name="graphics_quality_title">Adaptive Graphics</string>
+    <string name="graphics_quality_high_desc">Full optical refraction, specular reflections &amp; fluid waves</string>
+    <string name="graphics_quality_balanced_desc">Optimized Mali-G78 / One UI refraction &amp; smooth orb motion</string>
+    <string name="graphics_quality_perf_desc">Lightweight zero-loop glass shader with minimal GPU load</string>
 </resources>

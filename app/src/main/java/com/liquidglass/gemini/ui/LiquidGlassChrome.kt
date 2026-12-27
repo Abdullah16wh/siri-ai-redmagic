@@ -73,17 +73,17 @@ fun Modifier.liquidGlassSurface(
     val strokePx = strokeWidth.toPx()
     val halfStroke = strokePx * 0.5f
 
-    val topAlpha = if (elevated) 0.72f else 0.58f
-    val midAlpha = if (elevated) 0.80f else 0.70f
-    val bottomAlpha = if (elevated) 0.90f else 0.84f
+    val topAlpha = if (elevated) 0.66f else 0.54f
+    val midAlpha = if (elevated) 0.72f else 0.62f
+    val bottomAlpha = if (elevated) 0.80f else 0.72f
 
     val topColor = if (tint != Color.Transparent) {
-        androidx.compose.ui.graphics.lerp(GlassSurfaceTop, tint, 0.20f).copy(alpha = topAlpha)
+        androidx.compose.ui.graphics.lerp(GlassSurfaceTop, tint, 0.24f).copy(alpha = topAlpha)
     } else {
         GlassSurfaceTop.copy(alpha = topAlpha)
     }
     val midColor = if (tint != Color.Transparent) {
-        androidx.compose.ui.graphics.lerp(GlassSurfaceMid, tint, 0.10f).copy(alpha = midAlpha)
+        androidx.compose.ui.graphics.lerp(GlassSurfaceMid, tint, 0.14f).copy(alpha = midAlpha)
     } else {
         GlassSurfaceMid.copy(alpha = midAlpha)
     }
@@ -91,45 +91,45 @@ fun Modifier.liquidGlassSurface(
 
     val bodyBrush = Brush.verticalGradient(
         0.0f to topColor,
-        0.38f to midColor,
+        0.40f to midColor,
         1.0f to bottomColor
     )
 
     val meniscusBrush = Brush.verticalGradient(
         colors = listOf(
-            GlassSpecular.copy(alpha = (if (elevated) 0.16f else 0.11f) * meniscusStrength),
-            GlassSpecular.copy(alpha = 0.03f * meniscusStrength),
+            GlassSpecular.copy(alpha = (if (elevated) 0.22f else 0.16f) * meniscusStrength),
+            GlassSpecular.copy(alpha = 0.05f * meniscusStrength),
             Color.Transparent
         ),
         startY = 0f,
-        endY = (size.height * 0.34f).coerceAtLeast(18f)
+        endY = (size.height * 0.36f).coerceAtLeast(20f)
     )
 
     val bottomBounceBrush = Brush.verticalGradient(
         colors = listOf(
             Color.Transparent,
-            (if (tint != Color.Transparent) tint else GlassSpecular).copy(alpha = 0.05f * meniscusStrength)
+            (if (tint != Color.Transparent) tint else GlassSpecular).copy(alpha = 0.08f * meniscusStrength)
         ),
-        startY = size.height * 0.72f,
+        startY = size.height * 0.68f,
         endY = size.height
     )
 
     val bevelTint = if (tint != Color.Transparent) tint else GlassSpecular
     val borderBrush = Brush.linearGradient(
-        0.00f to GlassSpecular.copy(alpha = (if (elevated) 0.56f else 0.44f) * rimStrength),
-        0.24f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.24f else 0.18f) * rimStrength),
-        0.52f to GlassSpecular.copy(alpha = 0.07f * rimStrength),
-        0.80f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.14f else 0.10f) * rimStrength),
-        1.00f to GlassSpecular.copy(alpha = 0.28f * rimStrength),
+        0.00f to GlassSpecular.copy(alpha = (if (elevated) 0.68f else 0.54f) * rimStrength),
+        0.24f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.34f else 0.24f) * rimStrength),
+        0.52f to GlassSpecular.copy(alpha = 0.14f * rimStrength),
+        0.80f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.24f else 0.18f) * rimStrength),
+        1.00f to GlassSpecular.copy(alpha = 0.38f * rimStrength),
         start = Offset.Zero,
         end = Offset(size.width, size.height)
     )
 
     val topHighlightBrush = Brush.horizontalGradient(
         0.00f to Color.Transparent,
-        0.16f to GlassSpecular.copy(alpha = 0.36f * rimStrength),
-        0.50f to GlassSpecular.copy(alpha = (if (elevated) 0.64f else 0.50f) * rimStrength),
-        0.84f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.28f else 0.34f) * rimStrength),
+        0.16f to GlassSpecular.copy(alpha = 0.44f * rimStrength),
+        0.50f to GlassSpecular.copy(alpha = (if (elevated) 0.76f else 0.62f) * rimStrength),
+        0.84f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.36f else 0.42f) * rimStrength),
         1.00f to Color.Transparent
     )
 
@@ -167,7 +167,7 @@ fun Modifier.liquidGlassSurface(
                 brush = topHighlightBrush,
                 start = Offset(insetX, strokePx * 0.9f),
                 end = Offset(size.width - insetX, strokePx * 0.9f),
-                strokeWidth = (strokePx * 0.9f).coerceAtLeast(1f),
+                strokeWidth = (strokePx * 0.95f).coerceAtLeast(1.1f),
                 cap = StrokeCap.Round
             )
         }
@@ -182,19 +182,19 @@ fun Modifier.liquidGlassWell(
 ): Modifier = this.drawWithCache {
     val radiusPx = cornerRadius.toPx().coerceAtMost(size.minDimension * 0.5f)
     val cr = CornerRadius(radiusPx, radiusPx)
-    val strokePx = 0.9.dp.toPx()
+    val strokePx = 1.dp.toPx()
     val halfStroke = strokePx * 0.5f
 
     val wellFill = Brush.verticalGradient(
         colors = listOf(
-            GlassWell.copy(alpha = 0.92f),
-            Color(0xFF0E1017).copy(alpha = 0.84f)
+            GlassWell.copy(alpha = 0.84f),
+            Color(0xFF151C2D).copy(alpha = 0.78f)
         )
     )
     val rimBrush = Brush.verticalGradient(
         colors = listOf(
-            Color.Black.copy(alpha = 0.45f),
-            GlassSpecular.copy(alpha = 0.14f)
+            Color.Black.copy(alpha = 0.35f),
+            GlassSpecular.copy(alpha = 0.22f)
         )
     )
 
@@ -214,8 +214,8 @@ fun Modifier.liquidGlassWell(
 }
 
 /**
- * Studio obsidian backdrop with subtle gyroscope-reactive luminous chromatic caustics
- * so every translucent Liquid Glass panel visibly refracts ambient light and depth.
+ * Midnight-sapphire studio backdrop with gyroscope-reactive luminous chromatic caustics
+ * so every translucent Liquid Glass panel visibly refracts ambient light and layered depth.
  */
 @Composable
 fun LiquidGlassAmbientCanvas(
@@ -228,13 +228,19 @@ fun LiquidGlassAmbientCanvas(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianVoid)
+            .background(
+                Brush.verticalGradient(
+                    0.00f to Color(0xFF0A1020),
+                    0.42f to Color(0xFF0D1426),
+                    1.00f to ObsidianVoid
+                )
+            )
             .drawWithCache {
                 val w = size.width.coerceAtLeast(1f)
                 val h = size.height.coerceAtLeast(1f)
                 val topSheen = Brush.verticalGradient(
-                    0.00f to Color.White.copy(alpha = 0.055f),
-                    0.28f to Color.Transparent,
+                    0.00f to Color(0xFF9AC8FF).copy(alpha = 0.11f),
+                    0.30f to Color.Transparent,
                     1.00f to Color.Transparent
                 )
                 onDrawBehind {
@@ -243,45 +249,45 @@ fun LiquidGlassAmbientCanvas(
                     val shiftY = tilt.y.coerceIn(-1f, 1f) * h * 0.04f
 
                     drawRect(brush = topSheen)
-                    // Subtle deep atmospheric caustic pools so translucent panels refract real depth
+                    // Luminous deep atmospheric caustic pools so translucent panels refract real depth
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                primaryTint.copy(alpha = 0.14f),
-                                primaryTint.copy(alpha = 0.04f),
+                                primaryTint.copy(alpha = 0.24f),
+                                primaryTint.copy(alpha = 0.08f),
                                 Color.Transparent
                             ),
-                            center = Offset(w * 0.22f + shiftX, h * 0.14f + shiftY),
-                            radius = w * 0.72f
+                            center = Offset(w * 0.20f + shiftX, h * 0.13f + shiftY),
+                            radius = w * 0.78f
                         ),
-                        center = Offset(w * 0.22f + shiftX, h * 0.14f + shiftY),
-                        radius = w * 0.72f
+                        center = Offset(w * 0.20f + shiftX, h * 0.13f + shiftY),
+                        radius = w * 0.78f
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                accentTint.copy(alpha = 0.12f),
-                                IndigoTrack.copy(alpha = 0.045f),
+                                accentTint.copy(alpha = 0.22f),
+                                IndigoTrack.copy(alpha = 0.09f),
                                 Color.Transparent
                             ),
-                            center = Offset(w * 0.84f - shiftX * 0.8f, h * 0.34f - shiftY * 0.8f),
+                            center = Offset(w * 0.85f - shiftX * 0.8f, h * 0.34f - shiftY * 0.8f),
+                            radius = w * 0.74f
+                        ),
+                        center = Offset(w * 0.85f - shiftX * 0.8f, h * 0.34f - shiftY * 0.8f),
+                        radius = w * 0.74f
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                PrismCyan.copy(alpha = 0.14f),
+                                PrismMagenta.copy(alpha = 0.06f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.50f + shiftX * 0.5f, h * 0.84f + shiftY * 0.5f),
                             radius = w * 0.68f
                         ),
-                        center = Offset(w * 0.84f - shiftX * 0.8f, h * 0.34f - shiftY * 0.8f),
+                        center = Offset(w * 0.50f + shiftX * 0.5f, h * 0.84f + shiftY * 0.5f),
                         radius = w * 0.68f
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                PrismCyan.copy(alpha = 0.065f),
-                                PrismMagenta.copy(alpha = 0.025f),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.50f + shiftX * 0.5f, h * 0.86f + shiftY * 0.5f),
-                            radius = w * 0.62f
-                        ),
-                        center = Offset(w * 0.50f + shiftX * 0.5f, h * 0.86f + shiftY * 0.5f),
-                        radius = w * 0.62f
                     )
                 }
             }

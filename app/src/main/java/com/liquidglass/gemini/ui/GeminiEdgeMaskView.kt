@@ -118,7 +118,8 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
     private val bottomMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = dstInMode }
 
     private val fullScreenVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(60, 7, 10, 16)
+        // Ultra-light optical tint only (never dims the user's underlying wallpaper/app)
+        color = Color.argb(12, 10, 14, 24)
     }
     private val shaderMatrix = Matrix()
 
@@ -244,9 +245,10 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
     }
 
     private fun applyFallbackSourceGradient(h: Int) {
+        // Translucent deep sapphire-slate fallback for feathered edges only (never an opaque black wall)
         sourcePaint.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
-            intArrayOf(Color.argb(246, 8, 10, 16), Color.argb(252, 12, 15, 24)),
+            intArrayOf(Color.argb(120, 12, 16, 26), Color.argb(148, 16, 22, 34)),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -260,6 +262,7 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
             if (w <= 0f || h <= 0f) return
 
             val bmp = backdropBitmap
+            val hasValidBackdrop = bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0
             if (bmp != null && bmp.isRecycled) {
                 backdropBitmap = null
                 rebuildShadersIfNeeded(force = true)
@@ -268,9 +271,13 @@ class GeminiEdgeMaskView(context: Context) : View(context) {
             }
 
             if (coverageMode == GeminiMaskCoverageMode.FULL_SCREEN_REPLACEMENT) {
-                canvas.drawRect(0f, 0f, w, h, sourcePaint)
-                canvas.drawRect(0f, 0f, w, h, fullScreenVeilPaint)
-                return
+                if (hasValidBackdrop) {
+                    canvas.drawRect(0f, 0f, w, h, sourcePaint)
+                    canvas.drawRect(0f, 0f, w, h, fullScreenVeilPaint)
+                    return
+                }
+                // Without a clean pre-Gemini snapshot, never paint an opaque black rectangle across
+                // the full screen; gracefully fall through to lightweight feathered perimeter masking.
             }
 
             val geom = geometry ?: return

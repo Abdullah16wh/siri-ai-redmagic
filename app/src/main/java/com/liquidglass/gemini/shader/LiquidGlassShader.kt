@@ -457,17 +457,17 @@ object LiquidGlassShader {
             float tiltZ = sqrt(max(1.0 - dot(tiltXY, tiltXY), 0.04));
             float3 glassNormal = normalize(float3(tiltXY.x, tiltXY.y, tiltZ));
 
-            // Precompute crisp smoked-obsidian darkMask & photoTopMask so blacks stay pure & unmuddied
-            float dropletDark = mix(0.99, 0.72, smoothstep(-0.22, 0.62, normP.y));
-            float askBarDark = mix(0.97, 0.78, smoothstep(-0.08, 0.85, normP.y));
-            float expandedDark = mix(0.98, 0.88, smoothstep(0.32, 0.96, normP.y));
+            // Translucent smoked-sapphire glass density gradient (lets refracted backdrop shine through!)
+            float dropletDark = mix(0.76, 0.34, smoothstep(-0.30, 0.62, normP.y));
+            float askBarDark = mix(0.74, 0.42, smoothstep(-0.18, 0.85, normP.y));
+            float expandedDark = mix(0.78, 0.56, smoothstep(0.18, 0.96, normP.y));
 
             float darkMask = clamp(
                 dropletWeight * dropletDark +
                 askBarWeight * askBarDark +
                 expandedWeight * expandedDark,
                 0.0,
-                0.99
+                0.84
             );
 
             float photoTopMask = (hasRefPhoto > 0.5 && dropletWeight > 0.02)
@@ -587,20 +587,24 @@ object LiquidGlassShader {
             }
 
             float3 standardObsidian = mix(
-                float3(0.004, 0.005, 0.007),
-                livePrimary * 0.035 + liveAccent * 0.018,
-                0.28 * ambStr
+                float3(0.036, 0.048, 0.076),
+                livePrimary * 0.085 + liveAccent * 0.055,
+                0.34 * ambStr
             );
             float3 expandedObsidian = mix(
-                float3(0.005, 0.006, 0.009),
-                livePrimary * 0.020 + liveAccent * 0.012,
-                0.18 * ambStr
+                float3(0.032, 0.042, 0.068),
+                livePrimary * 0.060 + liveAccent * 0.042,
+                0.26 * ambStr
             );
             float3 obsidianTint = mix(standardObsidian, expandedObsidian, expandedWeight);
-            float3 glassBody = mix(refracted, obsidianTint, darkMask);
+            float3 glassBody = mix(refracted, obsidianTint, darkMask * 0.82);
 
-            // Keep side glass walls neutral crystal (zero colored tint wash on the sides)
-            float glassClarity = 1.0 - darkMask * 0.88;
+            // Soft overhead internal glass reflection so upper orb/card never blends into black status bars
+            float upperInternalSheen = smoothstep(0.15, -0.92, normP.y) * exp(-depthFromEdge * 2.8) * 0.14;
+            glassBody += mix(float3(0.76, 0.86, 1.0), liveAccent, 0.25 * ambStr) * upperInternalSheen;
+
+            // Keep glass walls luminous crystal with strong edge Fresnel separation
+            float glassClarity = 1.0 - darkMask * 0.62;
 
             // --- CLEAN ORIGINAL LIQUID GLASS PRISM DOME (smoked obsidian + soft warm amber/white/cyan/cobalt ribbons) ---
             float safeWaveVis = clamp(waveVisibility, 0.0, 1.0);
@@ -732,34 +736,35 @@ object LiquidGlassShader {
             ) * (0.24 * specInteriorWeight + 0.78 * schlickFresnel * bevelCrystalMask + 0.92 * bevelMetalMask * bevelCrystalMask) * specGain;
 
             float3 silverRim = mix(
-                float3(0.98, 0.98, 0.99),
-                float3(0.92, 0.95, 0.98),
+                float3(0.98, 0.99, 1.00),
+                float3(0.90, 0.95, 1.00),
                 smoothstep(-0.4, 0.6, sdfNormal.y)
             );
             float3 rimTint = silverRim;
-            float topRimWeight = mix(0.12, 0.07, expandedWeight);
+            float topRimWeight = mix(0.46, 0.36, expandedWeight);
             float rimSweepPhase = atan(normP.y, normP.x) - time * (1.6 + activeEnergy * 2.2 + morphGlow * 3.2);
             float bevelTravelGlint = pow(max(0.5 + 0.5 * cos(rimSweepPhase), 0.0001), 6.0) *
-                (0.12 + 0.28 * activeEnergy + 0.36 * morphGlow) * bevelCrystalMask;
-            float outerFresnelBoost = dynFresnelRim.x * (0.28 + 0.72 * bottomRimMask + sideRimMask * 0.35);
-            float innerDepthBoost = dynFresnelRim.y * (0.28 + 0.72 * bottomRimMask);
-            float rimGain = rimStroke * (topRimWeight + 0.82 * bottomRimMask + sideRimMask * (0.22 + 0.35 * glassClarity) + bevelTravelGlint) +
-                            (outerFresnelBoost * 0.72 + innerDepthBoost * 0.46) * clamp(0.45 + 0.55 * specGain, 0.45, 1.45);
+                (0.16 + 0.30 * activeEnergy + 0.38 * morphGlow) * bevelCrystalMask;
+            float outerFresnelBoost = dynFresnelRim.x * (0.42 + 0.58 * bottomRimMask + sideRimMask * 0.42);
+            float innerDepthBoost = dynFresnelRim.y * (0.38 + 0.62 * bottomRimMask);
+            float rimGain = rimStroke * (topRimWeight + 0.78 * bottomRimMask + sideRimMask * (0.34 + 0.38 * glassClarity) + bevelTravelGlint) +
+                            (outerFresnelBoost * 0.78 + innerDepthBoost * 0.50) * clamp(0.45 + 0.55 * specGain, 0.45, 1.45);
             float3 chromaticRimEdge = float3(1.0);
-            float3 rippleCaustic = float3(0.92, 0.96, 1.0) * (rippleGlint * 0.30);
+            float3 rippleCaustic = float3(0.92, 0.96, 1.0) * (rippleGlint * 0.32);
 
-            float3 litBody = mix(glassBody, glassBody * (0.94 + envDome * 0.18), clamp(envGain * 0.30 * glassClarity, 0.0, 0.35));
-            float3 finalColor = litBody + cubemapGlass + cubemapMetal + specularLight + rimTint * chromaticRimEdge * rimGain * 0.90 + rippleCaustic + float3(oledDither(fragCoord));
+            float3 litBody = mix(glassBody, glassBody * (0.96 + envDome * 0.24), clamp(envGain * 0.38 * glassClarity, 0.0, 0.42));
+            float3 finalColor = litBody + cubemapGlass + cubemapMetal + specularLight + rimTint * chromaticRimEdge * rimGain * 0.94 + rippleCaustic + float3(oledDither(fragCoord));
             finalColor = clamp(finalColor, 0.0, 1.0);
 
-            // Live transparent lower crystal glass lens when no captured backdrop is bound
+            // Live translucent Liquid Glass lens when no captured backdrop is bound (never an opaque black cap!)
             float prismLum = clamp((gAmber + gWhite + gCyan + gCobalt) * flareVis, 0.0, 1.0);
-            float cubemapLum = clamp((schlickFresnel * 0.55 * envGain * glassClarity) + (specKey + specRim) * 0.40 * specGain * bevelCrystalMask, 0.0, 0.85);
+            float cubemapLum = clamp((schlickFresnel * 0.58 * envGain * glassClarity) + (specKey + specRim) * 0.44 * specGain * bevelCrystalMask, 0.0, 0.88);
             float bodyAlpha = 1.0;
             if (hasBackdrop < 0.5) {
-                float liveSeeThrough = smoothstep(0.18, 0.52, normP.y) * (1.0 - expandedWeight * 0.22);
-                float featureVisibility = clamp(prismLum * 0.95 + waveLum * 0.90 + particleLum * 0.92 + rimGain * 0.95 + cubemapLum * 0.82 + rippleGlint * 0.32 + 0.22, 0.22, 1.0);
-                bodyAlpha = mix(1.0, featureVisibility, liveSeeThrough);
+                float baseLiveAlpha = mix(0.68, 0.46, smoothstep(-0.35, 0.65, normP.y));
+                float cardBoost = expandedWeight * 0.14 + askBarWeight * 0.06;
+                float featureVisibility = clamp(baseLiveAlpha + cardBoost + prismLum * 0.46 + rimGain * 0.65 + cubemapLum * 0.45 + rippleGlint * 0.25, 0.42, 0.96);
+                bodyAlpha = featureVisibility;
             }
 
             // Seamless subpixel boundary AA blending into exterior shadow/caustic halo (zero seam!)
@@ -1389,14 +1394,14 @@ object LiquidGlassShader {
             float ndv = clamp(surfNormal.z, 0.03, 1.0);
             float fresnel = schlickFresnelFast(ndv, baseIor);
 
-            // Deep smoked-obsidian upper glass dome melting smoothly into crystal-clear lower lens
-            float dropletDark = mix(0.95, 0.72, smoothstep(-0.20, 0.60, normP.y));
-            float askDark = mix(0.94, 0.78, smoothstep(-0.08, 0.85, normP.y));
-            float expDark = mix(0.96, 0.88, smoothstep(0.32, 0.96, normP.y));
-            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.96);
+            // Translucent smoked-sapphire glass density melting smoothly into crystal-clear lower lens
+            float dropletDark = mix(0.74, 0.34, smoothstep(-0.30, 0.62, normP.y));
+            float askDark = mix(0.72, 0.42, smoothstep(-0.18, 0.85, normP.y));
+            float expDark = mix(0.78, 0.54, smoothstep(0.18, 0.96, normP.y));
+            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.84);
             float frost = clamp(frostBlurIntensity, 0.0, 1.0);
-            float3 obsidian = float3(0.008, 0.010, 0.016);
-            float3 col = mix(bg, obsidian, clamp(darkMask * 0.88 + frost * 0.14, 0.0, 0.95));
+            float3 obsidian = mix(float3(0.042, 0.056, 0.088), ambientPrimary * 0.08 + ambientAccent * 0.06, 0.32);
+            float3 col = mix(bg, obsidian, clamp(darkMask * 0.76 + frost * 0.12, 0.0, 0.82));
 
             // Soft classic Liquid Glass horizon prism ribbons (warm amber -> pure white -> cyan -> cobalt, zero loops)
             float safeWaveVis = clamp(waveVisibility, 0.0, 1.0);
@@ -1413,33 +1418,38 @@ object LiquidGlassShader {
 
             float prismVis = clamp(dropletWeight * 0.88 + askWeight * (0.28 + activeEnergy * 0.68) + expWeight * (0.16 + activeEnergy * 0.64) + morphGlow * 0.40, 0.0, 1.0) * safeWaveVis;
             float3 prismWaves = (float3(1.00, 0.70, 0.40) * wAmber  * 0.42) +
-                                (float3(1.00, 0.99, 0.97) * wWhite  * 0.46) +
-                                (float3(0.42, 0.86, 1.00) * wCyan   * 0.44) +
-                                (float3(0.38, 0.54, 1.00) * wCobalt * 0.36);
-            col += prismWaves * prismVis * (0.82 + 0.58 * activeEnergy);
+                                (float3(1.00, 0.99, 0.97) * wWhite  * 0.48) +
+                                (float3(0.42, 0.86, 1.00) * wCyan   * 0.46) +
+                                (float3(0.38, 0.54, 1.00) * wCobalt * 0.38);
+            col += prismWaves * prismVis * (0.86 + 0.58 * activeEnergy);
 
-            // Crisp silver-white chrome meniscus rim stroke + Fresnel sheen + top studio specular highlight
-            float3 silverRim = mix(float3(0.98, 0.98, 0.99), float3(0.90, 0.94, 0.98), smoothstep(-0.4, 0.6, normP.y));
-            float rimLine = exp(-abs(insideDepth - 1.35) / 1.05);
-            float bottomRimBoost = 0.32 + 0.68 * smoothstep(-0.25, 0.75, normP.y);
-            float topHighlight = smoothstep(0.05, -0.92, normP.y) * exp(-insideDepth * 0.095);
+            // Crisp all-around silver-white chrome meniscus rim stroke + Fresnel sheen + top studio specular highlight
+            float3 silverRim = mix(float3(0.98, 0.99, 1.00), float3(0.90, 0.95, 1.00), smoothstep(-0.4, 0.6, normP.y));
+            float rimLine = exp(-abs(insideDepth - 1.35) / 1.15);
+            float allAroundRim = 0.56 + 0.44 * smoothstep(-0.30, 0.75, normP.y);
+            float topHighlight = smoothstep(0.18, -0.92, normP.y) * exp(-insideDepth * 0.075);
             float3 keyLightDir = normalize(float3(-0.38 + tiltClamped.x * 0.45, -0.78 + tiltClamped.y * 0.35, 0.68));
             float3 halfVec = normalize(keyLightDir + float3(0.0, 0.0, 1.0));
-            float studioSpec = pow(max(dot(surfNormal, halfVec), 0.0), 36.0) * (0.30 + 0.70 * edgeRatio);
+            float studioSpec = pow(max(dot(surfNormal, halfVec), 0.0), 32.0) * (0.36 + 0.64 * edgeRatio);
             float specMul = clamp(specularIntensity, 0.0, 2.0);
-            col += silverRim * ((rimLine * 0.72 * bottomRimBoost + fresnel * 0.22 * edgeRatio) * specMul);
-            col += float3(0.96, 0.98, 1.0) * ((topHighlight * 0.18 + studioSpec * 0.28) * specMul);
+            col += silverRim * ((rimLine * 0.82 * allAroundRim + fresnel * 0.34 * edgeRatio) * specMul);
+            col += float3(0.96, 0.98, 1.0) * ((topHighlight * 0.28 + studioSpec * 0.36) * specMul);
             col = clamp(col, 0.0, 1.0);
 
-            float bodyAlpha = clamp(0.88 + 0.10 * edgeRatio + 0.06 * prismVis, 0.86, 1.0);
+            float bodyAlpha = 1.0;
+            if (hasBackdrop < 0.5) {
+                float baseLiveAlpha = mix(0.70, 0.48, smoothstep(-0.32, 0.65, normP.y));
+                float cardBoost = expWeight * 0.14 + askWeight * 0.06;
+                bodyAlpha = clamp(baseLiveAlpha + cardBoost + rimLine * 0.45 + fresnel * 0.30 + prismVis * 0.24, 0.46, 0.96);
+            }
             float edgeAa = 1.0 - smoothstep(-1.0, 1.0, d);
             if (d > -1.0) {
                 float extDist = max(d, 0.0);
-                float causticHalo = exp(-extDist * 0.060) * belowMask * (0.20 * dropletWeight + 0.08 * askWeight + 0.14 * activeEnergy + 0.10 * morphGlow);
+                float causticHalo = exp(-extDist * 0.056) * belowMask * (0.28 * dropletWeight + 0.12 * askWeight + 0.18 * activeEnergy + 0.12 * morphGlow);
                 float3 causticTint = float3(0.76, 0.90, 1.00);
-                float shadow = exp(-extDist * 0.072) * mix(0.26, 0.42, clamp(stageProgress, 0.0, 1.0)) * (1.0 - belowMask * 0.72);
-                float extAlpha = clamp(shadow + causticHalo, 0.0, 0.82);
-                float3 extRgb = min(causticTint * causticHalo * 0.80, float3(extAlpha));
+                float shadow = exp(-extDist * 0.074) * mix(0.22, 0.36, clamp(stageProgress, 0.0, 1.0)) * (1.0 - belowMask * 0.72);
+                float extAlpha = clamp(shadow + causticHalo, 0.0, 0.80);
+                float3 extRgb = min(causticTint * causticHalo * 0.84, float3(extAlpha));
                 float3 blendedRgb = mix(extRgb, col * bodyAlpha, edgeAa);
                 float blendedAlpha = mix(extAlpha, bodyAlpha, edgeAa);
                 return half4(half3(clamp(blendedRgb, 0.0, blendedAlpha)), half(blendedAlpha));
@@ -1448,9 +1458,11 @@ object LiquidGlassShader {
         }
     """
 
-    class Controller {
+    class Controller(
+        useLightweight: Boolean = RenderPerfProfile.useLightweightShaderPath
+    ) {
         val runtimeShader: RuntimeShader? = run {
-            val primarySource = if (RenderPerfProfile.useLightweightShaderPath) {
+            val primarySource = if (useLightweight) {
                 AGSL_LIGHTWEIGHT_SOURCE
             } else {
                 AGSL_SOURCE

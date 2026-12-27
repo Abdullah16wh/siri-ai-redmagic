@@ -53,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -318,8 +319,16 @@ fun LiquidGlassOverlayUI(
     // Real-time kinetic ripple energy proportional to spring distance-to-target
     val morphEnergy = (abs(stageProgress - targetStage) * 2.6f).coerceIn(0f, 1f)
 
-    val shaderController = remember { LiquidGlassShader.Controller() }
-    LaunchedEffect(context) {
+    val userGraphicsQuality by RenderPerfProfile.userGraphicsQuality.collectAsState()
+    val useLightweightShader = remember(userGraphicsQuality) {
+        RenderPerfProfile.activeProfile.useLightweightShaderPath(
+            RenderPerfProfile.activeProfile.resolveGraphicsQuality(userGraphicsQuality)
+        )
+    }
+    val shaderController = remember(useLightweightShader) {
+        LiquidGlassShader.Controller(useLightweight = useLightweightShader)
+    }
+    LaunchedEffect(context, shaderController) {
         if (LiquidGlassShader.peekSharedRefPhoto() == null) {
             val loaded = withContext(Dispatchers.IO) {
                 LiquidGlassShader.getOrLoadSharedRefPhoto(context)
@@ -631,17 +640,23 @@ fun LiquidGlassOverlayUI(
                     val topLeft = Offset(sidePx, topPx)
                     val rectSize = androidx.compose.ui.geometry.Size(cardW, cardH)
                     drawRoundRect(
-                        color = Color(0xCC0D1018),
+                        brush = Brush.verticalGradient(
+                            0f to Color(0xB820283C),
+                            0.55f to Color(0xA8161C2C),
+                            1f to Color(0x96111726),
+                            startY = topPx,
+                            endY = topPx + cardH
+                        ),
                         topLeft = topLeft,
                         size = rectSize,
                         cornerRadius = corner
                     )
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.24f),
+                        color = Color.White.copy(alpha = 0.44f),
                         topLeft = topLeft,
                         size = rectSize,
                         cornerRadius = corner,
-                        style = Stroke(width = 1.25f * density.density)
+                        style = Stroke(width = 1.35f * density.density)
                     )
                 }
             }
@@ -1145,9 +1160,9 @@ private fun FormattedGlassResponseText(
     modifier: Modifier = Modifier
 ) {
     val blocks = remember(text) { parseGlassResponseBlocks(text) }
-    val primaryColor = Color.White.copy(alpha = if (isPlaceholder) 0.68f else 0.96f)
-    val secondaryColor = Color.White.copy(alpha = if (isPlaceholder) 0.56f else 0.84f)
-    val indexColor = Color.White.copy(alpha = 0.50f)
+    val primaryColor = Color.White.copy(alpha = if (isPlaceholder) 0.78f else 0.98f)
+    val secondaryColor = Color.White.copy(alpha = if (isPlaceholder) 0.68f else 0.88f)
+    val indexColor = Color.White.copy(alpha = 0.66f)
 
     Column(
         modifier = modifier.fillMaxWidth(),

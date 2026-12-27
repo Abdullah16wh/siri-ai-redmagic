@@ -131,6 +131,7 @@ import com.example.ui.theme.LiquidGlassGeminiTheme
 import com.example.ui.theme.ObsidianCardElevated
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.PrismAmber
+import com.example.ui.theme.PrismCyan
 import com.liquidglass.gemini.live.AudioSpectrumAnalyzer
 import com.liquidglass.gemini.model.AiEngineMode
 import com.liquidglass.gemini.model.GeminiWidgetAction
@@ -147,7 +148,9 @@ import com.liquidglass.gemini.shader.LiquidGlassShader
 import com.liquidglass.gemini.shader.TouchRippleController
 import com.liquidglass.gemini.system.DisplayRefreshHelper
 import com.liquidglass.gemini.system.GoogleIntelligenceLauncher
+import com.liquidglass.gemini.system.GraphicsQualityTier
 import com.liquidglass.gemini.system.RenderPerfProfile
+import com.liquidglass.gemini.system.ResolvedGraphicsQuality
 import com.liquidglass.gemini.system.rememberEnvironmentTiltState
 import com.liquidglass.gemini.ui.ConversationsHubSection
 import com.liquidglass.gemini.ui.DemoStageOverlay
@@ -434,6 +437,7 @@ private fun LiquidGlassConsole(
                                 GeminiEngineCard(
                                     engineMode = uiState.engineMode,
                                     onlyShowOnGeminiActivation = uiState.onlyShowOnGeminiActivation,
+                                    graphicsQualityTier = uiState.graphicsQualityTier,
                                     apiKeyInput = uiState.apiKeyInput,
                                     isApiKeyConfigured = uiState.isApiKeyConfigured,
                                     isTestingGemini = uiState.isTestingGemini,
@@ -441,6 +445,7 @@ private fun LiquidGlassConsole(
                                     geminiStatusMessage = uiState.geminiStatusMessage,
                                     onEngineModeSelected = viewModel::setEngineMode,
                                     onToggleOnlyOnGeminiActivation = viewModel::setOnlyShowOnGeminiActivation,
+                                    onSelectGraphicsQuality = viewModel::setGraphicsQualityTier,
                                     onApiKeyChanged = viewModel::onApiKeyChanged,
                                     onSaveAndVerify = viewModel::saveAndVerifyApiKey,
                                     onOpenAssistSettings = {
@@ -655,20 +660,34 @@ private fun CompactConsoleHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            LiquidMetalOrbIcon(
-                size = 38.dp,
-                audioLevel = audioLevel,
-                spectrumBands = audioSpectrum,
-                isActive = isVoiceLive || isGeminiActive,
-                showSpectrum = isVoiceLive,
-                stateMode = if (isVoiceLive) voiceState.toOrbStateMode() else if (isGeminiActive) 1f else 0f,
-                animateClock = animateOrb,
-                ambientPrimary = ambientPrimary,
-                ambientAccent = ambientAccent,
-                contentDescriptionText = stringResource(R.string.cd_chrome_orb),
-                testTagName = "hero_liquid_glass_badge",
-                onClick = onOrbClick
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .liquidGlassSurface(
+                        cornerRadius = 50.dp,
+                        tint = if (isVoiceLive || isGeminiActive) ambientAccent else Color.Transparent,
+                        elevated = true,
+                        meniscusStrength = 1.2f,
+                        rimStrength = 1.15f
+                    )
+                    .padding(horizontal = 5.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                LiquidMetalOrbIcon(
+                    size = 38.dp,
+                    audioLevel = audioLevel,
+                    spectrumBands = audioSpectrum,
+                    isActive = isVoiceLive || isGeminiActive,
+                    showSpectrum = isVoiceLive,
+                    stateMode = if (isVoiceLive) voiceState.toOrbStateMode() else if (isGeminiActive) 1f else 0f,
+                    animateClock = animateOrb,
+                    ambientPrimary = ambientPrimary,
+                    ambientAccent = ambientAccent,
+                    contentDescriptionText = stringResource(R.string.cd_chrome_orb),
+                    testTagName = "hero_liquid_glass_badge",
+                    onClick = onOrbClick
+                )
+            }
             Column {
                 Text(
                     text = stringResource(R.string.app_name),
@@ -1344,6 +1363,7 @@ private fun TabItem(
 private fun GeminiEngineCard(
     engineMode: AiEngineMode,
     onlyShowOnGeminiActivation: Boolean,
+    graphicsQualityTier: GraphicsQualityTier,
     apiKeyInput: String,
     isApiKeyConfigured: Boolean,
     isTestingGemini: Boolean,
@@ -1351,12 +1371,19 @@ private fun GeminiEngineCard(
     geminiStatusMessage: String?,
     onEngineModeSelected: (AiEngineMode) -> Unit,
     onToggleOnlyOnGeminiActivation: (Boolean) -> Unit,
+    onSelectGraphicsQuality: (GraphicsQualityTier) -> Unit,
     onApiKeyChanged: (String) -> Unit,
     onSaveAndVerify: () -> Unit,
     onOpenAssistSettings: () -> Unit,
     onPreviewSiriOverlay: () -> Unit
 ) {
     val hwBadge = RenderPerfProfile.hardwareBadgeLabel
+    val resolvedQuality = RenderPerfProfile.activeProfile.resolveGraphicsQuality(graphicsQualityTier)
+    val qualitySummary = when (resolvedQuality) {
+        ResolvedGraphicsQuality.HIGH_QUALITY -> stringResource(R.string.graphics_quality_high_desc)
+        ResolvedGraphicsQuality.BALANCED -> stringResource(R.string.graphics_quality_balanced_desc)
+        ResolvedGraphicsQuality.PERFORMANCE -> stringResource(R.string.graphics_quality_perf_desc)
+    }
 
     SleekGlassPanel {
         Row(
@@ -1408,9 +1435,9 @@ private fun GeminiEngineCard(
                 )
                 Text(
                     text = stringResource(R.string.only_on_gemini_activation_subtitle),
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     color = ChromeMuted,
-                    lineHeight = 15.sp
+                    lineHeight = 16.sp
                 )
             }
             Spacer(modifier = Modifier.width(10.dp))
@@ -1420,10 +1447,91 @@ private fun GeminiEngineCard(
                 modifier = Modifier.testTag("toggle_only_on_gemini_activation"),
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = Color.White.copy(alpha = 0.28f),
+                    checkedTrackColor = AppleBlue.copy(alpha = 0.65f),
                     uncheckedThumbColor = ChromeMuted,
-                    uncheckedTrackColor = Color.White.copy(alpha = 0.08f)
+                    uncheckedTrackColor = Color.White.copy(alpha = 0.14f)
                 )
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Adaptive Graphics Quality Selector (Auto / High / Balanced / Perf)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .liquidGlassWell(cornerRadius = 18.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.graphics_quality_title),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                val resolvedBadge = when (resolvedQuality) {
+                    ResolvedGraphicsQuality.HIGH_QUALITY -> "High"
+                    ResolvedGraphicsQuality.BALANCED -> "Balanced"
+                    ResolvedGraphicsQuality.PERFORMANCE -> "Perf"
+                }
+                Text(
+                    text = if (graphicsQualityTier == GraphicsQualityTier.AUTO) "Auto · $resolvedBadge" else graphicsQualityTier.label,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = PrismCyan
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                GraphicsQualityTier.entries.forEach { tier ->
+                    val selected = graphicsQualityTier == tier
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(50))
+                            .then(
+                                if (selected) {
+                                    Modifier.liquidGlassSurface(
+                                        cornerRadius = 50.dp,
+                                        tint = AppleBlue,
+                                        elevated = true,
+                                        meniscusStrength = 1.15f
+                                    )
+                                } else {
+                                    Modifier.background(Color.White.copy(alpha = 0.05f))
+                                }
+                            )
+                            .clickable { onSelectGraphicsQuality(tier) }
+                            .testTag("graphics_quality_${tier.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tier.shortLabel,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) Color.White else ChromeMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = qualitySummary,
+                fontSize = 11.5.sp,
+                color = ChromeMuted,
+                lineHeight = 16.sp
             )
         }
 

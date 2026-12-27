@@ -65,6 +65,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -512,21 +513,21 @@ fun FullPageAssistantSheet(
         }
 
         // Scrim & Backdrop fade smoothly across half-sheet (0.0) -> full screen (1.0),
-        // keeping the lower portion of Full Page genuinely transparent Liquid Glass
-        val topScrimAlpha = (0.38f + 0.54f * fullProgress).coerceIn(0f, 0.94f)
-        val midScrimAlpha = (0.38f + 0.46f * fullProgress).coerceIn(0f, 0.86f)
-        val lowerFadeAlpha = (0.38f - 0.14f * fullProgress).coerceIn(0.18f, 0.44f)
-        val bottomGlassAlpha = (0.38f - 0.30f * fullProgress).coerceIn(0.06f, 0.40f)
+        // preserving background visibility behind translucent Liquid Glass surfaces
+        val topScrimAlpha = (0.22f + 0.52f * fullProgress).coerceIn(0f, 0.76f)
+        val midScrimAlpha = (0.20f + 0.46f * fullProgress).coerceIn(0f, 0.68f)
+        val lowerFadeAlpha = (0.18f - 0.08f * fullProgress).coerceIn(0.08f, 0.24f)
+        val bottomGlassAlpha = (0.16f - 0.12f * fullProgress).coerceIn(0.04f, 0.20f)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.00f to Color(0xFF020305).copy(alpha = topScrimAlpha),
-                        0.48f to Color(0xFF020305).copy(alpha = midScrimAlpha),
-                        0.72f to Color(0xFF05070B).copy(alpha = lowerFadeAlpha),
-                        0.88f to Color(0xFF090C12).copy(alpha = bottomGlassAlpha),
-                        1.00f to Color(0xFF0B0E16).copy(alpha = bottomGlassAlpha)
+                        0.00f to Color(0xFF060A14).copy(alpha = topScrimAlpha),
+                        0.48f to Color(0xFF080D19).copy(alpha = midScrimAlpha),
+                        0.72f to Color(0xFF0C1222).copy(alpha = lowerFadeAlpha),
+                        0.88f to Color(0xFF101728).copy(alpha = bottomGlassAlpha),
+                        1.00f to Color(0xFF121A2E).copy(alpha = bottomGlassAlpha)
                     )
                 )
         )
@@ -915,11 +916,18 @@ private fun HalfSheetWarmSmokedBackdrop(
         )
     }
 
+    val userQuality by RenderPerfProfile.userGraphicsQuality.collectAsState()
+    val effectiveQuality = remember(userQuality) {
+        RenderPerfProfile.activeProfile.resolveGraphicsQuality(userQuality)
+    }
+    val useLightweight = remember(effectiveQuality) {
+        RenderPerfProfile.activeProfile.useLightweightShaderPath(effectiveQuality)
+    }
     val useHalfSheetAgsl = backdropBitmap != null &&
         !backdropBitmap.isRecycled &&
-        !RenderPerfProfile.useLightweightShaderPath
-    val shaderController = remember(useHalfSheetAgsl) {
-        if (useHalfSheetAgsl) LiquidGlassShader.Controller() else null
+        effectiveQuality != com.liquidglass.gemini.system.ResolvedGraphicsQuality.PERFORMANCE
+    val shaderController = remember(useHalfSheetAgsl, useLightweight) {
+        if (useHalfSheetAgsl) LiquidGlassShader.Controller(useLightweight = useLightweight) else null
     }
     val shaderBrush = remember(shaderController) {
         shaderController?.runtimeShader?.let { ShaderBrush(it) }
@@ -998,7 +1006,7 @@ private fun HalfSheetWarmSmokedBackdrop(
                     alignment = Alignment.TopCenter,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = 0.28f }
+                        .graphicsLayer { alpha = 0.46f }
                 )
             }
             Box(
@@ -1006,19 +1014,19 @@ private fun HalfSheetWarmSmokedBackdrop(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.00f to Color(0xEC090C12),
-                            0.55f to Color(0xDC0C1018),
-                            0.86f to Color(0xBE141822),
-                            1.00f to Color(0x9E1A1F2A)
+                            0.00f to Color(0xBE131928),
+                            0.55f to Color(0xA6171F32),
+                            0.86f to Color(0x8E1E2840),
+                            1.00f to Color(0x7624304B)
                         )
                     )
                     .border(
                         width = 1.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.22f),
-                                ambientAccent.copy(alpha = 0.14f),
-                                Color.White.copy(alpha = 0.34f)
+                                Color.White.copy(alpha = 0.36f),
+                                ambientAccent.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.48f)
                             )
                         ),
                         shape = RoundedCornerShape(

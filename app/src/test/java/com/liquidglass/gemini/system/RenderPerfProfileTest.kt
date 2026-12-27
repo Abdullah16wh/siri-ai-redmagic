@@ -117,4 +117,72 @@ class RenderPerfProfileTest {
         assertFalse("Lightweight shader must not restore rainbow aurora ring", src.contains("siriAuroraPalette"))
         assertFalse("Lightweight shader must not contain heavy for-loops", src.contains("for ("))
     }
+
+    @Test
+    fun `detects Samsung Galaxy S21 FE 5G Exynos 2100 Mali-G78 and selects Balanced One UI safe profile`() {
+        val profile = RenderPerfProfile.classifyHardwareProfile(
+            manufacturer = "samsung",
+            brand = "samsung",
+            model = "SM-G990E",
+            device = "r9s",
+            hardware = "exynos2100",
+            board = "universal2100",
+            socModel = "S5E9925",
+            oneUiVersion = "60100",
+            sdkInt = 34
+        )
+
+        assertEquals(DeviceHardwareTier.EXYNOS_2100, profile.tier)
+        assertTrue(profile.isExynos2100)
+        assertTrue(profile.isSamsungOneUi)
+        assertTrue(profile.isMaliG78)
+        assertFalse(profile.isRedMagic10Pro)
+        assertFalse(profile.isHyperOs1)
+        assertEquals(ResolvedGraphicsQuality.BALANCED, profile.defaultGraphicsQuality)
+        assertTrue(profile.useLightweightShaderPath)
+        assertFalse(profile.allowPreferredDisplayModeOverride)
+        assertTrue(profile.useShortEdgesCutoutMode)
+        assertEquals(900, profile.maxScreenshotDimensionPx)
+        assertEquals(0.85f, profile.backdropRenderScale, 0.001f)
+        assertEquals(8L, profile.frameDelayMillis(isActivelyAnimating = true))
+        assertTrue(profile.shouldRunContinuousClock(isActivelyAnimating = false))
+        assertEquals("S21 FE · Exynos 2100", profile.badgeLabel)
+    }
+
+    @Test
+    fun `adaptive graphics quality presets override default hardware rendering parameters`() {
+        val s21FeProfile = RenderPerfProfile.classifyHardwareProfile(
+            manufacturer = "samsung",
+            brand = "samsung",
+            model = "SM-G990E",
+            hardware = "exynos2100",
+            oneUiVersion = "60100",
+            sdkInt = 34
+        )
+
+        assertEquals(
+            ResolvedGraphicsQuality.BALANCED,
+            s21FeProfile.resolveGraphicsQuality(GraphicsQualityTier.AUTO)
+        )
+        assertEquals(
+            ResolvedGraphicsQuality.HIGH_QUALITY,
+            s21FeProfile.resolveGraphicsQuality(GraphicsQualityTier.HIGH_QUALITY)
+        )
+        assertEquals(
+            ResolvedGraphicsQuality.PERFORMANCE,
+            s21FeProfile.resolveGraphicsQuality(GraphicsQualityTier.PERFORMANCE)
+        )
+
+        assertFalse(s21FeProfile.useLightweightShaderPath(ResolvedGraphicsQuality.HIGH_QUALITY))
+        assertTrue(s21FeProfile.useLightweightShaderPath(ResolvedGraphicsQuality.BALANCED))
+        assertTrue(s21FeProfile.useLightweightShaderPath(ResolvedGraphicsQuality.PERFORMANCE))
+
+        assertEquals(22, s21FeProfile.effectiveBlurRadiusDp(ResolvedGraphicsQuality.HIGH_QUALITY))
+        assertEquals(14, s21FeProfile.effectiveBlurRadiusDp(ResolvedGraphicsQuality.BALANCED))
+        assertEquals(8, s21FeProfile.effectiveBlurRadiusDp(ResolvedGraphicsQuality.PERFORMANCE))
+
+        assertEquals(1080, s21FeProfile.maxScreenshotDimensionPx(ResolvedGraphicsQuality.HIGH_QUALITY))
+        assertEquals(900, s21FeProfile.maxScreenshotDimensionPx(ResolvedGraphicsQuality.BALANCED))
+        assertEquals(720, s21FeProfile.maxScreenshotDimensionPx(ResolvedGraphicsQuality.PERFORMANCE))
+    }
 }

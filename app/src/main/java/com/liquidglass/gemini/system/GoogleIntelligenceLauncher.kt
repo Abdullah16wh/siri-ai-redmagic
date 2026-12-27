@@ -181,7 +181,7 @@ object DisplayRefreshHelper {
                 }
             }
 
-            val targetCutoutMode = if (RenderPerfProfile.isHyperOs1 || RenderPerfProfile.isLegacyFlagshipSoc) {
+            val targetCutoutMode = if (RenderPerfProfile.useShortEdgesCutoutMode) {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             } else {
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -199,7 +199,7 @@ object DisplayRefreshHelper {
     fun applyUltraSmoothOverlayParams(params: WindowManager.LayoutParams, @Suppress("UNUSED_PARAMETER") display: Display?) {
         runCatching {
             params.layoutInDisplayCutoutMode =
-                if (RenderPerfProfile.isHyperOs1 || RenderPerfProfile.isLegacyFlagshipSoc) {
+                if (RenderPerfProfile.useShortEdgesCutoutMode) {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 } else {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS

@@ -43,7 +43,9 @@ import com.liquidglass.gemini.shader.LiquidGlassShader
 import com.liquidglass.gemini.system.AmbientTintPalette
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
 import com.liquidglass.gemini.system.GoogleIntelligenceLauncher
+import com.liquidglass.gemini.system.GraphicsQualityTier
 import com.liquidglass.gemini.system.OrbHapticEngine
+import com.liquidglass.gemini.system.RenderPerfProfile
 import com.liquidglass.gemini.system.ScreenCaptureMode
 import com.liquidglass.gemini.system.ScreenCaptureRuntimeBus
 import com.liquidglass.gemini.system.ScreenCaptureSessionState
@@ -114,7 +116,8 @@ data class SetupUiState(
     val isSharingScreenToGemini: Boolean = false,
     val liveAudioMetrics: AudioStreamMetrics = AudioStreamMetrics(),
     val onlyShowOnGeminiActivation: Boolean = true,
-    val isGeminiIntelligenceActive: Boolean = false
+    val isGeminiIntelligenceActive: Boolean = false,
+    val graphicsQualityTier: GraphicsQualityTier = GraphicsQualityTier.AUTO
 )
 
 class SetupViewModel(application: Application) : AndroidViewModel(application) {
@@ -268,6 +271,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         val autoContextEnabled = preferences.isAutoScreenContextEnabled()
         val photoCrossRefEnabled = preferences.isPhotoCrossRefEnabled()
         val onlyOnGeminiActivation = preferences.isOnlyShowOnGeminiActivation()
+        val graphicsQualityTier = preferences.getGraphicsQualityTier()
+        RenderPerfProfile.setUserGraphicsQuality(graphicsQualityTier)
         val initialStats = photoIndexer.stats.value
         OverlayRuntimeBus.updateGeometry(geometry)
         OverlayRuntimeBus.updateEngineMode(engineMode)
@@ -287,6 +292,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             photoCrossRefEnabled = photoCrossRefEnabled,
             onlyShowOnGeminiActivation = onlyOnGeminiActivation,
             isGeminiIntelligenceActive = OverlayRuntimeBus.state.value.isGeminiIntelligenceActive,
+            graphicsQualityTier = graphicsQualityTier,
             photoEmbeddingStats = initialStats,
             permissions = readPermissionSnapshot(),
             isAccessibilityEnabled = checkAccessibilityServiceEnabled(),
@@ -324,6 +330,14 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 onlyShowOnGeminiActivation = enabled,
                 demoOverlayState = state.demoOverlayState.copy(onlyShowOnGeminiActivation = enabled)
             )
+        }
+    }
+
+    fun setGraphicsQualityTier(tier: GraphicsQualityTier) {
+        preferences.saveGraphicsQualityTier(tier)
+        RenderPerfProfile.setUserGraphicsQuality(tier)
+        _uiState.update { state ->
+            state.copy(graphicsQualityTier = tier)
         }
     }
 

@@ -736,6 +736,17 @@ class OverlayPreferences(context: Context) {
             .apply()
     }
 
+    fun getGraphicsQualityTier(): com.liquidglass.gemini.system.GraphicsQualityTier {
+        val raw = prefs.getString(KEY_GRAPHICS_QUALITY_TIER, null) ?: return com.liquidglass.gemini.system.GraphicsQualityTier.AUTO
+        return runCatching {
+            com.liquidglass.gemini.system.GraphicsQualityTier.valueOf(raw)
+        }.getOrDefault(com.liquidglass.gemini.system.GraphicsQualityTier.AUTO)
+    }
+
+    fun saveGraphicsQualityTier(tier: com.liquidglass.gemini.system.GraphicsQualityTier) {
+        prefs.edit().putString(KEY_GRAPHICS_QUALITY_TIER, tier.name).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "liquid_glass_gemini_prefs"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
@@ -772,5 +783,6 @@ class OverlayPreferences(context: Context) {
         private const val KEY_AUTO_SCREEN_CONTEXT = "auto_screen_context_enabled"
         private const val KEY_PHOTO_CROSS_REF_ENABLED = "photo_cross_ref_enabled"
         private const val KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION = "only_show_on_gemini_activation"
+        private const val KEY_GRAPHICS_QUALITY_TIER = "adaptive_graphics_quality_tier"
     }
 }

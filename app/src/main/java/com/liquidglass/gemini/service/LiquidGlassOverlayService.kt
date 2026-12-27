@@ -1,6 +1,7 @@
 package com.liquidglass.gemini.service
 
 import android.accessibilityservice.AccessibilityService
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.os.Handler
@@ -156,6 +157,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
         conversationStore = ConversationStore.getInstance(this)
 
         OverlayRuntimeBus.setServiceActive(true)
+        RenderPerfProfile.setUserGraphicsQuality(preferences.getGraphicsQualityTier())
         OverlayRuntimeBus.updateGeometry(preferences.getGeometry())
         OverlayRuntimeBus.updateEngineMode(preferences.getEngineMode())
         OverlayRuntimeBus.updateVoiceConfig(preferences.getVoiceConfig())
@@ -992,9 +994,11 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 val activeBackdrop = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
                 val isTypingInAskBar = state.mode == OverlayMode.ASK_BAR || state.isInputFocused
                 val coverageMode = if (
-                    isGeminiLiveSessionActive ||
-                    !isGeminiOverlaySheetActive ||
-                    (!isTypingInAskBar && state.mode != OverlayMode.HALF_SHEET)
+                    activeBackdrop != null && (
+                        isGeminiLiveSessionActive ||
+                            !isGeminiOverlaySheetActive ||
+                            (!isTypingInAskBar && state.mode != OverlayMode.HALF_SHEET)
+                        )
                 ) {
                     GeminiMaskCoverageMode.FULL_SCREEN_REPLACEMENT
                 } else {
@@ -1977,6 +1981,30 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     onDone?.invoke()
                 }
             }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Re-sync overlay cutout/status-bar bounds cleanly across Samsung One UI rotation,
+        // display density changes, and Multi-Window transitions.
+        mainHandler.post {
+            runCatching {
+                overlayLayoutParams?.let { params ->
+                    DisplayRefreshHelper.applyUltraSmoothOverlayParams(
+                        params,
+                        DisplayRefreshHelper.resolveDefaultDisplay(this)
+                    )
+                }
+                syncWindowLayoutForCurrentState()
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND && !OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+            replaceCleanPreGeminiBitmap(null)
         }
     }
 

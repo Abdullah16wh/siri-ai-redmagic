@@ -156,12 +156,12 @@ private const val LIQUID_METAL_ORB_AGSL = """
         float ambWave = 0.5 + 0.5 * sin(time * 0.55 + angle * 0.8);
         float3 orbAmbient = mix(ambientPrimary, ambientAccent, ambWave);
 
-        // --- EXTERIOR: CLEAN OVAL AURORA HALO (BANDING-FREE) ---
+        // --- EXTERIOR: SOFT INTEGRATED ATMOSPHERIC CONTACT HALO (BANDING-FREE) ---
         if (dist > pixelAa * 0.6) {
-            float haloFalloff = exp(-dist * 10.2) * smoothstep(0.24, 0.0, dist);
-            float haloStrength = haloFalloff * (0.28 + 0.34 * activeGlow + 0.44 * audioLevel);
-            float3 haloCol = mix(prismSweep(angle * 0.15915 + time * 0.12), orbAmbient, 0.34);
-            float outAlpha = clamp(haloStrength, 0.0, 0.85);
+            float haloFalloff = exp(-dist * 7.2) * smoothstep(0.28, 0.0, dist);
+            float haloStrength = haloFalloff * (0.36 + 0.36 * activeGlow + 0.44 * audioLevel);
+            float3 haloCol = mix(prismSweep(angle * 0.15915 + time * 0.12), orbAmbient, 0.40);
+            float outAlpha = clamp(haloStrength, 0.0, 0.88);
             float3 outRgb = clamp(haloCol * haloStrength + float3(oledDither(fragCoord) * outAlpha), 0.0, outAlpha);
             return half4(half3(outRgb), half(outAlpha));
         }
@@ -177,24 +177,24 @@ private const val LIQUID_METAL_ORB_AGSL = """
         float lensMag = 1.0 + (1.0 - z) * 0.24;
         float2 innerSp = sp * lensMag;
 
-        // Deep Obsidian-Sapphire Glass Void Interior blended subtly with ambient wallpaper tint
+        // Luminous Sapphire-Crystal Glass Interior blended with ambient lighting (never pitch-black)
         float coreDepth = smoothstep(0.0, 0.95, z);
-        float3 coreDeep = mix(float3(0.058, 0.082, 0.170), mix(ambientPrimary, ambientAccent, 0.35) * 0.26, 0.34);
-        float3 obsidianBg = mix(float3(0.022, 0.028, 0.058) + ambientPrimary * 0.03, coreDeep, coreDepth * 0.80);
+        float3 coreDeep = mix(float3(0.088, 0.128, 0.245), mix(ambientPrimary, ambientAccent, 0.42) * 0.34, 0.38);
+        float3 obsidianBg = mix(float3(0.048, 0.062, 0.115) + ambientPrimary * 0.055, coreDeep, coreDepth * 0.84);
 
         // Dual subtle concentric optical refraction rings + drifting micro-caustic glints
         float spLen = length(sp);
-        float innerRing1 = exp(-abs(spLen - 0.78) * 20.0) * 0.16;
-        float innerRing2 = exp(-abs(spLen - 0.56) * 24.0) * 0.09;
-        obsidianBg += mix(float3(0.24, 0.68, 0.98), ambientAccent, 0.35) * innerRing1 +
-                      mix(float3(0.62, 0.44, 1.00), ambientPrimary, 0.32) * innerRing2;
+        float innerRing1 = exp(-abs(spLen - 0.80) * 18.0) * 0.24;
+        float innerRing2 = exp(-abs(spLen - 0.56) * 22.0) * 0.14;
+        obsidianBg += mix(float3(0.32, 0.78, 1.00), ambientAccent, 0.35) * innerRing1 +
+                      mix(float3(0.68, 0.52, 1.00), ambientPrimary, 0.32) * innerRing2;
 
         float glintA = exp(-dot(sp - float2(sin(time * 0.7) * 0.34, cos(time * 0.55) * 0.22),
-                                sp - float2(sin(time * 0.7) * 0.34, cos(time * 0.55) * 0.22)) * 42.0);
+                                sp - float2(sin(time * 0.7) * 0.34, cos(time * 0.55) * 0.22)) * 36.0);
         float glintB = exp(-dot(sp - float2(cos(time * 0.62) * 0.42, sin(time * 0.81) * 0.26),
-                                sp - float2(cos(time * 0.62) * 0.42, sin(time * 0.81) * 0.26)) * 54.0);
-        obsidianBg += float3(0.32, 0.88, 1.0) * glintA * (0.10 + 0.14 * activeGlow);
-        obsidianBg += float3(1.0, 0.48, 0.82) * glintB * (0.09 + 0.14 * audioLevel);
+                                sp - float2(cos(time * 0.62) * 0.42, sin(time * 0.81) * 0.26)) * 46.0);
+        obsidianBg += float3(0.38, 0.90, 1.0) * glintA * (0.14 + 0.16 * activeGlow);
+        obsidianBg += float3(1.0, 0.56, 0.86) * glintB * (0.12 + 0.16 * audioLevel);
 
         // --- REAL-TIME 16-BAND AUDIO FREQUENCY SPECTRUM INSIDE THE OVAL CHAMBER ---
         float bassE    = dot(spec0, float4(0.25));
@@ -265,41 +265,41 @@ private const val LIQUID_METAL_ORB_AGSL = """
 
         // Layer separately with crisp optical contrast so waves & spectrum read cleanly together
         float3 wavesCombined = waveCyan * 0.94 + waveViolet * 0.92 + waveMagenta * 0.92 + waveAmber * 0.88;
-        float3 orbColor = obsidianBg + spectrumLayer + thinkingRing + wavesCombined * clamp(0.68 + energy * 0.38, 0.0, 1.38);
+        float3 orbColor = obsidianBg + spectrumLayer + thinkingRing + wavesCombined * clamp(0.72 + energy * 0.38, 0.0, 1.38);
 
         // --- LIQUID GLASS CURVED CHROME SPECULAR & CHROMATIC FRESNEL RIM ---
-        float fresnel = pow(max(1.0 - max(dot(baseNormal, viewDir), 0.0), 0.0001), 2.85);
+        float fresnel = pow(max(1.0 - max(dot(baseNormal, viewDir), 0.0), 0.0001), 2.55);
         float3 rimPrism = float3(
             prismSweep(angle * 0.15915 + time * 0.14 - 0.025).r,
             prismSweep(angle * 0.15915 + time * 0.14).g,
             prismSweep(angle * 0.15915 + time * 0.14 + 0.025).b
         );
         rimPrism = mix(rimPrism, orbAmbient, 0.28);
-        orbColor = mix(orbColor, mix(float3(0.86, 0.94, 1.0), rimPrism, 0.64), fresnel * 0.80);
+        orbColor = mix(orbColor, mix(float3(0.90, 0.96, 1.0), rimPrism, 0.56), fresnel * 0.86);
 
         // Dual curved meniscus studio reflections (upper softbox arc + lower warm counter-arc)
         float topArcDist = abs(sp.y + 0.56 - 0.18 * sp.x * sp.x);
-        float topSheen = exp(-topArcDist * 16.0) * smoothstep(0.92, 0.16, abs(sp.x)) * smoothstep(-0.18, -0.86, sp.y);
-        orbColor += float3(0.98, 0.99, 1.0) * topSheen * 0.72;
+        float topSheen = exp(-topArcDist * 15.0) * smoothstep(0.92, 0.16, abs(sp.x)) * smoothstep(-0.14, -0.86, sp.y);
+        orbColor += float3(0.98, 0.99, 1.0) * topSheen * 0.82;
 
         float botArcDist = abs(sp.y - 0.64 + 0.15 * sp.x * sp.x);
-        float botSheen = exp(-botArcDist * 18.0) * smoothstep(0.88, 0.22, abs(sp.x)) * smoothstep(0.24, 0.88, sp.y);
-        orbColor += mix(float3(0.82, 0.92, 1.0), rimPrism, 0.50) * botSheen * 0.42;
+        float botSheen = exp(-botArcDist * 17.0) * smoothstep(0.88, 0.22, abs(sp.x)) * smoothstep(0.20, 0.88, sp.y);
+        orbColor += mix(float3(0.84, 0.93, 1.0), rimPrism, 0.48) * botSheen * 0.50;
 
         // Crisp key specular pinpoint + fill reflection
         float3 keyLight = normalize(float3(-0.42, -0.58, 0.69));
         float3 fillLight = normalize(float3(0.54, 0.48, 0.69));
         float3 halfVec1 = normalize(keyLight + viewDir);
         float3 halfVec2 = normalize(fillLight + viewDir);
-        float specKey = pow(max(dot(baseNormal, halfVec1), 0.0), 72.0);
-        float specFill = pow(max(dot(baseNormal, halfVec2), 0.0), 28.0);
+        float specKey = pow(max(dot(baseNormal, halfVec1), 0.0), 64.0);
+        float specFill = pow(max(dot(baseNormal, halfVec2), 0.0), 24.0);
 
-        orbColor += float3(1.0, 0.99, 0.98) * specKey * 1.18;
-        orbColor += rimPrism * specFill * 0.48;
+        orbColor += float3(1.0, 0.99, 0.98) * specKey * 1.24;
+        orbColor += rimPrism * specFill * 0.54;
 
-        // Razor-sharp outer specular border line defining the precision oval glass edge
-        float outerStroke = smoothstep(-pixelAa * 2.6, -pixelAa * 0.15, dist) * 0.68;
-        orbColor += mix(float3(0.96, 0.99, 1.0), rimPrism, 0.45) * outerStroke;
+        // Razor-sharp outer specular glass outline defining the precision oval glass edge all around
+        float outerStroke = smoothstep(-pixelAa * 3.0, -pixelAa * 0.15, dist) * 0.84;
+        orbColor += mix(float3(0.98, 0.99, 1.0), rimPrism, 0.36) * outerStroke;
         orbColor += float3(oledDither(fragCoord));
 
         // 4K subpixel-crisp anti-aliased oval boundary (premultiplied alpha)
