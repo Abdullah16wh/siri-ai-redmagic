@@ -1,6 +1,10 @@
 package com.liquidglass.gemini.ui
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -54,10 +58,13 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
@@ -88,6 +95,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -123,6 +131,8 @@ import com.liquidglass.gemini.model.MessageCitationData
 import com.liquidglass.gemini.model.MessageRole
 import com.liquidglass.gemini.model.OverlayMode
 import com.liquidglass.gemini.model.OverlayUiState
+import com.liquidglass.gemini.model.ReaderArticleData
+import com.liquidglass.gemini.model.SourceChipData
 import com.liquidglass.gemini.model.VoiceSessionState
 import com.liquidglass.gemini.shader.LiquidGlassShader
 import com.liquidglass.gemini.system.RenderPerfProfile
@@ -306,11 +316,13 @@ fun FullPageAssistantSheet(
     onToggleMute: () -> Unit = {},
     onStopLiveVoice: () -> Unit = onMicClick,
     onCaptureScreen: () -> Unit = {},
+    onPickPhoto: (() -> Unit)? = null,
     onNewChat: () -> Unit = {},
     onWidgetAction: (GeminiWidgetAction) -> Unit = {},
     onInputFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val isHalfSheet = state.mode == OverlayMode.HALF_SHEET
     BackHandler(onBack = onCollapse)
 
@@ -512,22 +524,25 @@ fun FullPageAssistantSheet(
             }
         }
 
-        // Scrim & Backdrop fade smoothly across half-sheet (0.0) -> full screen (1.0),
-        // preserving background visibility behind translucent Liquid Glass surfaces
-        val topScrimAlpha = (0.22f + 0.52f * fullProgress).coerceIn(0f, 0.76f)
-        val midScrimAlpha = (0.20f + 0.46f * fullProgress).coerceIn(0f, 0.68f)
-        val lowerFadeAlpha = (0.18f - 0.08f * fullProgress).coerceIn(0.08f, 0.24f)
-        val bottomGlassAlpha = (0.16f - 0.12f * fullProgress).coerceIn(0.04f, 0.20f)
+        // Smooth color polarity transition: Dark Smoked Glass (Half) -> Light Frosted Reader (Full)
+        val lightModeBlend = ((fullProgress - 0.30f) / 0.55f).coerceIn(0f, 1f)
+        val isLightReader = lightModeBlend > 0.55f
+        val primaryInk = lerp(Color(0xFFF3F4F6), Color(0xFF111318), lightModeBlend)
+        val secondaryInk = lerp(Color(0xFFD1D5DB), Color(0xFF4B5563), lightModeBlend)
+        val handleColor = lerp(Color.White.copy(alpha = 0.36f), Color(0xFF9CA3AF).copy(alpha = 0.52f), lightModeBlend)
+
+        // Scrim & Backdrop fade smoothly across half-sheet (0.0) -> light frosted full reader (1.0)
+        val topScrimAlpha = (0.22f * (1f - lightModeBlend)).coerceIn(0f, 0.30f)
+        val midScrimAlpha = (0.20f * (1f - lightModeBlend)).coerceIn(0f, 0.28f)
+        val lowerFadeAlpha = (0.16f * (1f - lightModeBlend)).coerceIn(0f, 0.22f)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0.00f to Color(0xFF060A14).copy(alpha = topScrimAlpha),
-                        0.48f to Color(0xFF080D19).copy(alpha = midScrimAlpha),
-                        0.72f to Color(0xFF0C1222).copy(alpha = lowerFadeAlpha),
-                        0.88f to Color(0xFF101728).copy(alpha = bottomGlassAlpha),
-                        1.00f to Color(0xFF121A2E).copy(alpha = bottomGlassAlpha)
+                        0.50f to Color(0xFF080D19).copy(alpha = midScrimAlpha),
+                        1.00f to Color(0xFF0E1526).copy(alpha = lowerFadeAlpha)
                     )
                 )
         )
@@ -551,7 +566,7 @@ fun FullPageAssistantSheet(
                     .fillMaxSize()
                     .graphicsLayer { alpha = fullProgress }
             ) {
-                FullPageBottomBlurredGlowBackdrop(
+                FullPageLightReaderBackdrop(
                     backdropBitmap = state.backdropBitmap,
                     ambientPrimary = Color(state.ambientPrimaryArgb),
                     ambientAccent = Color(state.ambientAccentArgb)
@@ -635,10 +650,10 @@ fun FullPageAssistantSheet(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .width(38.dp)
+                                .width(40.dp)
                                 .height(4.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.24f))
+                                .background(handleColor)
                         )
                     }
 
@@ -656,18 +671,18 @@ fun FullPageAssistantSheet(
                                 .size(38.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (isHalfSheet) {
-                                        Color(0xFF282624).copy(alpha = 0.72f)
-                                    } else {
-                                        Color(0xFF1A1B20).copy(alpha = 0.88f)
-                                    }
+                                    lerp(
+                                        Color(0xFF282624).copy(alpha = 0.72f),
+                                        Color(0xFFECEFF4).copy(alpha = 0.92f),
+                                        lightModeBlend
+                                    )
                                 )
                                 .border(
                                     width = 0.85.dp,
                                     brush = Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.White.copy(alpha = 0.30f),
-                                            Color.White.copy(alpha = 0.08f)
+                                            lerp(Color.White.copy(alpha = 0.30f), Color(0xFFCBD5E1), lightModeBlend),
+                                            lerp(Color.White.copy(alpha = 0.08f), Color(0xFFE2E8F0), lightModeBlend)
                                         )
                                     ),
                                     shape = CircleShape
@@ -683,14 +698,15 @@ fun FullPageAssistantSheet(
                                 contentDescription = stringResource(
                                     if (isHalfSheet) R.string.cd_expand_full_page else R.string.cd_collapse_full_page
                                 ),
-                                tint = Color.White.copy(alpha = 0.94f),
+                                tint = primaryInk,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
 
-                // Scrollable conversation stream
+                // Scrollable conversation / rich light-reader stream
+                val activeReaderArticle = state.readerArticle?.takeIf { !isHalfSheet }
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -700,67 +716,99 @@ fun FullPageAssistantSheet(
                             horizontal = if (isHalfSheet) 22.dp else 24.dp,
                             vertical = if (isHalfSheet) 2.dp else 6.dp
                         ),
-                    verticalArrangement = Arrangement.spacedBy(if (isHalfSheet) 16.dp else 20.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isHalfSheet) 14.dp else 18.dp)
                 ) {
-                    if (!isHalfSheet && threadMessages.size > 2) {
-                        threadMessages.dropLast(2).takeLast(4).forEach { pastMsg ->
-                            if (pastMsg.role == MessageRole.USER) {
-                                UserPromptGlassBubble(text = pastMsg.text)
-                            } else {
-                                AssistantBoldFormattedText(text = pastMsg.text)
+                    if (activeReaderArticle != null) {
+                        ReaderArticleSection(
+                            article = activeReaderArticle,
+                            primaryInk = primaryInk,
+                            secondaryInk = secondaryInk,
+                            isLightReader = isLightReader,
+                            onOpenSource = { chip ->
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(chip.url)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(intent) }
+                                onWidgetAction(GeminiWidgetAction.OpenActionUri(chip.url, chip.label))
+                            },
+                            onFollowUpClick = { prompt -> onSubmitQuery(prompt) }
+                        )
+                    } else {
+                        if (!isHalfSheet && threadMessages.size > 2) {
+                            threadMessages.dropLast(2).takeLast(4).forEach { pastMsg ->
+                                if (pastMsg.role == MessageRole.USER) {
+                                    UserPromptGlassBubble(
+                                        text = pastMsg.text,
+                                        isLightReader = isLightReader
+                                    )
+                                } else {
+                                    AssistantBoldFormattedText(
+                                        text = pastMsg.text,
+                                        primaryInk = primaryInk,
+                                        secondaryInk = secondaryInk,
+                                        onWidgetAction = onWidgetAction
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    if (effectiveUserPrompt.isNotBlank() && (!isHalfSheet || state.lastUserPrompt.isNotBlank())) {
-                        UserPromptGlassBubble(
-                            text = effectiveUserPrompt,
-                            modifier = Modifier.testTag("full_page_user_bubble")
-                        )
-                    }
+                        if (effectiveUserPrompt.isNotBlank() && (!isHalfSheet || state.lastUserPrompt.isNotBlank())) {
+                            UserPromptGlassBubble(
+                                text = effectiveUserPrompt,
+                                isLightReader = isLightReader,
+                                modifier = Modifier.testTag("full_page_user_bubble")
+                            )
+                        }
 
-                    if (effectiveResponse.isNotBlank()) {
-                        AssistantBoldFormattedText(
-                            text = effectiveResponse,
-                            modifier = Modifier.testTag("full_page_assistant_text")
-                        )
-                    }
+                        if (effectiveResponse.isNotBlank()) {
+                            AssistantBoldFormattedText(
+                                text = effectiveResponse,
+                                primaryInk = primaryInk,
+                                secondaryInk = secondaryInk,
+                                onWidgetAction = onWidgetAction,
+                                modifier = Modifier.testTag("full_page_assistant_text")
+                            )
+                        }
 
-                    if (effectiveCitation != null) {
-                        EmbeddedSourceCitationCard(
-                            citation = effectiveCitation,
-                            isWarmHalfGlass = isHalfSheet,
-                            onClick = {
-                                val prompt = if (effectiveCitation.senderName == "Aga") {
-                                    "Tell me care tips for Calathea and draft a reply to Aga"
-                                } else {
-                                    "Find a quick recipe for coconut cookies and draft a reply to ${effectiveCitation.senderName}"
+                        if (effectiveCitation != null) {
+                            EmbeddedSourceCitationCard(
+                                citation = effectiveCitation,
+                                isWarmHalfGlass = isHalfSheet,
+                                isLightReader = isLightReader,
+                                onClick = {
+                                    val prompt = if (effectiveCitation.senderName == "Aga") {
+                                        "Tell me care tips for Calathea and draft a reply to Aga"
+                                    } else {
+                                        "Find a quick recipe for coconut cookies and draft a reply to ${effectiveCitation.senderName}"
+                                    }
+                                    onSubmitQuery(prompt)
                                 }
-                                onSubmitQuery(prompt)
-                            }
-                        )
-                    }
+                            )
+                        }
 
-                    if (state.richWidget != null) {
-                        NestedFrostedWidgetPill(
-                            widget = state.richWidget,
-                            ambientPrimary = Color(state.ambientPrimaryArgb),
-                            ambientAccent = Color(state.ambientAccentArgb),
-                            onAction = onWidgetAction
-                        )
-                    }
+                        if (state.richWidget != null) {
+                            NestedFrostedWidgetPill(
+                                widget = state.richWidget,
+                                ambientPrimary = Color(state.ambientPrimaryArgb),
+                                ambientAccent = Color(state.ambientAccentArgb),
+                                onAction = onWidgetAction
+                            )
+                        }
 
-                    if (effectiveFollowUp.isNotBlank()) {
-                        AssistantBoldFormattedText(
-                            text = effectiveFollowUp,
-                            modifier = Modifier.testTag("full_page_followup_text")
-                        )
+                        if (effectiveFollowUp.isNotBlank()) {
+                            UserPromptGlassBubble(
+                                text = effectiveFollowUp,
+                                isLightReader = isLightReader,
+                                onClick = { onSubmitQuery(effectiveFollowUp) },
+                                modifier = Modifier.testTag("full_page_followup_text")
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
-                // Quick action pills triggered by `+` button
+                // Quick action pills triggered by `+` button (Grab Screen, Pick Photo, Paste Clipboard, New Chat)
                 AnimatedVisibility(
                     visible = showQuickActions,
                     enter = fadeIn() + slideInVertically { it / 2 },
@@ -776,27 +824,43 @@ fun FullPageAssistantSheet(
                         FullPageQuickActionPill(
                             icon = Icons.Rounded.ScreenshotMonitor,
                             label = stringResource(R.string.full_page_action_capture),
-                            tint = Color.Transparent,
+                            isLightReader = isLightReader,
                             onClick = {
                                 showQuickActions = false
                                 onCaptureScreen()
                             },
                             testTag = "full_page_action_capture"
                         )
+                        if (onPickPhoto != null) {
+                            FullPageQuickActionPill(
+                                icon = Icons.Rounded.PhotoLibrary,
+                                label = "Pick Photo",
+                                isLightReader = isLightReader,
+                                onClick = {
+                                    showQuickActions = false
+                                    onPickPhoto()
+                                },
+                                testTag = "full_page_action_pick_photo"
+                            )
+                        }
                         FullPageQuickActionPill(
-                            icon = Icons.Rounded.AutoAwesome,
-                            label = stringResource(R.string.full_page_action_recipe),
-                            tint = Color.Transparent,
+                            icon = Icons.Rounded.ContentPaste,
+                            label = "Paste",
+                            isLightReader = isLightReader,
                             onClick = {
                                 showQuickActions = false
-                                onSubmitQuery("Give me an easy 5-ingredient coconut cookie recipe")
+                                val clipMgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = clipMgr?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                if (pasted.isNotBlank()) {
+                                    onQueryChange(pasted.trim())
+                                }
                             },
-                            testTag = "full_page_action_recipe"
+                            testTag = "full_page_action_paste"
                         )
                         FullPageQuickActionPill(
                             icon = Icons.Rounded.GraphicEq,
                             label = stringResource(R.string.full_page_action_new_chat),
-                            tint = Color.Transparent,
+                            isLightReader = isLightReader,
                             onClick = {
                                 showQuickActions = false
                                 onNewChat()
@@ -827,7 +891,7 @@ fun FullPageAssistantSheet(
                     )
                 }
 
-                // Bottom Liquid Glass Ask Dock (Neutral smoked crystal in Half-Sheet; Transparent Liquid Glass in Full-Page)
+                // Bottom Liquid Glass Ask Dock (Smoked crystal in Half-Sheet; Frosted Light Glass in Full Reader)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -846,6 +910,7 @@ fun FullPageAssistantSheet(
                         query = state.searchQuery,
                         engineMode = state.engineMode,
                         isHalfSheet = isHalfSheet,
+                        isLightReader = isLightReader,
                         isLiveVoice = isLiveVoice,
                         audioLevel = state.audioLevel,
                         audioSpectrum = state.audioSpectrum,
@@ -1056,14 +1121,22 @@ private fun HalfSheetWarmSmokedBackdrop(
 }
 
 @Composable
-private fun FullPageBottomBlurredGlowBackdrop(
+private fun FullPageLightReaderBackdrop(
     backdropBitmap: Bitmap?,
     ambientPrimary: Color,
     ambientAccent: Color
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Optional subtle refracted screen-capture bleed in the lower glass band when available,
-        // feathered smoothly at its top edge so there is never a hard horizontal seam
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.00f to Color(0xFAFFFFFF),
+                    0.72f to Color(0xF6F8FAFC),
+                    1.00f to Color(0xF2EFF3F8)
+                )
+            )
+    ) {
         if (backdropBitmap != null && !backdropBitmap.isRecycled) {
             Image(
                 bitmap = backdropBitmap.asImageBitmap(),
@@ -1073,14 +1146,14 @@ private fun FullPageBottomBlurredGlowBackdrop(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(260.dp)
+                    .height(220.dp)
                     .graphicsLayer {
                         compositingStrategy = CompositingStrategy.Offscreen
-                        alpha = 0.32f
+                        alpha = 0.14f
                     }
                     .then(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier.blur(if (RenderPerfProfile.isEmulator) 10.dp else 22.dp)
+                            Modifier.blur(if (RenderPerfProfile.isEmulator) 12.dp else 26.dp)
                         } else {
                             Modifier
                         }
@@ -1090,7 +1163,7 @@ private fun FullPageBottomBlurredGlowBackdrop(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.00f to Color.Transparent,
-                                0.42f to Color.Black,
+                                0.45f to Color.Black,
                                 1.00f to Color.Black
                             ),
                             blendMode = BlendMode.DstIn
@@ -1099,49 +1172,148 @@ private fun FullPageBottomBlurredGlowBackdrop(
             )
         }
 
-        // Transparent Liquid Glass optical sheen & meniscus reflections across the lower third
+        // Subtle refractive bottom edge sheen for the pinned Liquid Glass reader dock
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(280.dp)
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val crystalVeil = Brush.verticalGradient(
+                .height(140.dp)
+                .background(
+                    Brush.verticalGradient(
                         0.00f to Color.Transparent,
-                        0.28f to Color.White.copy(alpha = 0.04f),
-                        0.66f to Color.White.copy(alpha = 0.11f),
-                        0.90f to Color(0xFFE6EEF8).copy(alpha = 0.14f),
-                        1.00f to Color.White.copy(alpha = 0.09f)
+                        0.60f to ambientAccent.copy(alpha = 0.04f),
+                        1.00f to ambientPrimary.copy(alpha = 0.06f)
                     )
-                    val diagonalSheen = Brush.linearGradient(
-                        0.00f to Color.Transparent,
-                        0.32f to Color.White.copy(alpha = 0.06f),
-                        0.54f to Color.White.copy(alpha = 0.13f),
-                        0.76f to Color.White.copy(alpha = 0.03f),
-                        1.00f to Color.Transparent,
-                        start = Offset(0f, h * 0.25f),
-                        end = Offset(w, h)
-                    )
-                    val bottomSpecularRim = Brush.horizontalGradient(
-                        0.00f to Color.Transparent,
-                        0.14f to Color.White.copy(alpha = 0.20f),
-                        0.50f to Color.White.copy(alpha = 0.36f),
-                        0.86f to Color.White.copy(alpha = 0.20f),
-                        1.00f to Color.Transparent
-                    )
-                    onDrawBehind {
-                        drawRect(brush = crystalVeil)
-                        drawRect(brush = diagonalSheen)
-                        drawLine(
-                            brush = bottomSpecularRim,
-                            start = Offset(0f, h - 1.dp.toPx()),
-                            end = Offset(w, h - 1.dp.toPx()),
-                            strokeWidth = 1.25.dp.toPx()
+                )
+        )
+    }
+}
+
+@Composable
+private fun ReaderArticleSection(
+    article: ReaderArticleData,
+    primaryInk: Color,
+    secondaryInk: Color,
+    isLightReader: Boolean,
+    onOpenSource: (SourceChipData) -> Unit,
+    onFollowUpClick: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("full_page_reader_article"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(
+            text = article.title,
+            fontFamily = PlusJakartaSansFontFamily,
+            fontSize = 27.sp,
+            lineHeight = 33.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp,
+            color = primaryInk,
+            modifier = Modifier.testTag("reader_article_title")
+        )
+
+        AssistantBoldFormattedText(
+            text = article.leadParagraph,
+            primaryInk = primaryInk,
+            secondaryInk = secondaryInk,
+            modifier = Modifier.testTag("full_page_assistant_text")
+        )
+
+        if (article.bulletFacts.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                article.bulletFacts.forEach { fact ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "•",
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 17.sp,
+                            lineHeight = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = secondaryInk
+                        )
+                        AssistantBoldFormattedText(
+                            text = fact,
+                            primaryInk = primaryInk,
+                            secondaryInk = secondaryInk,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
+            }
+        }
+
+        if (article.sourceChips.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                article.sourceChips.forEachIndexed { idx, chip ->
+                    SourceCitationPill(
+                        chip = chip,
+                        isLightReader = isLightReader,
+                        onClick = { onOpenSource(chip) },
+                        modifier = Modifier.testTag("reader_source_chip_$idx")
+                    )
+                }
+            }
+        }
+
+        if (article.followUpBubble.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            UserPromptGlassBubble(
+                text = article.followUpBubble,
+                isLightReader = isLightReader,
+                onClick = { onFollowUpClick(article.followUpBubble) },
+                modifier = Modifier.testTag("full_page_followup_text")
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceCitationPill(
+    chip: SourceChipData,
+    isLightReader: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (isLightReader) Color(0xFFF1F3F6) else Color.White.copy(alpha = 0.14f)
+    val borderColor = if (isLightReader) Color(0xFFE2E6EC) else Color.White.copy(alpha = 0.24f)
+    val ink = if (isLightReader) Color(0xFF1F2937) else Color.White
+
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .border(0.9.dp, borderColor, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = chip.label,
+            fontFamily = PlusJakartaSansFontFamily,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = ink,
+            maxLines = 1
+        )
+        Icon(
+            imageVector = Icons.Rounded.OpenInNew,
+            contentDescription = "Open ${chip.label}",
+            tint = ink.copy(alpha = 0.65f),
+            modifier = Modifier.size(14.dp)
         )
     }
 }
@@ -1149,8 +1321,34 @@ private fun FullPageBottomBlurredGlowBackdrop(
 @Composable
 private fun UserPromptGlassBubble(
     text: String,
+    isLightReader: Boolean = false,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val bubbleBrush = if (isLightReader) {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFFF1F3F6), Color(0xFFE9ECF2))
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF23252C).copy(alpha = 0.90f),
+                Color(0xFF17181D).copy(alpha = 0.94f)
+            )
+        )
+    }
+    val borderBrush = if (isLightReader) {
+        Brush.verticalGradient(colors = listOf(Color(0xFFE2E6EE), Color(0xFFD7DCE6)))
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.04f)
+            )
+        )
+    }
+    val textColor = if (isLightReader) Color(0xFF111318) else Color(0xFFF3F4F6)
+
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.CenterEnd
@@ -1158,25 +1356,14 @@ private fun UserPromptGlassBubble(
         Box(
             modifier = Modifier
                 .widthIn(max = 286.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF23252C).copy(alpha = 0.90f),
-                            Color(0xFF17181D).copy(alpha = 0.94f)
-                        )
-                    )
-                )
+                .clip(RoundedCornerShape(24.dp))
+                .background(bubbleBrush)
                 .border(
-                    width = 0.8.dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.20f),
-                            Color.White.copy(alpha = 0.04f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(28.dp)
+                    width = 0.85.dp,
+                    brush = borderBrush,
+                    shape = RoundedCornerShape(24.dp)
                 )
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Text(
@@ -1184,8 +1371,8 @@ private fun UserPromptGlassBubble(
                 fontFamily = PlusJakartaSansFontFamily,
                 fontSize = 15.5.sp,
                 lineHeight = 21.5.sp,
-                fontWeight = FontWeight.Normal,
-                color = Color(0xFFF3F4F6)
+                fontWeight = FontWeight.Medium,
+                color = textColor
             )
         }
     }
@@ -1194,36 +1381,145 @@ private fun UserPromptGlassBubble(
 @Composable
 private fun AssistantBoldFormattedText(
     text: String,
+    primaryInk: Color = Color(0xFFEBECEF),
+    secondaryInk: Color = Color(0xFFD1D5DB),
+    onWidgetAction: (GeminiWidgetAction) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val segments = remember(text) { FullPageAssistantFormatter.parseBoldSegments(text) }
-    val annotated: AnnotatedString = remember(segments) {
-        buildAnnotatedString {
-            segments.forEach { seg ->
-                withStyle(
-                    SpanStyle(
-                        fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Normal,
-                        color = if (seg.isBold) Color.White else Color(0xFFEBECEF)
+    val blocks = remember(text) { parseGlassResponseBlocks(text) }
+    val boldColor = if (primaryInk.red < 0.3f) Color(0xFF0A0C10) else Color.White
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        blocks.forEach { block ->
+            when (block) {
+                is GlassTextBlock.Paragraph -> {
+                    val annotated = remember(block.text, primaryInk, boldColor) {
+                        val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
+                        buildAnnotatedString {
+                            segments.forEach { seg ->
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (seg.isBold) boldColor else primaryInk
+                                    )
+                                ) {
+                                    append(seg.text)
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = annotated,
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = 16.5.sp,
+                        lineHeight = 23.5.sp,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                ) {
-                    append(seg.text)
+                }
+                is GlassTextBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Text(
+                            text = "•",
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 16.5.sp,
+                            lineHeight = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = secondaryInk
+                        )
+                        val annotated = remember(block.text, primaryInk, boldColor) {
+                            val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
+                            buildAnnotatedString {
+                                segments.forEach { seg ->
+                                    withStyle(
+                                        SpanStyle(
+                                            fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (seg.isBold) boldColor else primaryInk
+                                        )
+                                    ) {
+                                        append(seg.text)
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = annotated,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 16.sp,
+                            lineHeight = 22.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                is GlassTextBlock.Numbered -> {
+                    val placeName = block.leadIn?.trimEnd(':')?.trim()
+                    val rowMod = if (!placeName.isNullOrBlank()) {
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onWidgetAction(
+                                    GeminiWidgetAction.OpenActionUri(
+                                        uri = "geo:0,0?q=${Uri.encode(placeName)}",
+                                        label = placeName
+                                    )
+                                )
+                            }
+                            .padding(vertical = 3.dp)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                    Row(
+                        modifier = rowMod,
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "${block.number}.",
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 15.5.sp,
+                            lineHeight = 22.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = secondaryInk
+                        )
+                        val annotated = remember(block, primaryInk, secondaryInk, boldColor) {
+                            buildAnnotatedString {
+                                if (!block.leadIn.isNullOrBlank()) {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                                        append(block.leadIn)
+                                        if (block.body.isNotEmpty()) append(" ")
+                                    }
+                                }
+                                withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = primaryInk)) {
+                                    append(block.body)
+                                }
+                            }
+                        }
+                        Text(
+                            text = annotated,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontSize = 16.sp,
+                            lineHeight = 22.5.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
     }
-    Text(
-        text = annotated,
-        fontFamily = PlusJakartaSansFontFamily,
-        fontSize = 16.5.sp,
-        lineHeight = 23.5.sp,
-        modifier = modifier.fillMaxWidth()
-    )
 }
 
 @Composable
 private fun EmbeddedSourceCitationCard(
     citation: MessageCitationData,
     isWarmHalfGlass: Boolean,
+    isLightReader: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1234,17 +1530,27 @@ private fun EmbeddedSourceCitationCard(
             listOf(Color(0xFFE0A98A), Color(0xFF9C583B), Color(0xFF47251D))
         }
     }
+    val titleColor = if (isLightReader) Color(0xFF111318) else Color.White
+    val snippetColor = if (isLightReader) Color(0xFF4B5563) else Color(0xFFD1D5DB)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .liquidGlassSurface(
-                cornerRadius = 26.dp,
-                tint = if (isWarmHalfGlass) Color(0xFF4A3D34) else Color.Transparent,
-                elevated = true,
-                meniscusStrength = 1.15f,
-                rimStrength = 1.10f
+            .clip(RoundedCornerShape(24.dp))
+            .then(
+                if (isLightReader) {
+                    Modifier
+                        .background(Color(0xFFF3F5F8))
+                        .border(0.9.dp, Color(0xFFE2E6EE), RoundedCornerShape(24.dp))
+                } else {
+                    Modifier.liquidGlassSurface(
+                        cornerRadius = 24.dp,
+                        tint = if (isWarmHalfGlass) Color(0xFF4A3D34) else Color.Transparent,
+                        elevated = true,
+                        meniscusStrength = 1.15f,
+                        rimStrength = 1.10f
+                    )
+                }
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 13.dp)
@@ -1276,7 +1582,7 @@ private fun EmbeddedSourceCitationCard(
                     .size(18.dp)
                     .clip(RoundedCornerShape(5.dp))
                     .background(Color(0xFF28CD41))
-                    .border(1.dp, Color(0xFF14151A), RoundedCornerShape(5.dp)),
+                    .border(1.dp, if (isLightReader) Color.White else Color(0xFF14151A), RoundedCornerShape(5.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1302,7 +1608,7 @@ private fun EmbeddedSourceCitationCard(
                     fontFamily = PlusJakartaSansFontFamily,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -1321,7 +1627,7 @@ private fun EmbeddedSourceCitationCard(
                 fontFamily = PlusJakartaSansFontFamily,
                 fontSize = 13.5.sp,
                 lineHeight = 18.sp,
-                color = Color(0xFFD1D5DB),
+                color = snippetColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1333,18 +1639,27 @@ private fun EmbeddedSourceCitationCard(
 private fun FullPageQuickActionPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    tint: Color,
+    isLightReader: Boolean = false,
     onClick: () -> Unit,
     testTag: String
 ) {
+    val fg = if (isLightReader) Color(0xFF111318) else Color.White
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(50))
-            .liquidGlassSurface(
-                cornerRadius = 50.dp,
-                tint = tint,
-                elevated = true
+            .then(
+                if (isLightReader) {
+                    Modifier
+                        .background(Color(0xFFF0F3F8))
+                        .border(0.9.dp, Color(0xFFDCE2EC), RoundedCornerShape(50))
+                } else {
+                    Modifier.liquidGlassSurface(
+                        cornerRadius = 50.dp,
+                        tint = Color.Transparent,
+                        elevated = true
+                    )
+                }
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp)
@@ -1355,14 +1670,14 @@ private fun FullPageQuickActionPill(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = fg,
             modifier = Modifier.size(16.dp)
         )
         Text(
             text = label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color.White,
+            color = fg,
             maxLines = 1
         )
     }
@@ -1373,6 +1688,7 @@ private fun FullPageBottomAskDock(
     query: String,
     engineMode: AiEngineMode,
     isHalfSheet: Boolean,
+    isLightReader: Boolean,
     isLiveVoice: Boolean,
     audioLevel: Float,
     audioSpectrum: List<Float>,
@@ -1385,31 +1701,28 @@ private fun FullPageBottomAskDock(
     onFocusChanged: (Boolean) -> Unit,
     onMicClick: () -> Unit
 ) {
-    val glassCircleColors = if (isHalfSheet) {
-        listOf(Color(0xFF4B4742).copy(alpha = 0.40f), Color(0xFF24221F).copy(alpha = 0.54f))
-    } else {
-        listOf(
+    val dockInk = if (isLightReader) Color(0xFF111318) else Color.White
+    val placeholderInk = if (isLightReader) Color(0xFF6B7280) else Color.White.copy(alpha = 0.86f)
+    val glassCircleColors = when {
+        isLightReader -> listOf(Color(0xF2F4F6FA), Color(0xE8E7ECF4))
+        isHalfSheet -> listOf(Color(0xFF4B4742).copy(alpha = 0.40f), Color(0xFF24221F).copy(alpha = 0.54f))
+        else -> listOf(
             Color.White.copy(alpha = 0.22f),
             Color(0xFF1C2029).copy(alpha = 0.26f),
             Color.White.copy(alpha = 0.10f)
         )
     }
     val glassBorderBrush = Brush.verticalGradient(
-        colors = if (isHalfSheet) {
-            listOf(
-                Color.White.copy(alpha = 0.46f),
-                Color.White.copy(alpha = 0.14f)
-            )
-        } else {
-            listOf(
+        colors = when {
+            isLightReader -> listOf(Color.White, Color(0xFFD5DCE6))
+            isHalfSheet -> listOf(Color.White.copy(alpha = 0.46f), Color.White.copy(alpha = 0.14f))
+            else -> listOf(
                 Color.White.copy(alpha = 0.64f),
                 Color.White.copy(alpha = 0.16f),
                 Color.White.copy(alpha = 0.34f)
             )
         }
     )
-    val plusColors = glassCircleColors
-    val micColors = glassCircleColors
 
     Row(
         modifier = Modifier
@@ -1423,7 +1736,7 @@ private fun FullPageBottomAskDock(
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(Brush.verticalGradient(colors = plusColors))
+                .background(Brush.verticalGradient(colors = glassCircleColors))
                 .border(
                     width = 1.dp,
                     brush = glassBorderBrush,
@@ -1434,7 +1747,7 @@ private fun FullPageBottomAskDock(
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = stringResource(R.string.cd_full_page_more_actions),
-                tint = Color.White,
+                tint = dockInk,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -1444,22 +1757,7 @@ private fun FullPageBottomAskDock(
                 .weight(1f)
                 .height(48.dp)
                 .clip(RoundedCornerShape(50))
-                .background(
-                    Brush.verticalGradient(
-                        colors = if (isHalfSheet) {
-                            listOf(
-                                Color(0xFF4B4742).copy(alpha = 0.40f),
-                                Color(0xFF24221F).copy(alpha = 0.54f)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = 0.20f),
-                                Color(0xFF181C24).copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.10f)
-                            )
-                        }
-                    )
-                )
+                .background(Brush.verticalGradient(colors = glassCircleColors))
                 .border(
                     width = 1.dp,
                     brush = glassBorderBrush,
@@ -1476,12 +1774,12 @@ private fun FullPageBottomAskDock(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
-                    cursorBrush = SolidColor(Color.White),
+                    cursorBrush = SolidColor(if (isLightReader) Color(0xFF0A84FF) else Color.White),
                     textStyle = TextStyle(
                         fontFamily = PlusJakartaSansFontFamily,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Normal,
-                        color = Color.White
+                        color = dockInk
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
@@ -1505,7 +1803,7 @@ private fun FullPageBottomAskDock(
                                 },
                                 fontFamily = PlusJakartaSansFontFamily,
                                 fontSize = 15.5.sp,
-                                color = Color.White.copy(alpha = 0.86f),
+                                color = placeholderInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1523,7 +1821,7 @@ private fun FullPageBottomAskDock(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = stringResource(R.string.threads_send_reply),
-                        tint = Color.White,
+                        tint = dockInk,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1545,7 +1843,7 @@ private fun FullPageBottomAskDock(
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(Brush.verticalGradient(colors = micColors))
+                .background(Brush.verticalGradient(colors = glassCircleColors))
                 .border(
                     width = if (isLiveVoice) 1.35.dp else 1.dp,
                     brush = micBorderBrush,
@@ -1556,7 +1854,7 @@ private fun FullPageBottomAskDock(
             Icon(
                 imageVector = if (isLiveVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
                 contentDescription = stringResource(R.string.cd_mic_action),
-                tint = if (isLiveVoice) PrismCyan else Color.White,
+                tint = if (isLiveVoice) PrismCyan else dockInk,
                 modifier = Modifier.size(22.dp)
             )
         }

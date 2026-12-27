@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -30,6 +31,7 @@ import com.example.R
 import com.liquidglass.gemini.model.OverlayRuntimeBus
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
 import com.liquidglass.gemini.system.CapturedVisualFrame
+import com.liquidglass.gemini.system.RenderPerfProfile
 import com.liquidglass.gemini.system.ScreenCaptureMode
 import com.liquidglass.gemini.system.ScreenCaptureRuntimeBus
 import com.liquidglass.gemini.system.VisualSemanticsAnalyzer
@@ -268,13 +270,20 @@ class ScreenContextCaptureService : Service() {
         val forced = forceNextCapture.get()
         val now = System.currentTimeMillis()
 
+        // Pause backdrop sampling completely when the display is off (critical for S21 FE / Mali-G78 battery)
+        val powerManager = getSystemService(PowerManager::class.java)
+        if (powerManager != null && !powerManager.isInteractive) {
+            image.close()
+            return
+        }
+
         // In ON_DEMAND mode, discard unrequested frames quickly to stay zero-overhead
         if (captureMode == ScreenCaptureMode.ON_DEMAND && !forced) {
             image.close()
             return
         }
 
-        // Throttle continuous scans so we don't spin CPU at 60-144Hz
+        // Throttle continuous scans so we don't spin CPU/GPU at 60-120Hz
         if (!forced && (now - lastPublishMs) < CONTINUOUS_MIN_INTERVAL_MS) {
             image.close()
             return
@@ -389,8 +398,12 @@ class ScreenContextCaptureService : Service() {
     }
 
     private fun scaleToCaptureBounds(width: Int, height: Int): Pair<Int, Int> {
-        val maxDim = MAX_CAPTURE_DIMENSION
-        val scale = minOf(1f, maxDim.toFloat() / max(width, height).coerceAtLeast(1))
+        val hwCap = if (RenderPerfProfile.useLightweightShaderPath) {
+            540
+        } else {
+            MAX_CAPTURE_DIMENSION
+        }
+        val scale = minOf(0.5f, hwCap.toFloat() / max(width, height).coerceAtLeast(1))
         val w = ((width * scale).roundToInt().coerceAtLeast(64) / 2) * 2
         val h = ((height * scale).roundToInt().coerceAtLeast(64) / 2) * 2
         return w.coerceAtLeast(64) to h.coerceAtLeast(64)

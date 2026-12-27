@@ -926,10 +926,20 @@ class LiquidGlassOverlayService : AccessibilityService() {
         captureSilentBackdropAndThen(onCaptured)
     }
 
-    private fun resolveStatusBarTopInsetPx(): Int {
+    private fun resolveStatusBarTopInsetPx(isCompact: Boolean = false): Int {
         return runCatching {
             val metrics = windowManager.currentWindowMetrics
-            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+            val windowInsets = metrics.windowInsets
+            if (isCompact) {
+                val topCutout = windowInsets.displayCutout
+                    ?.boundingRects
+                    ?.firstOrNull { it.top <= dpToPx(64f) && it.height() > 0 }
+                if (topCutout != null) {
+                    // Hug Samsung Galaxy S21 FE punch-hole camera cutout cleanly with pitch-black upper dome
+                    return (topCutout.top - dpToPx(2f)).coerceAtLeast(0)
+                }
+            }
+            val insets = windowInsets.getInsetsIgnoringVisibility(
                 android.view.WindowInsets.Type.statusBars() or
                     android.view.WindowInsets.Type.displayCutout()
             )
@@ -966,8 +976,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             x = if (isCompact) dpToPx(geometry.offsetX) else 0
-            y = resolveStatusBarTopInsetPx() + dpToPx(geometry.offsetY)
+            y = resolveStatusBarTopInsetPx(isCompact = isCompact) + dpToPx(geometry.offsetY)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             DisplayRefreshHelper.applyUltraSmoothOverlayParams(
                 this,
@@ -1040,7 +1052,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
             isCompact -> dpToPx(state.geometry.offsetX)
             else -> 0
         }
-        val targetY = if (isSheetOverlay) 0 else resolveStatusBarTopInsetPx() + dpToPx(state.geometry.offsetY)
+        val targetY = if (isSheetOverlay) 0 else resolveStatusBarTopInsetPx(isCompact = isCompact) + dpToPx(state.geometry.offsetY)
         var targetFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL

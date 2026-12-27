@@ -331,8 +331,29 @@ fun DemoStageOverlay(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                LiquidGlassButton(
+                    onClick = onToggleBackdrop,
+                    accentColor = null,
+                    height = 48.dp,
+                    modifier = Modifier.testTag("demo_toggle_backdrop_button")
+                ) {
+                    Text(
+                        text = when (backdropTheme) {
+                            DemoBackdropTheme.TITANIUM_LOCKSCREEN -> "9:41"
+                            DemoBackdropTheme.MESSAGES_THREAD -> "Messages"
+                            DemoBackdropTheme.MAPS_MANHATTAN -> "Maps"
+                            DemoBackdropTheme.PRISM_HOMESCREEN, DemoBackdropTheme.HOME_WEATHER -> "Home"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
@@ -347,7 +368,7 @@ fun DemoStageOverlay(
                 }
             }
 
-            // Clean 4-Stage Liquid Glass Segmented Control (Droplet | Ask | Card | Full)
+            // Clean 5-Stage Liquid Glass Segmented Control (Orb | Ask | Card | Half | Full)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -357,7 +378,7 @@ fun DemoStageOverlay(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 StagePillTab(
-                    label = "Droplet",
+                    label = "Orb",
                     selected = overlayState.mode == OverlayMode.COMPACT_DROPLET,
                     onClick = { onSelectMode(OverlayMode.COMPACT_DROPLET) },
                     modifier = Modifier
@@ -1012,7 +1033,7 @@ internal fun renderTitaniumReferenceLockscreen(
     return bmp
 }
 
-private fun renderPrismHomescreenBackdrop(
+internal fun renderPrismHomescreenBackdrop(
     context: Context,
     width: Int,
     height: Int,

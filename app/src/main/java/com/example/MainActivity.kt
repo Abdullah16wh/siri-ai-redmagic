@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -58,12 +60,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +77,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -134,7 +140,9 @@ import com.example.ui.theme.PrismAmber
 import com.example.ui.theme.PrismCyan
 import com.liquidglass.gemini.live.AudioSpectrumAnalyzer
 import com.liquidglass.gemini.model.AiEngineMode
+import com.liquidglass.gemini.model.DemoBackdropTheme
 import com.liquidglass.gemini.model.GeminiWidgetAction
+import com.liquidglass.gemini.model.OverlayGeometryConfig
 import com.liquidglass.gemini.model.OverlayMode
 import com.liquidglass.gemini.model.OverlayRuntimeBus
 import com.liquidglass.gemini.model.OverlayUiState
@@ -164,10 +172,15 @@ import com.liquidglass.gemini.ui.ScreenContextCaptureCard
 import com.liquidglass.gemini.ui.ThreadDetailOverlay
 import com.liquidglass.gemini.ui.liquidGlassSurface
 import com.liquidglass.gemini.ui.liquidGlassWell
-import com.liquidglass.gemini.ui.toOrbStateMode
+import com.liquidglass.gemini.ui.renderHomeWeatherBackdrop
+import com.liquidglass.gemini.ui.renderMapsManhattanBackdrop
+import com.liquidglass.gemini.ui.renderMessagesThreadBackdrop
+import com.liquidglass.gemini.ui.renderPrismHomescreenBackdrop
 import com.liquidglass.gemini.ui.renderTitaniumReferenceLockscreen
+import com.liquidglass.gemini.ui.toOrbStateMode
 import com.liquidglass.gemini.viewmodel.PermissionSnapshot
 import com.liquidglass.gemini.viewmodel.SetupViewModel
+import java.util.Locale
 import kotlin.math.max
 
 class MainActivity : ComponentActivity() {
@@ -337,10 +350,10 @@ private fun LiquidGlassConsole(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
@@ -370,7 +383,7 @@ private fun LiquidGlassConsole(
                     else -> emptyList()
                 }
 
-                // 1. Minimal Top Bar
+                // 1. Non-overlapping Inset-Safe Top Bar
                 CompactConsoleHeader(
                     isServiceEnabled = uiState.isAccessibilityEnabled,
                     isGeminiActive = uiState.isGeminiIntelligenceActive,
@@ -386,13 +399,14 @@ private fun LiquidGlassConsole(
                     onOrbClick = { viewModel.openDemoStage() }
                 )
 
-                // 2. Live Interactive Liquid Glass Preview Bezel
+                // 2. Live Interactive Liquid Glass Preview Bezel (Live AGSL in all 5 states + 4-scene Backdrop Switcher)
                 LiveRefractionPreviewCard(
                     overlayState = uiState.demoOverlayState,
+                    backdropTheme = uiState.demoBackdropTheme,
                     ambientPrimary = sysAmbPrimary,
                     ambientAccent = sysAmbAccent,
                     animateClock = animateMainPreview,
-                    forceLiveOverlay = false,
+                    onSelectBackdrop = viewModel::selectDemoBackdropTheme,
                     onSelectMode = viewModel::setDemoMode,
                     onTapToggle = viewModel::toggleDemoCardMode,
                     onLongPressVoice = requestToggleLiveVoice,
@@ -425,7 +439,7 @@ private fun LiquidGlassConsole(
                     onSelectTab = { selectedTab = it }
                 )
 
-                // 5. Focused Active Tab Panel (zero customization clutter)
+                // 5. Focused Active Tab Panel
                 AnimatedContent(
                     targetState = selectedTab.coerceIn(0, 1),
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -438,6 +452,7 @@ private fun LiquidGlassConsole(
                                     engineMode = uiState.engineMode,
                                     onlyShowOnGeminiActivation = uiState.onlyShowOnGeminiActivation,
                                     graphicsQualityTier = uiState.graphicsQualityTier,
+                                    geometry = uiState.geometry,
                                     apiKeyInput = uiState.apiKeyInput,
                                     isApiKeyConfigured = uiState.isApiKeyConfigured,
                                     isTestingGemini = uiState.isTestingGemini,
@@ -446,19 +461,14 @@ private fun LiquidGlassConsole(
                                     onEngineModeSelected = viewModel::setEngineMode,
                                     onToggleOnlyOnGeminiActivation = viewModel::setOnlyShowOnGeminiActivation,
                                     onSelectGraphicsQuality = viewModel::setGraphicsQualityTier,
+                                    onRefractionIndexChange = viewModel::updateRefractionIndex,
+                                    onDispersionIntensityChange = viewModel::updateDispersionIntensity,
+                                    onFrostBlurIntensityChange = viewModel::updateFrostBlurIntensity,
+                                    onSpecularIntensityChange = viewModel::updateSpecularIntensity,
+                                    onResetOptics = viewModel::resetOptics,
                                     onApiKeyChanged = viewModel::onApiKeyChanged,
                                     onSaveAndVerify = viewModel::saveAndVerifyApiKey,
-                                    onOpenAssistSettings = {
-                                        val assistIntent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        runCatching { context.startActivity(assistIntent) }
-                                            .onFailure {
-                                                context.startActivity(
-                                                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                )
-                                            }
-                                    },
+                                    onOpenAssistSettings = viewModel::openDefaultAssistantSettings,
                                     onPreviewSiriOverlay = {
                                         viewModel.openDemoStage(OverlayMode.COMPACT_DROPLET)
                                         if (!uiState.isVoicePulseActive) {
@@ -601,6 +611,11 @@ private fun LiquidGlassConsole(
                 onToggleMute = viewModel::toggleLiveMicMute,
                 onStopLiveVoice = viewModel::stopLiveVoiceSession,
                 onCaptureScreen = viewModel::triggerDemoScreenCaptureFeedback,
+                onPickPhoto = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
                 onNewChat = viewModel::startNewOverlaySession,
                 onWidgetAction = viewModel::onDemoWidgetAction
             )
@@ -657,6 +672,9 @@ private fun CompactConsoleHeader(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -688,13 +706,15 @@ private fun CompactConsoleHeader(
                     onClick = onOrbClick
                 )
             }
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleLarge,
-                    fontSize = 19.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 val hwLabel = RenderPerfProfile.hardwareBadgeLabel
                 Text(
@@ -703,8 +723,10 @@ private fun CompactConsoleHeader(
                     } else {
                         "Visual Overlay · ${maxRefreshHz}Hz"
                     },
-                    fontSize = 12.sp,
-                    color = ChromeMuted
+                    fontSize = 11.5.sp,
+                    color = ChromeMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -758,10 +780,11 @@ private fun CompactConsoleHeader(
 @Composable
 private fun LiveRefractionPreviewCard(
     overlayState: OverlayUiState,
+    backdropTheme: DemoBackdropTheme,
     ambientPrimary: Color,
     ambientAccent: Color,
     animateClock: Boolean,
-    forceLiveOverlay: Boolean,
+    onSelectBackdrop: (DemoBackdropTheme) -> Unit,
     onSelectMode: (OverlayMode) -> Unit,
     onTapToggle: () -> Unit,
     onLongPressVoice: () -> Unit,
@@ -775,71 +798,20 @@ private fun LiveRefractionPreviewCard(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val showAnimatedPhoto = !forceLiveOverlay && overlayState.mode == OverlayMode.COMPACT_DROPLET
 
     val previewHeight by animateDpAsState(
-        targetValue = when {
-            overlayState.mode == OverlayMode.EXPANDED_CARD -> 418.dp
-            showAnimatedPhoto -> 236.dp
-            else -> 284.dp
+        targetValue = when (overlayState.mode) {
+            OverlayMode.EXPANDED_CARD -> 426.dp
+            OverlayMode.COMPACT_DROPLET -> 262.dp
+            else -> 296.dp
         },
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 400f),
         label = "preview_card_height"
     )
     var stageOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-
-    val smoothPhotoSpectrum = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
-    val latestPhotoSpectrum = rememberUpdatedState(overlayState.audioSpectrum)
-    if (!animateClock || !showAnimatedPhoto) {
-        for (i in 0 until AudioSpectrumAnalyzer.BAND_COUNT) {
-            smoothPhotoSpectrum[i] = overlayState.audioSpectrum.getOrElse(i) { 0f }.coerceIn(0f, 1f)
-        }
-    }
-
-    val photoBlendAlpha by animateFloatAsState(
-        targetValue = if (showAnimatedPhoto) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 460f),
-        label = "photo_wave_blend"
-    )
     var isBackdropRippleActive by remember { mutableStateOf(false) }
-    val isPhotoCardActivelyAnimating = overlayState.voiceState != VoiceSessionState.IDLE ||
-        overlayState.audioLevel > 0.03f ||
-        isBackdropRippleActive ||
-        photoBlendAlpha in 0.01f..0.99f
-
-    var waveTime by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animateClock && showAnimatedPhoto, isPhotoCardActivelyAnimating) {
-        if (!animateClock || !showAnimatedPhoto || !RenderPerfProfile.shouldRunContinuousClock(isPhotoCardActivelyAnimating)) {
-            return@LaunchedEffect
-        }
-        var startNanos = 0L
-        var prevNanos = 0L
-        var lastAdvanceNanos = 0L
-        while (true) {
-            val delayMs = RenderPerfProfile.frameDelayMillis(isPhotoCardActivelyAnimating)
-            if (delayMs > 0L) delay(delayMs)
-            withFrameNanos { frameNanos ->
-                if (startNanos == 0L) {
-                    startNanos = frameNanos
-                    prevNanos = frameNanos
-                }
-                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isPhotoCardActivelyAnimating)) {
-                    val dt = (frameNanos - prevNanos) / 1_000_000_000f
-                    prevNanos = frameNanos
-                    lastAdvanceNanos = frameNanos
-                    waveTime = (frameNanos - startNanos) / 1_000_000_000f
-                    AudioSpectrumAnalyzer.smoothSpectrumStep(
-                        current = smoothPhotoSpectrum,
-                        target = latestPhotoSpectrum.value,
-                        dtSeconds = dt
-                    )
-                }
-            }
-        }
-    }
 
     val rippleController = remember { TouchRippleController() }
-    val envTiltState = rememberEnvironmentTiltState(enabled = animateClock)
     val backdropRippleController = remember { BackdropRippleShader.Controller() }
     val backdropRippleBrush = remember(backdropRippleController) {
         backdropRippleController.runtimeShader?.let { ShaderBrush(it) }
@@ -900,291 +872,218 @@ private fun LiveRefractionPreviewCard(
         val widthPx = with(density) { maxWidth.toPx().toInt().coerceAtLeast(320) }
         val heightPx = with(density) { 430.dp.toPx().toInt().coerceAtLeast(420) }
 
-        val refPhotoBitmap by produceState<android.graphics.Bitmap?>(
-            initialValue = LiquidGlassShader.peekSharedRefPhoto(),
-            context
-        ) {
-            if (value == null) {
-                value = withContext(Dispatchers.IO) {
-                    LiquidGlassShader.getOrLoadSharedRefPhoto(context)
-                }
-            }
-        }
-        val photoWaveController = remember { LiquidGlassShader.PhotoWaveController() }
-        val photoWaveBrush = remember(photoWaveController) {
-            photoWaveController.runtimeShader?.let { ShaderBrush(it) }
-        }
-
-        var hasShownLiveOverlay by remember { mutableStateOf(false) }
-        if (photoBlendAlpha < 0.99f) {
-            hasShownLiveOverlay = true
-        }
-
-        val lockscreenBackdrop by produceState<android.graphics.Bitmap?>(
+        val previewBackdrop by produceState<android.graphics.Bitmap?>(
             initialValue = null,
-            hasShownLiveOverlay,
+            backdropTheme,
             widthPx,
             heightPx
         ) {
-            if (hasShownLiveOverlay) {
-                val targetScale = RenderPerfProfile.backdropRenderScale
-                value = withContext(Dispatchers.Default) {
-                    renderTitaniumReferenceLockscreen(
-                        width = (widthPx * targetScale).toInt().coerceAtLeast(180),
-                        height = (heightPx * targetScale).toInt().coerceAtLeast(240),
-                        statusBarTopPx = 0f,
-                        density = density.density * targetScale
-                    )
+            val targetScale = RenderPerfProfile.backdropRenderScale
+            val targetW = (widthPx * targetScale).toInt().coerceAtLeast(180)
+            val targetH = (heightPx * targetScale).toInt().coerceAtLeast(240)
+            val scaledDensity = density.density * targetScale
+            value = withContext(Dispatchers.Default) {
+                when (backdropTheme) {
+                    DemoBackdropTheme.TITANIUM_LOCKSCREEN ->
+                        renderTitaniumReferenceLockscreen(targetW, targetH, 0f, scaledDensity)
+                    DemoBackdropTheme.MESSAGES_THREAD ->
+                        renderMessagesThreadBackdrop(targetW, targetH, 0f, scaledDensity)
+                    DemoBackdropTheme.MAPS_MANHATTAN ->
+                        renderMapsManhattanBackdrop(targetW, targetH, 0f, scaledDensity)
+                    DemoBackdropTheme.PRISM_HOMESCREEN ->
+                        renderPrismHomescreenBackdrop(context, targetW, targetH, 0f, scaledDensity)
+                    DemoBackdropTheme.HOME_WEATHER ->
+                        renderHomeWeatherBackdrop(targetW, targetH, 0f, scaledDensity)
                 }
             }
         }
 
-        val liveState = remember(overlayState, lockscreenBackdrop) {
+        val liveState = remember(overlayState, previewBackdrop) {
             overlayState.copy(
-                backdropBitmap = lockscreenBackdrop,
+                backdropBitmap = previewBackdrop,
                 geometry = overlayState.geometry.copy(
-                    offsetY = overlayState.geometry.offsetY.coerceIn(0f, 18f)
+                    offsetY = overlayState.geometry.offsetY.coerceIn(0f, 14f)
                 )
             )
         }
 
-        // Underlying Interactive Lockscreen + Live AGSL 3-Stage Morphing Overlay (kept warm after first reveal)
-        if (hasShownLiveOverlay) {
+        // Live Backdrop + Real AGSL Refraction Overlay across ALL 5 modes (Orb | Ask | Card | Half | Full)
+        Box(modifier = Modifier.fillMaxSize()) {
+            previewBackdrop?.let { bmp ->
+                if (isBackdropRippleActive && backdropRippleBrush != null) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val frameNow = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
+                        val (r0, r1) = rippleController.sampleSlots(nowNanos = frameNow)
+                        val ready = backdropRippleController.updateUniforms(
+                            canvasSize = size,
+                            backdrop = bmp,
+                            ripple0 = r0,
+                            ripple1 = r1,
+                            refractionIndex = liveState.geometry.refractionIndex,
+                            dispersionIntensity = liveState.geometry.dispersionIntensity,
+                            refractionIntensity = liveState.geometry.refractionIntensity,
+                            cropTopCenter = true
+                        )
+                        if (ready) {
+                            drawRect(brush = backdropRippleBrush)
+                        }
+                    }
+                } else {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = (1f - photoBlendAlpha).coerceIn(0f, 1f) }
+                    .padding(top = 6.dp),
+                contentAlignment = Alignment.TopCenter
             ) {
-                lockscreenBackdrop?.let { bmp ->
-                    if (isBackdropRippleActive && backdropRippleBrush != null) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val frameNow = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
-                            val (r0, r1) = rippleController.sampleSlots(nowNanos = frameNow)
-                            val ready = backdropRippleController.updateUniforms(
-                                canvasSize = size,
-                                backdrop = bmp,
-                                ripple0 = r0,
-                                ripple1 = r1,
-                                refractionIndex = liveState.geometry.refractionIndex,
-                                dispersionIntensity = liveState.geometry.dispersionIntensity,
-                                refractionIntensity = liveState.geometry.refractionIntensity,
-                                cropTopCenter = true
-                            )
-                            if (ready) {
-                                drawRect(brush = backdropRippleBrush)
-                            }
-                        }
-                    } else {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    LiquidGlassOverlayUI(
-                        state = liveState,
-                        onTapToggle = onTapToggle,
-                        onLongPressVoice = onLongPressVoice,
-                        onSwipeDownCapture = onSwipeDownCapture,
-                        onPullDownHalf = onPullDownHalf,
-                        onPullDownExpand = onPullDownExpand,
-                        onSearchQueryChange = onSearchQueryChange,
-                        onSubmitQuery = onSubmitQuery,
-                        onWidgetAction = onWidgetAction,
-                        stageOriginInRoot = stageOriginInRoot,
-                        applyGeometryOffsets = true,
-                        animateClock = animateClock && photoBlendAlpha < 0.99f,
-                        rippleController = rippleController,
-                        captureLocalTaps = false
-                    )
-                }
-            }
-        }
-
-        // Exact Copy-Pasted Reference Photo Layer with 144Hz Animated AGSL Rainbow Waves + Touch Ripples
-        val photoBitmap = refPhotoBitmap
-        if (photoBitmap != null && photoBlendAlpha > 0.01f) {
-            val photoHostView = LocalView.current
-            val photoVelocityTracker = remember { VelocityTracker() }
-            var photoDragDy by remember { mutableFloatStateOf(0f) }
-            val photoGestureModifier = Modifier
-                .fillMaxSize()
-                .pointerInput(onTapToggle, onLongPressVoice) {
-                    detectTapGestures(
-                        onTap = { onTapToggle() },
-                        onLongPress = { onLongPressVoice() }
-                    )
-                }
-                .pointerInput(overlayState.mode, onSwipeDownCapture, onPullDownHalf, onPullDownExpand) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            photoDragDy = 0f
-                            photoVelocityTracker.resetTracking()
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            photoVelocityTracker.addPosition(change.uptimeMillis, change.position)
-                            photoDragDy = (photoDragDy + dragAmount).coerceAtLeast(0f)
-                        },
-                        onDragEnd = {
-                            val velocityY = photoVelocityTracker.calculateVelocity().y
-                            val containerHeightPx = photoHostView.rootView.height.toFloat().takeIf { it > 100f } ?: 2200f
-                            when (
-                                com.liquidglass.gemini.ui.FullPageAssistantFormatter.resolvePullDownPhysicsTarget(
-                                    currentMode = overlayState.mode,
-                                    accumulatedDyPx = photoDragDy,
-                                    velocityYPxPerSec = velocityY,
-                                    containerHeightPx = containerHeightPx
-                                )
-                            ) {
-                                OverlayMode.HALF_SHEET -> {
-                                    onSwipeDownCapture()
-                                    onPullDownHalf()
-                                }
-                                OverlayMode.FULL_PAGE -> {
-                                    onSwipeDownCapture()
-                                    onPullDownExpand()
-                                }
-                                else -> Unit
-                            }
-                            photoDragDy = 0f
-                        },
-                        onDragCancel = {
-                            photoDragDy = 0f
-                            photoVelocityTracker.resetTracking()
-                        }
-                    )
-                }
-
-            if (photoWaveBrush == null || RenderPerfProfile.useLightweightShaderPath || (RenderPerfProfile.isEmulator && !isPhotoCardActivelyAnimating)) {
-                Image(
-                    bitmap = photoBitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.TopCenter,
-                    alpha = photoBlendAlpha,
-                    modifier = photoGestureModifier
+                LiquidGlassOverlayUI(
+                    state = liveState,
+                    onTapToggle = onTapToggle,
+                    onLongPressVoice = onLongPressVoice,
+                    onSwipeDownCapture = onSwipeDownCapture,
+                    onPullDownHalf = onPullDownHalf,
+                    onPullDownExpand = onPullDownExpand,
+                    onSearchQueryChange = onSearchQueryChange,
+                    onSubmitQuery = onSubmitQuery,
+                    onWidgetAction = onWidgetAction,
+                    stageOriginInRoot = stageOriginInRoot,
+                    applyGeometryOffsets = true,
+                    animateClock = animateClock,
+                    rippleController = rippleController,
+                    captureLocalTaps = false
                 )
-            } else {
-                Canvas(modifier = photoGestureModifier) {
-                    val imgW = photoBitmap.width.toFloat().coerceAtLeast(1f)
-                    val imgH = photoBitmap.height.toFloat().coerceAtLeast(1f)
-                    val coverScale = max(size.width / imgW, size.height / imgH)
-                    val drawW = imgW * coverScale
-                    val drawH = imgH * coverScale
-                    val drawLeft = (size.width - drawW) * 0.5f
-                    val drawTop = 0f
-
-                    val rippleNow = rippleTickNanos.let { if (it != 0L) it else System.nanoTime() }
-                    val (r0, r1) = rippleController.sampleSlots(nowNanos = rippleNow)
-
-                    photoWaveController.updateUniforms(
-                        canvasSize = size,
-                        photo = photoBitmap,
-                        drawLeft = drawLeft,
-                        drawTop = drawTop,
-                        drawWidth = drawW,
-                        drawHeight = drawH,
-                        time = waveTime,
-                        audioLevel = overlayState.audioLevel,
-                        opacity = photoBlendAlpha,
-                        ambientPrimaryR = ambientPrimary.red,
-                        ambientPrimaryG = ambientPrimary.green,
-                        ambientPrimaryB = ambientPrimary.blue,
-                        ambientAccentR = ambientAccent.red,
-                        ambientAccentG = ambientAccent.green,
-                        ambientAccentB = ambientAccent.blue,
-                        refractionIndex = overlayState.geometry.refractionIndex,
-                        dispersionIntensity = overlayState.geometry.dispersionIntensity,
-                        frostBlurIntensity = overlayState.geometry.frostBlurIntensity,
-                        gaussianScatter = overlayState.geometry.gaussianScatter,
-                        specularIntensity = overlayState.geometry.specularIntensity,
-                        envReflectionIntensity = overlayState.geometry.envReflectionIntensity,
-                        envTilt = envTiltState.value,
-                        parallaxDepth = overlayState.geometry.parallaxDepth,
-                        refractionIntensity = overlayState.geometry.refractionIntensity,
-                        audioRefractionMultiplier = overlayState.geometry.audioRefractionMultiplier,
-                        ripple0 = r0,
-                        ripple1 = r1,
-                        spectrumBands = smoothPhotoSpectrum
-                    )
-                    drawRect(brush = photoWaveBrush)
-                }
             }
         }
 
-        // Bottom Minimal Liquid Glass Preview Pill Bar
-        Row(
+        // Top-right Fullscreen expand button (48dp accessible touch target)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 8.dp)
+                .size(48.dp)
+                .clip(CircleShape)
+                .liquidGlassSurface(
+                    cornerRadius = 24.dp,
+                    elevated = true,
+                    meniscusStrength = 1.15f
+                )
+                .clickable(onClick = onOpenFullScreen)
+                .testTag("test_demo_card_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Fullscreen,
+                contentDescription = "Open full screen preview",
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        // Bottom Controls Stack: 4-Scene Backdrop Switcher + Centered Non-Clipping 5-Mode Pill Bar
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Compact 4-Scene Preview Backdrop Switcher (9:41 | Messages | Maps | Home)
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .liquidGlassWell(cornerRadius = 50.dp)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val scenes = listOf(
+                    DemoBackdropTheme.TITANIUM_LOCKSCREEN to "9:41",
+                    DemoBackdropTheme.MESSAGES_THREAD to "Messages",
+                    DemoBackdropTheme.MAPS_MANHATTAN to "Maps",
+                    DemoBackdropTheme.PRISM_HOMESCREEN to "Home"
+                )
+                scenes.forEach { (scene, label) ->
+                    val active = backdropTheme == scene ||
+                        (scene == DemoBackdropTheme.PRISM_HOMESCREEN && backdropTheme == DemoBackdropTheme.HOME_WEATHER)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .then(
+                                if (active) {
+                                    Modifier.background(Color.White.copy(alpha = 0.22f))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { onSelectBackdrop(scene) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("preview_backdrop_${scene.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (active) Color.White else Color.White.copy(alpha = 0.70f),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Centered 5-Mode Selector (Orb | Ask | Card | Half | Full) — Equal weight, zero clipping, 48dp targets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .liquidGlassWell(cornerRadius = 50.dp)
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 MiniStageChip(
-                    label = "Droplet",
+                    label = "Orb",
                     selected = overlayState.mode == OverlayMode.COMPACT_DROPLET,
                     onClick = { onSelectMode(OverlayMode.COMPACT_DROPLET) },
+                    modifier = Modifier.weight(1f),
                     testTag = "preview_chip_droplet"
                 )
                 MiniStageChip(
                     label = "Ask",
                     selected = overlayState.mode == OverlayMode.ASK_BAR,
                     onClick = { onSelectMode(OverlayMode.ASK_BAR) },
+                    modifier = Modifier.weight(1f),
                     testTag = "preview_chip_ask"
                 )
                 MiniStageChip(
                     label = "Card",
                     selected = overlayState.mode == OverlayMode.EXPANDED_CARD,
                     onClick = { onSelectMode(OverlayMode.EXPANDED_CARD) },
+                    modifier = Modifier.weight(1f),
                     testTag = "preview_chip_card"
                 )
                 MiniStageChip(
                     label = stringResource(R.string.half_sheet_stage_label),
                     selected = overlayState.mode == OverlayMode.HALF_SHEET,
                     onClick = onPullDownHalf,
+                    modifier = Modifier.weight(1f),
                     testTag = "preview_chip_half"
                 )
                 MiniStageChip(
                     label = stringResource(R.string.full_page_stage_label),
                     selected = overlayState.mode == OverlayMode.FULL_PAGE,
                     onClick = onPullDownExpand,
+                    modifier = Modifier.weight(1f),
                     testTag = "preview_chip_full"
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .liquidGlassSurface(
-                        cornerRadius = 24.dp,
-                        elevated = true,
-                        meniscusStrength = 1.15f
-                    )
-                    .clickable(onClick = onOpenFullScreen)
-                    .testTag("test_demo_card_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Fullscreen,
-                    contentDescription = "Open full screen preview",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -1196,10 +1095,12 @@ private fun MiniStageChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     testTag: String
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
+            .height(48.dp)
             .clip(RoundedCornerShape(50))
             .then(
                 if (selected) {
@@ -1213,16 +1114,17 @@ private fun MiniStageChip(
                 }
             )
             .clickable(onClick = onClick)
-            .height(40.dp)
-            .padding(horizontal = 13.dp)
+            .padding(horizontal = 4.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.76f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1364,6 +1266,7 @@ private fun GeminiEngineCard(
     engineMode: AiEngineMode,
     onlyShowOnGeminiActivation: Boolean,
     graphicsQualityTier: GraphicsQualityTier,
+    geometry: OverlayGeometryConfig,
     apiKeyInput: String,
     isApiKeyConfigured: Boolean,
     isTestingGemini: Boolean,
@@ -1372,11 +1275,19 @@ private fun GeminiEngineCard(
     onEngineModeSelected: (AiEngineMode) -> Unit,
     onToggleOnlyOnGeminiActivation: (Boolean) -> Unit,
     onSelectGraphicsQuality: (GraphicsQualityTier) -> Unit,
+    onRefractionIndexChange: (Float) -> Unit,
+    onDispersionIntensityChange: (Float) -> Unit,
+    onFrostBlurIntensityChange: (Float) -> Unit,
+    onSpecularIntensityChange: (Float) -> Unit,
+    onResetOptics: () -> Unit,
     onApiKeyChanged: (String) -> Unit,
     onSaveAndVerify: () -> Unit,
     onOpenAssistSettings: () -> Unit,
     onPreviewSiriOverlay: () -> Unit
 ) {
+    var showOpticsPanel by rememberSaveable { mutableStateOf(false) }
+    var showApiKeyPanel by rememberSaveable { mutableStateOf(false) }
+    var revealApiKey by remember { mutableStateOf(false) }
     val hwBadge = RenderPerfProfile.hardwareBadgeLabel
     val resolvedQuality = RenderPerfProfile.activeProfile.resolveGraphicsQuality(graphicsQualityTier)
     val qualitySummary = when (resolvedQuality) {
@@ -1546,29 +1457,292 @@ private fun GeminiEngineCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        LiquidGlassButton(
-            onClick = onPreviewSiriOverlay,
-            accentColor = null,
-            height = 48.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("preview_siri_overlay_button")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(17.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
+            LiquidGlassButton(
+                onClick = onOpenAssistSettings,
+                accentColor = AppleBlue,
+                height = 48.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("set_default_assistant_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Assistant,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Default Assistant",
+                    fontSize = 12.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            LiquidGlassButton(
+                onClick = onPreviewSiriOverlay,
+                accentColor = null,
+                height = 48.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("preview_siri_overlay_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.button_preview_overlay),
+                    fontSize = 12.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Collapsible Optical Shader Tuning & Direct Gemini API Key Toggles
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LiquidGlassButton(
+                onClick = { showOpticsPanel = !showOpticsPanel },
+                accentColor = if (showOpticsPanel) PrismCyan else null,
+                height = 48.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("toggle_optics_panel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Optical Tuning",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+
+            LiquidGlassButton(
+                onClick = { showApiKeyPanel = !showApiKeyPanel },
+                accentColor = if (isGeminiVerified) EmeraldLive else if (showApiKeyPanel) AppleBlue else null,
+                height = 48.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("toggle_api_key_panel_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Key,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (isApiKeyConfigured) "API Connected" else "Gemini API Key",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = showOpticsPanel) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .liquidGlassWell(cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OpticalTuningSliderRow(
+                    label = "Refraction Index (IOR)",
+                    value = geometry.refractionIndex,
+                    valueRange = 1.15f..1.95f,
+                    valueText = String.format(Locale.US, "%.2f", geometry.refractionIndex),
+                    onValueChange = onRefractionIndexChange,
+                    testTag = "slider_ior"
+                )
+                OpticalTuningSliderRow(
+                    label = "Chromatic Dispersion",
+                    value = geometry.dispersionIntensity,
+                    valueRange = 0.0f..1.6f,
+                    valueText = "${(geometry.dispersionIntensity * 100).toInt()}%",
+                    onValueChange = onDispersionIntensityChange,
+                    testTag = "slider_dispersion"
+                )
+                OpticalTuningSliderRow(
+                    label = "Frost Blur Radius",
+                    value = geometry.frostBlurIntensity,
+                    valueRange = 0.0f..1.6f,
+                    valueText = "${(geometry.frostBlurIntensity * 100).toInt()}%",
+                    onValueChange = onFrostBlurIntensityChange,
+                    testTag = "slider_frost_blur"
+                )
+                OpticalTuningSliderRow(
+                    label = "Rim Specular",
+                    value = geometry.specularIntensity,
+                    valueRange = 0.2f..1.8f,
+                    valueText = "${(geometry.specularIntensity * 100).toInt()}%",
+                    onValueChange = onSpecularIntensityChange,
+                    testTag = "slider_specular"
+                )
+                LiquidGlassButton(
+                    onClick = onResetOptics,
+                    accentColor = null,
+                    height = 48.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reset_optics_button")
+                ) {
+                    Text(
+                        text = "Reset Optical Calibration",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ChromeSilver
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showApiKeyPanel) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .liquidGlassWell(cornerRadius = 18.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = onApiKeyChanged,
+                    singleLine = true,
+                    label = { Text("Gemini API Key (Optional Direct Mode)", color = ChromeMuted, fontSize = 12.sp) },
+                    visualTransformation = if (revealApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { revealApiKey = !revealApiKey }) {
+                            Icon(
+                                imageVector = if (revealApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (revealApiKey) "Hide API key" else "Show API key",
+                                tint = ChromeSilver
+                            )
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = PrismCyan,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("gemini_api_key_input")
+                )
+
+                LiquidGlassButton(
+                    onClick = onSaveAndVerify,
+                    enabled = !isTestingGemini,
+                    accentColor = AppleBlue,
+                    height = 48.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_verify_api_key_button")
+                ) {
+                    if (isTestingGemini) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = if (isTestingGemini) "Verifying…" else "Save & Verify Key",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+
+                if (!geminiStatusMessage.isNullOrBlank()) {
+                    Text(
+                        text = geminiStatusMessage,
+                        fontSize = 11.5.sp,
+                        color = if (isGeminiVerified) EmeraldLive else ChromeMuted,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpticalTuningSliderRow(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    valueText: String,
+    onValueChange: (Float) -> Unit,
+    testTag: String
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = stringResource(R.string.button_preview_overlay),
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = ChromeSilver
+            )
+            Text(
+                text = valueText,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1
+                color = PrismCyan
             )
         }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = PrismCyan,
+                inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+            )
+        )
     }
 }
 

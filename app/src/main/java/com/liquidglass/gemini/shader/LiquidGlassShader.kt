@@ -462,21 +462,21 @@ object LiquidGlassShader {
             float tiltZ = sqrt(max(1.0 - dot(tiltXY, tiltXY), 0.05));
             float3 glassNormal = normalize(float3(tiltXY.x, tiltXY.y, tiltZ));
 
-            // Depth-aware physical glass absorption: clearer along curved optical lens bevels, gently diffused in center
-            float centerCoreMask = smoothstep(0.08, 0.62, depthFromEdge);
-            float dropletAbsorb = mix(0.26, 0.42, centerCoreMask) * mix(1.08, 0.84, smoothstep(-0.4, 0.7, normP.y));
-            float askBarAbsorb = mix(0.22, 0.38, centerCoreMask);
-            float expandedAbsorb = mix(0.24, 0.44, centerCoreMask);
+            // Pitch-black Dynamic Island upper dome melting cleanly into crystal-clear optical lower glass lens
+            float horizonCurve = -0.04 + 0.15 * (normP.x * normP.x);
+            float dropletDark = smoothstep(0.24, -0.22, normP.y - horizonCurve) * 0.95 + 0.04;
+            float askBarDark = mix(0.84, 0.24, smoothstep(-0.34, 0.72, normP.y));
+            float expandedDark = mix(0.86, 0.34, smoothstep(-0.26, 0.86, normP.y));
 
             float darkMask = clamp(
-                dropletWeight * dropletAbsorb +
-                askBarWeight * askBarAbsorb +
-                expandedWeight * expandedAbsorb,
+                dropletWeight * dropletDark +
+                askBarWeight * askBarDark +
+                expandedWeight * expandedDark,
                 0.0,
-                0.56
+                0.98
             );
 
-            // Never paste flat reference photo stripes across assistant panels
+            // Procedural Siri prism dome + crystal glass lens (no clipped static photo rectangles)
             float photoTopMask = 0.0;
 
             float nCenter = clamp(refractionIndex, 1.0, 2.4);
@@ -486,18 +486,18 @@ object LiquidGlassShader {
 
             if (darkMask < 0.985 && photoTopMask < 0.985 && (hasBackdrop > 0.5 || darkMask < 0.98)) {
                 float bendGain = clamp(((nCenter - 1.0) / 0.46) * refrScale, 0.0, 2.2);
-                float baseThickness = mix(cardHalfSize.y * 0.28, 18.0, clamp(stageProgress, 0.0, 1.0)) *
+                float baseThickness = mix(cardHalfSize.y * 0.32, 19.0, clamp(stageProgress, 0.0, 1.0)) *
                     (1.0 + audioRefrEnergy * 0.14 + morphGlow * 0.10) * refrScale;
                 float thicknessMid = baseThickness * (0.35 + 0.65 * bendGain);
 
-                float edgeRimBand = pow(max(1.0 - depthFromEdge, 0.0001), 3.2);
-                float rimWrapDepth = mix(18.0, 11.0, clamp(stageProgress, 0.0, 1.0));
+                float edgeRimBand = pow(max(1.0 - depthFromEdge, 0.0001), 3.0);
+                float rimWrapDepth = mix(22.0, 12.0, clamp(stageProgress, 0.0, 1.0));
                 float2 rimWrapMid = -sdfNormal * edgeRimBand * rimWrapDepth * bendGain;
 
-                float lowerWindow = (dropletWeight + askBarWeight * 0.48 + expandedWeight * 0.30) *
-                    smoothstep(-0.04, 0.68, normP.y) * smoothstep(0.06, 0.42, depthFromEdge);
-                float cornerCurlY = pow(abs(normP.x), 2.6) * 8.0;
-                float2 lensMagBase = float2(-normP.x * 5.0, 6.0 * (1.0 - normP.y * 0.50) + cornerCurlY) * lowerWindow;
+                float lowerWindow = (dropletWeight * 1.25 + askBarWeight * 0.52 + expandedWeight * 0.32) *
+                    smoothstep(-0.08, 0.65, normP.y) * smoothstep(0.04, 0.42, depthFromEdge);
+                float cornerCurlY = pow(abs(normP.x), 2.4) * 10.5;
+                float2 lensMagBase = float2(-normP.x * 6.5, 7.5 * (1.0 - normP.y * 0.48) + cornerCurlY) * lowerWindow;
                 float2 lensMagnifyMid = lensMagBase * bendGain;
                 float2 parallaxShift = float2(-safeTilt.x, safeTilt.y) *
                     (mix(12.0, 10.0, clamp(stageProgress, 0.0, 1.0)) * parallaxScale *
@@ -591,76 +591,110 @@ object LiquidGlassShader {
                 refracted = mix(float3(luma), refracted, 1.18);
             }
 
-            // Depth-aware frosted glass scattering: clear refractive bevel edges, softly frosted readable core
-            float3 crystalTint = mix(
-                float3(0.085, 0.108, 0.155),
-                livePrimary * 0.14 + liveAccent * 0.11,
-                0.38 * ambStr
+            // Rich pitch-black Dynamic Island top canopy melting into crystal-clear refractive glass below
+            float3 obsidianBlack = mix(
+                float3(0.005, 0.007, 0.011),
+                livePrimary * 0.018 + liveAccent * 0.014,
+                0.18 * ambStr * (1.0 - dropletWeight * 0.72)
             );
-            float3 glassBody = mix(refracted, crystalTint, darkMask * 0.72);
+            float3 glassBody = mix(refracted, obsidianBlack, darkMask);
 
-            // Subtle physical glass milky diffusion & internal light scattering across the inner reading pane
-            float interiorFrostSheen = smoothstep(0.10, 0.68, depthFromEdge) * (0.045 + clamp(frostBlurIntensity, 0.0, 1.0) * 0.065);
-            glassBody += mix(float3(0.86, 0.92, 1.00), dynamicAmbient, 0.24 * ambStr) * interiorFrostSheen;
-
-            // Physical 3D curved glass wall thickness: subtle inner TIR shadow ring + bright inner meniscus caustic
+            // Physical 3D curved glass wall depth in the crystal-clear lower lens
             float insideDepthPx = max(-dist, 0.0);
-            float innerWallShadow = exp(-pow((insideDepthPx - 3.6) / 3.4, 2.0)) * 0.16;
-            float innerCausticRing = exp(-pow((insideDepthPx - 8.5) / 5.2, 2.0)) * (0.45 + 0.55 * smoothstep(0.35, -0.85, normP.y));
+            float lowerCrystalZone = clamp(1.0 - darkMask * 0.92, 0.06, 1.0);
+            float innerWallShadow = exp(-pow((insideDepthPx - 3.4) / 3.2, 2.0)) * 0.14 * lowerCrystalZone;
+            float innerCausticRing = exp(-pow((insideDepthPx - 8.0) / 5.0, 2.0)) * lowerCrystalZone;
             glassBody *= (1.0 - innerWallShadow);
-            glassBody += mix(float3(0.84, 0.92, 1.00), dynamicAmbient, 0.34 * ambStr) * innerCausticRing * 0.11;
+            glassBody += mix(float3(0.86, 0.94, 1.00), dynamicAmbient, 0.34 * ambStr) * innerCausticRing * 0.10;
 
-            // Soft overhead directional glass dome catchlight (shifted smoothly by gyroscope tilt)
-            float2 topLightCoord = float2(normP.x - safeTilt.x * 0.24 * parallaxScale, normP.y + 0.72 - safeTilt.y * 0.14 * parallaxScale);
-            float overheadSheen = exp(-(topLightCoord.x * topLightCoord.x * 0.85 + topLightCoord.y * topLightCoord.y * 2.8)) * 0.15;
-            glassBody += mix(float3(0.88, 0.94, 1.00), liveAccent, 0.22 * ambStr) * overheadSheen;
+            // Subtle glossy specular sheen on the upper pitch-black glass dome
+            float2 topLightCoord = float2(normP.x - safeTilt.x * 0.22 * parallaxScale, normP.y + 0.78 - safeTilt.y * 0.12 * parallaxScale);
+            float overheadSheen = exp(-(topLightCoord.x * topLightCoord.x * 1.15 + topLightCoord.y * topLightCoord.y * 4.2)) * 0.085;
+            glassBody += float3(0.82, 0.88, 0.96) * overheadSheen;
 
-            // High glass clarity preserves lively reflections & depth separation
-            float glassClarity = clamp(1.0 - darkMask * 0.42, 0.48, 0.95);
+            float glassClarity = clamp(1.0 - darkMask * 0.84, 0.14, 0.98);
 
-            // --- VOLUMETRIC STATE-REACTIVE LIQUID GLASS LIGHTING (ZERO HORIZONTAL WAVEFORM LINES!) ---
+            // --- ICONIC CURVED SIRI RAINBOW PRISM WAVE (ORANGE -> GOLD -> PURE WHITE -> CYAN -> COBALT -> VIOLET) ---
             float listenWeight = clamp(1.0 - abs(stateMode - 1.0), 0.0, 1.0);
             float thinkWeight  = clamp(1.0 - abs(stateMode - 2.0), 0.0, 1.0);
             float speakWeight  = clamp(1.0 - abs(stateMode - 3.0), 0.0, 1.0);
             float idleWeight   = clamp(1.0 - stateMode, 0.0, 1.0);
 
-            float prismDispGain = 0.45 + 0.55 * clamp(dispScale, 0.0, 2.2);
-            float bevelBand = exp(-insideDepthPx / mix(26.0, 34.0, clamp(stageProgress, 0.0, 1.0)));
+            float prismDispGain = 0.55 + 0.55 * clamp(dispScale, 0.0, 2.2);
+            float bevelBand = exp(-insideDepthPx / mix(24.0, 32.0, clamp(stageProgress, 0.0, 1.0)));
             float angleAround = atan(normP.y, normP.x);
 
-            // Listening: organic breathing ice-cyan / azure subsurface pools blooming from curved corners & meniscus
             float lowSpec = (spec0.x + spec0.y + spec0.z + spec0.w) * 0.25;
             float midSpec = (spec1.x + spec1.y + spec2.x + spec2.y) * 0.25;
             float highSpec = (spec2.z + spec2.w + spec3.x + spec3.y) * 0.25;
-            float2 listenCenterA = float2(-0.46 + sin(time * 1.15) * 0.16, -0.24 + cos(time * 0.95) * 0.18);
-            float2 listenCenterB = float2( 0.44 + cos(time * 1.05) * 0.18,  0.30 + sin(time * 1.20) * 0.16);
-            float listenPoolA = exp(-dot(normP - listenCenterA, normP - listenCenterA) * 2.2) * (0.45 + lowSpec * 1.2 + activeEnergy * 0.65);
-            float listenPoolB = exp(-dot(normP - listenCenterB, normP - listenCenterB) * 2.4) * (0.40 + midSpec * 1.2 + highSpec * 0.8 + activeEnergy * 0.55);
-            float3 listenGlow = (float3(0.30, 0.86, 1.00) * listenPoolA + float3(0.46, 0.62, 1.00) * listenPoolB) *
-                (0.24 + 0.34 * bevelBand) * listenWeight * safeWaveVis;
 
-            // Thinking / Processing: smooth orbital internal caustic refraction gliding around the curved glass rim
-            float orbitWaveA = pow(max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0001), 4.0);
-            float orbitWaveB = pow(max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0001), 4.5);
+            float waveEnergy = clamp(0.58 + activeEnergy * 1.35 + avgSpecEnergy * 1.10 + morphGlow * 0.65, 0.58, 2.35);
+            float2 waveP = normP - safeTilt * float2(0.08, -0.05) * parallaxScale;
+            float arcBaseY = (-0.04 + 0.16 * (waveP.x * waveP.x)) * dropletWeight +
+                (0.18 + 0.08 * (waveP.x * waveP.x)) * askBarWeight +
+                (-0.34 + 0.08 * (waveP.x * waveP.x)) * expandedWeight;
+            float dyWave = waveP.y - arcBaseY;
+            float xTaper = smoothstep(0.96, 0.16, abs(normP.x));
+            float xTaperSoft = xTaper * xTaper;
+            float yBandEnv = smoothstep(-0.66, -0.10, dyWave) * (1.0 - smoothstep(0.18, 0.72, dyWave));
+
+            float wSpeed = 1.9 + activeEnergy * 2.1 + listenWeight * 0.6 + speakWeight * 0.8;
+            float yOrange = -0.058 + sin(waveP.x * 3.8 - time * wSpeed) * (0.036 * waveEnergy) +
+                cos(waveP.x * 6.4 + time * 1.7) * (0.014 * waveEnergy * (0.4 + lowSpec));
+            float yGold   = -0.022 + cos(waveP.x * 4.4 + time * (wSpeed * 0.92) + 0.7) * (0.030 * waveEnergy);
+            float yWhite  =  0.004 + sin(waveP.x * 3.6 - time * (wSpeed * 1.05) + 1.1) * (0.024 * waveEnergy);
+            float yCyan   =  0.046 + cos(waveP.x * 4.2 + time * (wSpeed * 0.96) + 1.8) * (0.038 * waveEnergy) +
+                sin(waveP.x * 7.0 - time * 2.1) * (0.014 * waveEnergy * (0.4 + midSpec));
+            float yCobalt =  0.092 + sin(waveP.x * 3.4 - time * (wSpeed * 1.10) + 2.5) * (0.040 * waveEnergy);
+            float yViolet =  0.128 + cos(waveP.x * 4.8 + time * (wSpeed * 0.88) + 3.2) * (0.036 * waveEnergy * (0.5 + highSpec));
+
+            float gOrange = exp(-abs(dyWave - yOrange) / 0.056) * xTaperSoft;
+            float gGold   = exp(-abs(dyWave - yGold)   / 0.046) * xTaperSoft;
+            float gWhite  = exp(-abs(dyWave - yWhite)  / 0.032) * xTaperSoft;
+            float gCore   = exp(-abs(dyWave - yWhite)  / 0.015) * xTaperSoft;
+            float gCyan   = exp(-abs(dyWave - yCyan)   / 0.062) * xTaperSoft;
+            float gCobalt = exp(-abs(dyWave - yCobalt) / 0.072) * xTaperSoft;
+            float gViolet = exp(-abs(dyWave - yViolet) / 0.078) * xTaperSoft;
+
+            float siriVis = clamp(
+                dropletWeight * 1.08 +
+                askBarWeight * (0.42 + activeEnergy * 0.68) +
+                expandedWeight * (0.34 + activeEnergy * 0.72) +
+                morphGlow * 0.35,
+                0.0,
+                1.25
+            ) * safeWaveVis * yBandEnv;
+
+            float waveShimmer = 0.84 + 0.16 * sin(waveP.x * 3.4 - time * 2.4 + activeEnergy * 2.0);
+            float3 siriRainbowWave = (
+                float3(1.00, 0.36, 0.10) * gOrange * 0.56 +
+                float3(1.00, 0.74, 0.24) * gGold   * 0.52 +
+                float3(1.00, 0.99, 0.97) * (gWhite * 0.54 + gCore * 0.64) +
+                float3(0.18, 0.86, 1.00) * gCyan   * 0.62 +
+                float3(0.24, 0.46, 1.00) * gCobalt * 0.52 +
+                float3(0.72, 0.30, 1.00) * gViolet * (0.34 + highSpec * 0.42 + listenWeight * 0.22 + speakWeight * 0.20)
+            ) * siriVis * waveShimmer * (0.88 + 0.52 * activeEnergy);
+
+            // Complementary state-reactive volumetric edge & lens color glow
+            float2 listenCenterA = float2(-0.44 + sin(time * 1.15) * 0.16, -0.06 + cos(time * 0.95) * 0.16);
+            float2 listenCenterB = float2( 0.44 + cos(time * 1.05) * 0.16,  0.18 + sin(time * 1.20) * 0.16);
+            float listenPoolA = exp(-dot(normP - listenCenterA, normP - listenCenterA) * 2.4) * (0.38 + lowSpec * 1.0 + activeEnergy * 0.55);
+            float listenPoolB = exp(-dot(normP - listenCenterB, normP - listenCenterB) * 2.4) * (0.35 + midSpec * 1.0 + highSpec * 0.8 + activeEnergy * 0.50);
+            float3 listenGlow = (float3(0.24, 0.86, 1.00) * listenPoolA + float3(0.58, 0.38, 1.00) * listenPoolB) *
+                (0.18 + 0.28 * bevelBand) * listenWeight * safeWaveVis;
+
+            float orbitWaveA = pow(max(0.5 + 0.5 * cos(angleAround - time * 2.5), 0.0001), 4.0);
+            float orbitWaveB = pow(max(0.5 + 0.5 * cos(angleAround + time * 1.8 + 2.4), 0.0001), 4.5);
             float3 thinkGlow = (
-                mix(float3(0.42, 0.84, 1.00), liveAccent, 0.35 * ambStr) * orbitWaveA +
-                float3(0.68, 0.54, 1.00) * orbitWaveB * 0.78
-            ) * (0.28 * bevelBand + 0.10) * thinkWeight * safeWaveVis;
+                float3(0.26, 0.86, 1.00) * orbitWaveA +
+                float3(1.00, 0.56, 0.26) * orbitWaveB * 0.78
+            ) * (0.26 * bevelBand + 0.08) * thinkWeight * safeWaveVis;
 
-            // Speaking: warm luminous pearl-amber & glacier-cyan volumetric breathing glow synced to speech amplitude
             float speakBreath = 0.55 + 0.45 * sin(time * 3.1 + normP.x * 1.4 - normP.y * 1.1);
-            float2 speakCenter = float2(sin(time * 0.85) * 0.28, 0.18 + cos(time * 0.75) * 0.16);
-            float speakPool = exp(-dot(normP - speakCenter, normP - speakCenter) * 1.9) * (0.45 + activeEnergy * 0.95);
-            float3 speakGlow = mix(float3(1.00, 0.80, 0.54), float3(0.46, 0.90, 1.00), 0.5 + 0.5 * sin(angleAround * 0.7 - time * 1.4)) *
-                (speakPool * 0.30 + bevelBand * speakBreath * 0.24) * speakWeight * safeWaveVis;
+            float3 speakGlow = mix(float3(1.00, 0.58, 0.24), float3(0.28, 0.88, 1.00), 0.5 + 0.5 * sin(angleAround * 0.8 - time * 1.5)) *
+                (bevelBand * speakBreath * 0.28 + 0.10 * activeEnergy) * speakWeight * safeWaveVis;
 
-            // Idle / Droplet ambient crystal jewel glow (gentle curved internal lens depth, zero straight lines)
-            float2 jewelCenter = float2(safeTilt.x * 0.25, -0.18 + safeTilt.y * 0.18);
-            float jewelBloom = exp(-dot(normP - jewelCenter, normP - jewelCenter) * 2.1);
-            float3 idleVolumetric = mix(float3(0.52, 0.78, 1.00), dynamicAmbient, 0.52 * ambStr) *
-                (jewelBloom * (0.14 * dropletWeight + 0.05) + bevelBand * 0.07) * idleWeight * (0.35 + 0.65 * safeWaveVis);
-
-            float3 volumetricLight = (listenGlow + thinkGlow + speakGlow + idleVolumetric) * prismDispGain;
+            float3 volumetricLight = (siriRainbowWave + listenGlow + thinkGlow + speakGlow) * prismDispGain;
             glassBody += volumetricLight;
 
             float particleActivity = clamp(max(activeEnergy * 0.92, max(avgSpecEnergy * 1.75, voicePulse * 0.90)) * (0.20 + 0.80 * audioRefrGain), 0.0, 1.40);
@@ -684,7 +718,7 @@ object LiquidGlassShader {
             }
             float particleLum = particleWave.a;
 
-            // --- LAYER 3 DIRECTIONAL FRESNEL SPECULARS & STUDIO CUBEMAP REFLECTIONS (NO HARSH WHITE BORDER!) ---
+            // --- LAYER 3 SILKY LOWER-MENISCUS FRESNEL RIM & STUDIO CUBEMAP REFLECTIONS ---
             float rimStroke = smoothstep(-2.6, -0.18, dist);
 
             float3 worldN = normalize(float3(glassNormal.x, -glassNormal.y, glassNormal.z));
@@ -694,10 +728,10 @@ object LiquidGlassShader {
 
             float specGain = clamp(specularIntensity, 0.0, 2.5);
             float envGain = clamp(envReflectionIntensity, 0.0, 2.5);
-            float envRoughness = clamp(frostBlurIntensity * 0.62 + expandedWeight * 0.10, 0.04, 0.88);
+            float envRoughness = clamp(frostBlurIntensity * 0.58 + expandedWeight * 0.10, 0.03, 0.86);
 
             float3 envDome = sampleEnvCubemap(reflDir, envRoughness, livePrimary, liveAccent, ambStr);
-            float3 envBevel = sampleEnvCubemap(reflDir, envRoughness * 0.30, livePrimary, liveAccent, ambStr);
+            float3 envBevel = sampleEnvCubemap(reflDir, envRoughness * 0.28, livePrimary, liveAccent, ambStr);
 
             float ndv = clamp(dot(worldN, viewVec), 0.001, 1.0);
             float edgeCauchyB = 0.0165 * effectiveDisp * (0.65 + 0.35 * (max(nCenter - 1.0, 0.08) / 0.46));
@@ -716,14 +750,14 @@ object LiquidGlassShader {
             float bevelAlign = -dot(normalize(worldN.xy + float2(0.0001)), viewHorizDir) * clamp(viewHorizLen * 2.4, 0.0, 1.0);
             float2 dynFresnelRim = evalDynamicFresnelRim(ndv, nCenter, dist, glassClarity, bevelAlign);
 
-            // Directional catchlights: bright overhead-left & subtle lower-right counter-bounce, fading softly on sides
-            float2 keyDir2D = normalize(float2(-0.52 + safeTilt.x * 0.42, -0.85 + safeTilt.y * 0.32));
-            float2 bounceDir2D = normalize(float2(0.46 - safeTilt.x * 0.34, 0.88 - safeTilt.y * 0.26));
-            float topLeftCatch = pow(max(dot(sdfNormal, keyDir2D), 0.0), 2.2);
-            float bottomRightBounce = pow(max(dot(sdfNormal, bounceDir2D), 0.0), 2.4);
-            float directionalRimMask = 0.10 + topLeftCatch * 0.72 + bottomRightBounce * 0.42;
+            // Signature Apple Liquid Glass rim: gleaming silver-crystal lower glass meniscus fading smoothly into black top dome
+            float lowerGlassRim = smoothstep(-0.24, 0.78, sdfNormal.y);
+            float sideMeniscus = abs(sdfNormal.x) * smoothstep(-0.25, 0.45, normP.y) * 0.46;
+            float2 keyDir2D = normalize(float2(-0.48 + safeTilt.x * 0.40, -0.88 + safeTilt.y * 0.30));
+            float topSoftCatch = pow(max(dot(sdfNormal, keyDir2D), 0.0), 2.8) * 0.22;
+            float directionalRimMask = clamp(0.06 + lowerGlassRim * 0.86 + sideMeniscus + topSoftCatch, 0.06, 1.05);
 
-            float bevelMetalMask = smoothstep(-7.5, -0.45, dist) * directionalRimMask;
+            float bevelMetalMask = smoothstep(-7.2, -0.40, dist) * directionalRimMask;
 
             float3 lightKeyDir = normalize(float3(-0.44 + sin(time * 0.38) * 0.14 + safeTilt.x * 0.45, 0.72 - safeTilt.y * 0.38, 0.54));
             float3 lightRimDir = normalize(float3(0.56 + cos(time * 0.42) * 0.14 - safeTilt.x * 0.35, -0.44 - safeTilt.y * 0.30, 0.68));
@@ -734,50 +768,51 @@ object LiquidGlassShader {
             float broadExp = mix(20.0, 5.5, envRoughness);
             float ndhKey = max(dot(worldN, halfKey), 0.0001);
             float ndhRim = max(dot(worldN, halfRim), 0.0001);
-            float specKey = pow(ndhKey, sharpExp) * (1.0 - envRoughness * 0.45) * 0.88 + pow(ndhKey, broadExp) * 0.18;
-            float specRim = pow(ndhRim, sharpExp * 0.80) * (1.0 - envRoughness * 0.40) * 0.62 + pow(ndhRim, broadExp) * 0.14;
+            float specKey = pow(ndhKey, sharpExp) * (1.0 - envRoughness * 0.45) * 0.86 + pow(ndhKey, broadExp) * 0.16;
+            float specRim = pow(ndhRim, sharpExp * 0.80) * (1.0 - envRoughness * 0.40) * 0.66 + pow(ndhRim, broadExp) * 0.14;
 
             float3 iridShift = float3(
                 0.96 + 0.08 * sin((1.0 - ndv) * 6.0),
                 0.97 + 0.06 * sin((1.0 - ndv) * 6.0 + 2.1),
                 1.00 + 0.08 * sin((1.0 - ndv) * 6.0 + 4.2)
             );
-            float bevelCrystalMask = clamp(0.24 + 0.76 * glassClarity, 0.24, 1.0);
-            float3 cubemapGlass = envDome * (schlickFresnelRgb * 0.40 * envGain * glassClarity) * mix(float3(1.0), iridShift, clamp(dispScale * 0.32, 0.0, 0.58));
+            float bevelCrystalMask = clamp(0.18 + 0.82 * glassClarity, 0.18, 1.0);
+            float3 cubemapGlass = envDome * (schlickFresnelRgb * 0.42 * envGain * glassClarity) * mix(float3(1.0), iridShift, clamp(dispScale * 0.32, 0.0, 0.58));
             float3 cubemapMetal = envBevel * (bevelMetalMask * bevelCrystalMask * (0.34 + 0.56 * schlickFresnelRgb) * envGain);
-            float specInteriorWeight = 0.08 + 0.64 * glassClarity;
+            float specInteriorWeight = 0.05 + 0.62 * glassClarity;
             float3 specularLight = (
                 float3(1.00, 0.985, 0.965) * specKey +
                 mix(float3(0.76, 0.92, 1.00), liveAccent, 0.38 * ambStr) * specRim
-            ) * (0.20 * specInteriorWeight + 0.66 * schlickFresnel * bevelCrystalMask + 0.72 * bevelMetalMask * bevelCrystalMask) * specGain;
+            ) * (0.18 * specInteriorWeight + 0.68 * schlickFresnel * bevelCrystalMask + 0.76 * bevelMetalMask * bevelCrystalMask) * specGain;
 
             float3 directionalRimTint = mix(
-                float3(0.96, 0.98, 1.00),
-                mix(float3(0.84, 0.93, 1.00), dynamicAmbient, 0.44 * ambStr),
-                clamp(bottomRightBounce * 0.95, 0.0, 1.0)
+                float3(0.97, 0.985, 1.00),
+                mix(float3(0.86, 0.94, 1.00), dynamicAmbient, 0.36 * ambStr),
+                clamp(lowerGlassRim * 0.65, 0.0, 1.0)
             );
-            float rimSweepPhase = angleAround - time * (1.4 + activeEnergy * 2.0 + morphGlow * 2.8);
-            float bevelTravelGlint = pow(max(0.5 + 0.5 * cos(rimSweepPhase), 0.0001), 7.0) *
-                (0.08 + 0.22 * activeEnergy + 0.30 * thinkWeight + 0.32 * morphGlow) * safeWaveVis;
+            float rimSweepPhase = angleAround - time * (1.5 + activeEnergy * 2.2 + morphGlow * 2.8);
+            float bevelTravelGlint = pow(max(0.5 + 0.5 * cos(rimSweepPhase), 0.0001), 6.0) *
+                (0.10 + 0.24 * activeEnergy + 0.28 * thinkWeight + 0.30 * morphGlow) * safeWaveVis;
             float outerFresnelBoost = dynFresnelRim.x * directionalRimMask;
-            float innerDepthBoost = dynFresnelRim.y * (0.28 + 0.72 * directionalRimMask);
-            float rimGain = rimStroke * (directionalRimMask * 0.46 + bevelTravelGlint * 0.55) +
-                            (outerFresnelBoost * 0.68 + innerDepthBoost * 0.44) * clamp(0.45 + 0.50 * specGain, 0.45, 1.35);
+            float innerDepthBoost = dynFresnelRim.y * (0.24 + 0.76 * directionalRimMask);
+            float rimGain = rimStroke * (directionalRimMask * 0.62 + bevelTravelGlint * 0.52) +
+                            (outerFresnelBoost * 0.74 + innerDepthBoost * 0.46) * clamp(0.45 + 0.52 * specGain, 0.45, 1.38);
             float3 chromaticRimEdge = float3(1.0);
             float3 rippleCaustic = float3(0.92, 0.96, 1.0) * (rippleGlint * 0.30);
 
-            float3 litBody = mix(glassBody, glassBody * (0.97 + envDome * 0.26), clamp(envGain * 0.40 * glassClarity, 0.0, 0.45));
-            float3 finalColor = litBody + cubemapGlass + cubemapMetal + specularLight + directionalRimTint * chromaticRimEdge * rimGain * 0.72 + rippleCaustic + float3(oledDither(fragCoord));
+            float3 litBody = mix(glassBody, glassBody * (0.97 + envDome * 0.24), clamp(envGain * 0.36 * glassClarity, 0.0, 0.42));
+            float3 finalColor = litBody + cubemapGlass + cubemapMetal + specularLight + directionalRimTint * chromaticRimEdge * rimGain * 0.78 + rippleCaustic + float3(oledDither(fragCoord));
             finalColor = clamp(finalColor, 0.0, 1.0);
 
-            // Live physical translucent Liquid Glass when no captured backdrop is bound (airy glass, never a black box!)
-            float volLum = clamp(max(volumetricLight.r, max(volumetricLight.g, volumetricLight.b)) * 1.4, 0.0, 0.85);
+            // Live overlay transparency: pitch-black solid upper dome + crystal-clear lower glass + luminous Siri prism waves
+            float volLum = clamp(max(volumetricLight.r, max(volumetricLight.g, volumetricLight.b)) * 1.35, 0.0, 0.95);
             float cubemapLum = clamp((schlickFresnel * 0.55 * envGain * glassClarity) + (specKey + specRim) * 0.42 * specGain * bevelCrystalMask, 0.0, 0.85);
             float bodyAlpha = 1.0;
             if (hasBackdrop < 0.5) {
-                float baseLiveAlpha = mix(0.40, 0.54, centerCoreMask);
-                float stageBoost = dropletWeight * 0.04 + askBarWeight * 0.04 + expandedWeight * 0.08;
-                float featureVisibility = clamp(baseLiveAlpha + stageBoost + volLum * 0.34 + rimGain * 0.42 + cubemapLum * 0.36 + rippleGlint * 0.22, 0.34, 0.86);
+                float dropletAlpha = mix(0.20, 0.97, darkMask);
+                float panelAlpha = mix(0.36, 0.84, darkMask);
+                float baseLiveAlpha = mix(panelAlpha, dropletAlpha, dropletWeight);
+                float featureVisibility = clamp(baseLiveAlpha + volLum * 0.68 + rimGain * 0.56 + cubemapLum * 0.34 + rippleGlint * 0.22, 0.20, 0.98);
                 bodyAlpha = featureVisibility;
             }
 
@@ -1388,22 +1423,23 @@ object LiquidGlassShader {
             float baseIor = clamp(refractionIndex, 1.0, 2.2);
             float disp = clamp(dispersionIntensity, 0.0, 2.2);
             float refrScale = clamp(refractionIntensity, 0.0, 1.8);
-            float thicknessPx = (11.0 + 11.0 * edgeRatio) * refrScale;
+            float thicknessPx = (14.0 + 16.0 * edgeRatio) * refrScale;
             float2 parallaxShift = tiltClamped * (9.0 * clamp(parallaxDepth, 0.0, 1.5)) * (0.45 + 0.55 * refrScale);
             float2 rippleShift = evalRippleFast(fragCoord, ripple0, 0.55 + 0.30 * refrScale) +
                                  evalRippleFast(fragCoord, ripple1, 0.55 + 0.30 * refrScale);
+            float2 lensWrapShift = -outNormal2D * (edgeRatio * edgeRatio * mix(16.0, 9.0, clamp(stageProgress, 0.0, 1.0)) * refrScale);
 
-            float2 shiftR = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.656), thicknessPx) + parallaxShift + rippleShift;
-            float2 shiftG = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.532), thicknessPx) + parallaxShift + rippleShift;
-            float2 shiftB = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.450), thicknessPx) + parallaxShift + rippleShift;
+            float2 shiftR = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.656), thicknessPx) + lensWrapShift + parallaxShift + rippleShift;
+            float2 shiftG = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.532), thicknessPx) + lensWrapShift + parallaxShift + rippleShift;
+            float2 shiftB = snellShiftFast(surfNormal, evalCauchyIorFast(baseIor, disp, 0.450), thicknessPx) + lensWrapShift + parallaxShift + rippleShift;
 
             float3 bg;
             if (hasBackdrop > 0.5) {
                 float2 resMax = max(resolution - float2(0.5), float2(1.0));
-                float2 spectralSplit = outNormal2D * (disp * (edgeRatio * 1.4 + activeEnergy * 0.25) * refrScale);
-                float2 cR = clamp(fragCoord + shiftR - spectralSplit * 0.40, float2(0.5), resMax);
+                float2 spectralSplit = outNormal2D * (disp * (edgeRatio * 1.65 + activeEnergy * 0.25) * refrScale);
+                float2 cR = clamp(fragCoord + shiftR - spectralSplit * 0.42, float2(0.5), resMax);
                 float2 cG = clamp(fragCoord + shiftG, float2(0.5), resMax);
-                float2 cB = clamp(fragCoord + shiftB + spectralSplit * 0.42, float2(0.5), resMax);
+                float2 cB = clamp(fragCoord + shiftB + spectralSplit * 0.45, float2(0.5), resMax);
                 bg = float3(
                     float(backdrop.eval(cR).r),
                     float(backdrop.eval(cG).g),
@@ -1411,93 +1447,128 @@ object LiquidGlassShader {
                 );
             } else {
                 float gradY = clamp(normP.y * 0.5 + 0.5, 0.0, 1.0);
-                bg = mix(float3(0.088, 0.112, 0.162), float3(0.052, 0.068, 0.104), gradY);
+                bg = mix(float3(0.012, 0.015, 0.022), float3(0.055, 0.068, 0.095), gradY);
             }
 
             // Physical Schlick Fresnel grazing reflectance
             float ndv = clamp(surfNormal.z, 0.03, 1.0);
             float fresnel = schlickFresnelFast(ndv, baseIor);
 
-            // Depth-aware physical Liquid Glass translucency: clear refractive lens edge, gently frosted core
-            float centerCore = smoothstep(0.08, 0.65, 1.0 - edgeRatio);
-            float dropletAbs = mix(0.24, 0.40, centerCore);
-            float askAbs = mix(0.22, 0.36, centerCore);
-            float expAbs = mix(0.24, 0.42, centerCore);
-            float glassAbsorb = clamp(dropletWeight * dropletAbs + askWeight * askAbs + expWeight * expAbs, 0.0, 0.54);
-            float frost = clamp(frostBlurIntensity, 0.0, 1.0);
+            // Pitch-black Dynamic Island upper dome melting smoothly into crystal-clear refractive lower glass
+            float horizonCurve = -0.04 + 0.15 * (normP.x * normP.x);
+            float dropletDark = smoothstep(0.24, -0.22, normP.y - horizonCurve) * 0.95 + 0.04;
+            float askDark = mix(0.84, 0.24, smoothstep(-0.34, 0.72, normP.y));
+            float expDark = mix(0.86, 0.34, smoothstep(-0.26, 0.86, normP.y));
+            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.98);
             float ambStr = clamp(ambientStrength, 0.0, 1.0);
-            float3 crystalTint = mix(float3(0.085, 0.108, 0.158), ambientPrimary * 0.14 + ambientAccent * 0.10, 0.35 * ambStr);
-            float3 col = mix(bg, crystalTint, clamp(glassAbsorb * 0.72 + frost * 0.10, 0.0, 0.56));
+            float3 obsidianBlack = mix(float3(0.005, 0.007, 0.011), ambientPrimary * 0.018 + ambientAccent * 0.014, 0.16 * ambStr * (1.0 - dropletWeight * 0.72));
+            float3 col = mix(bg, obsidianBlack, darkMask);
 
-            // Milky optical scattering in the reading pane + physical 3D inner glass bevel wall
-            col += mix(float3(0.86, 0.92, 1.00), ambientAccent, 0.22 * ambStr) * (centerCore * (0.042 + frost * 0.055));
-            float innerWallShadow = exp(-pow((insideDepth - 3.6) / 3.4, 2.0)) * 0.15;
-            float innerCausticRing = exp(-pow((insideDepth - 8.2) / 5.0, 2.0)) * (0.45 + 0.55 * smoothstep(0.35, -0.85, normP.y));
+            // Physical 3D curved glass inner bevel ring in the clear lower lens
+            float lowerCrystalZone = clamp(1.0 - darkMask * 0.92, 0.06, 1.0);
+            float innerWallShadow = exp(-pow((insideDepth - 3.4) / 3.2, 2.0)) * 0.14 * lowerCrystalZone;
+            float innerCausticRing = exp(-pow((insideDepth - 8.0) / 5.0, 2.0)) * lowerCrystalZone;
             col *= (1.0 - innerWallShadow);
-            col += mix(float3(0.84, 0.92, 1.00), ambientAccent, 0.30 * ambStr) * innerCausticRing * 0.10;
+            col += mix(float3(0.86, 0.94, 1.00), ambientAccent, 0.30 * ambStr) * innerCausticRing * 0.10;
 
-            // Volumetric state-reactive subsurface glass lighting (zero horizontal waveform lines, zero loops!)
+            // Iconic curved Siri rainbow prism wave (orange -> gold -> pure white -> cyan -> cobalt -> violet, zero loops!)
             float listenW = clamp(1.0 - abs(stateMode - 1.0), 0.0, 1.0);
             float thinkW  = clamp(1.0 - abs(stateMode - 2.0), 0.0, 1.0);
             float speakW  = clamp(1.0 - abs(stateMode - 3.0), 0.0, 1.0);
-            float idleW   = clamp(1.0 - stateMode, 0.0, 1.0);
             float bevelBand = exp(-insideDepth / mix(24.0, 32.0, clamp(stageProgress, 0.0, 1.0)));
             float angleAround = atan(normP.y, normP.x);
 
-            float2 listenPtA = float2(-0.44 + sin(time * 1.15) * 0.16, -0.22 + cos(time * 0.95) * 0.16);
-            float2 listenPtB = float2( 0.42 + cos(time * 1.05) * 0.16,  0.28 + sin(time * 1.20) * 0.16);
-            float listenPool = (exp(-dot(normP - listenPtA, normP - listenPtA) * 2.2) + exp(-dot(normP - listenPtB, normP - listenPtB) * 2.4)) *
-                (0.38 + activeEnergy * 0.72 + avgSpec * 0.85);
-            float3 listenGlow = mix(float3(0.30, 0.86, 1.00), float3(0.48, 0.62, 1.00), 0.5 + 0.5 * normP.x) *
-                listenPool * (0.24 + 0.30 * bevelBand) * listenW * safeWaveVis;
+            float lowSpec = (spec0.x + spec0.y + spec0.z + spec0.w) * 0.25;
+            float midSpec = (spec1.x + spec1.y + spec2.x + spec2.y) * 0.25;
+            float highSpec = (spec2.z + spec2.w + spec3.x + spec3.y) * 0.25;
 
-            float orbitA = pow(max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0001), 4.0);
-            float orbitB = pow(max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0001), 4.5);
-            float3 thinkGlow = (float3(0.42, 0.84, 1.00) * orbitA + float3(0.68, 0.54, 1.00) * orbitB * 0.75) *
-                (0.28 * bevelBand + 0.09) * thinkW * safeWaveVis;
+            float waveEnergy = clamp(0.58 + activeEnergy * 1.35 + avgSpec * 1.10 + morphGlow * 0.65, 0.58, 2.30);
+            float2 waveP = normP - tiltClamped * float2(0.08, -0.05) * clamp(parallaxDepth, 0.0, 1.5);
+            float arcBaseY = (-0.04 + 0.16 * (waveP.x * waveP.x)) * dropletWeight +
+                (0.18 + 0.08 * (waveP.x * waveP.x)) * askWeight +
+                (-0.34 + 0.08 * (waveP.x * waveP.x)) * expWeight;
+            float dyWave = waveP.y - arcBaseY;
+            float xTaper = smoothstep(0.96, 0.16, abs(normP.x));
+            float xTaperSoft = xTaper * xTaper;
+            float yBandEnv = smoothstep(-0.66, -0.10, dyWave) * (1.0 - smoothstep(0.18, 0.72, dyWave));
+
+            float wSpeed = 1.9 + activeEnergy * 2.1 + listenW * 0.6 + speakW * 0.8;
+            float wOrange = exp(-abs(dyWave - (-0.058 + sin(waveP.x * 3.8 - time * wSpeed) * 0.036 * waveEnergy)) / 0.058) * xTaperSoft;
+            float wGold   = exp(-abs(dyWave - (-0.022 + cos(waveP.x * 4.4 + time * (wSpeed * 0.92) + 0.7) * 0.030 * waveEnergy)) / 0.048) * xTaperSoft;
+            float wWhite  = exp(-abs(dyWave - ( 0.004 + sin(waveP.x * 3.6 - time * (wSpeed * 1.05) + 1.1) * 0.024 * waveEnergy)) / 0.032) * xTaperSoft;
+            float wCore   = exp(-abs(dyWave - ( 0.004 + sin(waveP.x * 3.6 - time * (wSpeed * 1.05) + 1.1) * 0.024 * waveEnergy)) / 0.015) * xTaperSoft;
+            float wCyan   = exp(-abs(dyWave - ( 0.046 + cos(waveP.x * 4.2 + time * (wSpeed * 0.96) + 1.8) * 0.038 * waveEnergy)) / 0.064) * xTaperSoft;
+            float wCobalt = exp(-abs(dyWave - ( 0.092 + sin(waveP.x * 3.4 - time * (wSpeed * 1.10) + 2.5) * 0.040 * waveEnergy)) / 0.074) * xTaperSoft;
+            float wViolet = exp(-abs(dyWave - ( 0.128 + cos(waveP.x * 4.8 + time * (wSpeed * 0.88) + 3.2) * 0.036 * waveEnergy)) / 0.078) * xTaperSoft;
+
+            float siriVis = clamp(
+                dropletWeight * 1.08 +
+                askWeight * (0.42 + activeEnergy * 0.68) +
+                expWeight * (0.34 + activeEnergy * 0.72) +
+                morphGlow * 0.35,
+                0.0,
+                1.25
+            ) * safeWaveVis * yBandEnv;
+
+            float waveShimmer = 0.84 + 0.16 * sin(waveP.x * 3.4 - time * 2.4 + activeEnergy * 2.0);
+            float3 siriRainbowWave = (
+                float3(1.00, 0.36, 0.10) * wOrange * 0.56 +
+                float3(1.00, 0.74, 0.24) * wGold   * 0.52 +
+                float3(1.00, 0.99, 0.97) * (wWhite * 0.54 + wCore * 0.64) +
+                float3(0.18, 0.86, 1.00) * wCyan   * 0.62 +
+                float3(0.24, 0.46, 1.00) * wCobalt * 0.52 +
+                float3(0.72, 0.30, 1.00) * wViolet * (0.34 + highSpec * 0.42 + listenW * 0.22 + speakW * 0.20)
+            ) * siriVis * waveShimmer * (0.88 + 0.52 * activeEnergy);
+
+            // Complementary state-reactive volumetric rim & lens glow
+            float2 listenPtA = float2(-0.44 + sin(time * 1.15) * 0.16, -0.06 + cos(time * 0.95) * 0.16);
+            float2 listenPtB = float2( 0.44 + cos(time * 1.05) * 0.16,  0.18 + sin(time * 1.20) * 0.16);
+            float listenPool = (exp(-dot(normP - listenPtA, normP - listenPtA) * 2.4) + exp(-dot(normP - listenPtB, normP - listenPtB) * 2.4)) *
+                (0.36 + activeEnergy * 0.65 + (lowSpec + midSpec) * 0.45);
+            float3 listenGlow = mix(float3(0.24, 0.86, 1.00), float3(0.62, 0.36, 1.00), 0.5 + 0.5 * normP.x) *
+                listenPool * (0.18 + 0.26 * bevelBand) * listenW * safeWaveVis;
+
+            float orbitA = pow(max(0.5 + 0.5 * cos(angleAround - time * 2.5), 0.0001), 4.0);
+            float orbitB = pow(max(0.5 + 0.5 * cos(angleAround + time * 1.8 + 2.4), 0.0001), 4.5);
+            float3 thinkGlow = (float3(0.26, 0.86, 1.00) * orbitA + float3(1.00, 0.56, 0.26) * orbitB * 0.78) *
+                (0.26 * bevelBand + 0.08) * thinkW * safeWaveVis;
 
             float speakBreath = 0.55 + 0.45 * sin(time * 3.0 + normP.x * 1.3);
-            float2 speakPt = float2(sin(time * 0.85) * 0.26, 0.16 + cos(time * 0.75) * 0.14);
-            float speakPool = exp(-dot(normP - speakPt, normP - speakPt) * 1.9) * (0.42 + activeEnergy * 0.90);
-            float3 speakGlow = mix(float3(1.00, 0.80, 0.54), float3(0.46, 0.90, 1.00), 0.5 + 0.5 * sin(angleAround * 0.7 - time * 1.4)) *
-                (speakPool * 0.28 + bevelBand * speakBreath * 0.22) * speakW * safeWaveVis;
+            float3 speakGlow = mix(float3(1.00, 0.58, 0.24), float3(0.28, 0.88, 1.00), 0.5 + 0.5 * sin(angleAround * 0.8 - time * 1.5)) *
+                (bevelBand * speakBreath * 0.26 + 0.09 * activeEnergy) * speakW * safeWaveVis;
 
-            float2 jewelPt = float2(tiltClamped.x * 0.24, -0.18 + tiltClamped.y * 0.16);
-            float3 idleGlow = mix(float3(0.52, 0.78, 1.00), ambientAccent, 0.45 * ambStr) *
-                (exp(-dot(normP - jewelPt, normP - jewelPt) * 2.1) * (0.14 * dropletWeight + 0.05) + bevelBand * 0.06) *
-                idleW * (0.35 + 0.65 * safeWaveVis);
-
-            float3 volumetricGlassLight = listenGlow + thinkGlow + speakGlow + idleGlow;
+            float3 volumetricGlassLight = siriRainbowWave + listenGlow + thinkGlow + speakGlow;
             col += volumetricGlassLight;
 
-            // Directional Fresnel reflections & studio overhead catchlights (NO stark uniform white outline!)
-            float2 keyDir2D = normalize(float2(-0.52 + tiltClamped.x * 0.42, -0.85 + tiltClamped.y * 0.32));
-            float2 bounceDir2D = normalize(float2(0.46 - tiltClamped.x * 0.34, 0.88 - tiltClamped.y * 0.26));
-            float topLeftCatch = pow(max(dot(outNormal2D, keyDir2D), 0.0), 2.2);
-            float bottomRightBounce = pow(max(dot(outNormal2D, bounceDir2D), 0.0), 2.4);
-            float directionalRimMask = 0.09 + topLeftCatch * 0.68 + bottomRightBounce * 0.40;
+            // Signature gleaming silver-white lower glass meniscus rim fading smoothly into black top dome
+            float lowerGlassRim = smoothstep(-0.24, 0.78, outNormal2D.y);
+            float sideMeniscus = abs(outNormal2D.x) * smoothstep(-0.25, 0.45, normP.y) * 0.46;
+            float2 keyDir2D = normalize(float2(-0.48 + tiltClamped.x * 0.40, -0.88 + tiltClamped.y * 0.30));
+            float topSoftCatch = pow(max(dot(outNormal2D, keyDir2D), 0.0), 2.8) * 0.22;
+            float directionalRimMask = clamp(0.06 + lowerGlassRim * 0.86 + sideMeniscus + topSoftCatch, 0.06, 1.05);
 
             float3 directionalFresnelTint = mix(
-                float3(0.96, 0.98, 1.00),
-                mix(float3(0.84, 0.93, 1.00), ambientAccent, 0.40 * ambStr),
-                clamp(bottomRightBounce * 0.95, 0.0, 1.0)
+                float3(0.97, 0.985, 1.00),
+                mix(float3(0.86, 0.94, 1.00), ambientAccent, 0.32 * ambStr),
+                clamp(lowerGlassRim * 0.65, 0.0, 1.0)
             );
             float rimLine = exp(-abs(insideDepth - 1.35) / 1.25);
-            float topHighlight = smoothstep(0.18, -0.92, normP.y) * exp(-insideDepth * 0.070) * (0.65 + 0.35 * topLeftCatch);
+            float topHighlight = smoothstep(0.18, -0.92, normP.y) * exp(-insideDepth * 0.085) * 0.36;
             float3 keyLightDir = normalize(float3(-0.38 + tiltClamped.x * 0.45, -0.78 + tiltClamped.y * 0.35, 0.68));
             float3 halfVec = normalize(keyLightDir + float3(0.0, 0.0, 1.0));
-            float studioSpec = pow(max(dot(surfNormal, halfVec), 0.0), 30.0) * (0.34 + 0.66 * edgeRatio);
+            float studioSpec = pow(max(dot(surfNormal, halfVec), 0.0), 30.0) * (0.28 + 0.72 * edgeRatio) * lowerCrystalZone;
             float specMul = clamp(specularIntensity, 0.0, 2.0);
-            col += directionalFresnelTint * ((rimLine * 0.56 * directionalRimMask + fresnel * 0.38 * edgeRatio * (0.35 + 0.65 * directionalRimMask)) * specMul);
-            col += float3(0.96, 0.98, 1.0) * ((topHighlight * 0.22 + studioSpec * 0.32) * specMul);
+            col += directionalFresnelTint * ((rimLine * 0.76 * directionalRimMask + fresnel * 0.40 * edgeRatio * lowerCrystalZone) * specMul);
+            col += float3(0.96, 0.98, 1.0) * ((topHighlight * 0.18 + studioSpec * 0.32) * specMul);
             col = clamp(col, 0.0, 1.0);
 
-            float volLum = clamp(max(volumetricGlassLight.r, max(volumetricGlassLight.g, volumetricGlassLight.b)) * 1.4, 0.0, 0.80);
+            float volLum = clamp(max(volumetricGlassLight.r, max(volumetricGlassLight.g, volumetricGlassLight.b)) * 1.35, 0.0, 0.95);
             float bodyAlpha = 1.0;
             if (hasBackdrop < 0.5) {
-                float baseLiveAlpha = mix(0.40, 0.54, centerCore);
-                float cardBoost = expWeight * 0.08 + askWeight * 0.04 + dropletWeight * 0.04;
-                bodyAlpha = clamp(baseLiveAlpha + cardBoost + rimLine * 0.34 * directionalRimMask + fresnel * 0.28 + volLum * 0.32, 0.34, 0.86);
+                float dropletAlpha = mix(0.20, 0.97, darkMask);
+                float panelAlpha = mix(0.36, 0.84, darkMask);
+                float baseLiveAlpha = mix(panelAlpha, dropletAlpha, dropletWeight);
+                bodyAlpha = clamp(baseLiveAlpha + volLum * 0.68 + rimLine * 0.56 * directionalRimMask + fresnel * 0.30 * lowerCrystalZone, 0.20, 0.98);
             }
             float edgeAa = 1.0 - smoothstep(-1.0, 1.0, d);
             if (d > -1.0) {

@@ -25,11 +25,15 @@ import com.liquidglass.gemini.model.DemoWidgets
 import com.liquidglass.gemini.model.GeminiWidgetAction
 import com.liquidglass.gemini.model.GeminiWidgetType
 import com.liquidglass.gemini.model.HapticPatternStyle
+import com.liquidglass.gemini.model.MessageCitationData
 import com.liquidglass.gemini.model.OverlayGeometryConfig
 import com.liquidglass.gemini.model.OverlayMode
 import com.liquidglass.gemini.model.OverlayPreferences
+import com.liquidglass.gemini.model.OverlayResponseRouter
 import com.liquidglass.gemini.model.OverlayRuntimeBus
 import com.liquidglass.gemini.model.OverlayUiState
+import com.liquidglass.gemini.model.ReaderArticleData
+import com.liquidglass.gemini.model.RichWidgetData
 import com.liquidglass.gemini.model.ThreadFilter
 import com.liquidglass.gemini.model.VoiceAccent
 import com.liquidglass.gemini.model.VoiceCustomizationConfig
@@ -789,22 +793,24 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             val initialDemoText = DemoWidgets.all.first().first
             val shouldSeedShowcase = current.lastUserPrompt.isBlank() &&
                 (current.transcriptText.isBlank() || current.transcriptText == initialDemoText) &&
-                current.activeThreadId == null
+                current.activeThreadId == null &&
+                current.readerArticle == null
             state.copy(
                 demoOverlayState = if (shouldSeedShowcase) {
                     current.copy(
                         mode = OverlayMode.FULL_PAGE,
-                        lastUserPrompt = DemoWidgets.MARIA_DESSERT_PROMPT,
-                        transcriptText = DemoWidgets.MARIA_DESSERT_RESPONSE,
-                        followUpPrompt = DemoWidgets.MARIA_DESSERT_FOLLOW_UP,
-                        messageCitation = DemoWidgets.mariaDessertCitation,
+                        lastUserPrompt = "",
+                        transcriptText = DemoWidgets.chapultepecReader.leadParagraph,
+                        followUpPrompt = DemoWidgets.chapultepecReader.followUpBubble,
+                        messageCitation = null,
+                        readerArticle = DemoWidgets.chapultepecReader,
                         richWidget = null,
-                        statusBadge = "Full-Page Glass"
+                        statusBadge = "Reader Glass"
                     )
                 } else {
                     current.copy(
                         mode = OverlayMode.FULL_PAGE,
-                        statusBadge = "Full-Page Glass"
+                        statusBadge = "Reader Glass"
                     )
                 }
             )
@@ -840,6 +846,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                     transcriptText = "",
                     followUpPrompt = "",
                     messageCitation = null,
+                    readerArticle = null,
                     richWidget = null,
                     activeThreadId = null,
                     statusBadge = "New Session"
@@ -888,18 +895,51 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
         if (currentEngine == AiEngineMode.GEMINI_INTELLIGENCE) {
             startVoicePulseSimulation()
-            val demoPair = DemoWidgets.all[_uiState.value.demoWidgetIndex]
+            val lower = trimmed.lowercase()
+            val reply = when {
+                lower.contains("golden gate") || lower.contains("bridge") || lower.contains("orange") ->
+                    DemoPreviewReply(DemoWidgets.all[0].first)
+                lower.contains("charger") || lower.contains("cowboy") || lower.contains("score") || lower.contains("game") ->
+                    DemoPreviewReply(DemoWidgets.all[1].first, widget = DemoWidgets.sportsScore)
+                lower.contains("rico") || lower.contains("rhyme") || lower.contains("hedgehog") || lower.contains("message") ->
+                    DemoPreviewReply(DemoWidgets.all[2].first)
+                lower.contains("park") || lower.contains("bryant") || lower.contains("island") || lower.contains("new york") || lower.contains("map") ->
+                    DemoPreviewReply(DemoWidgets.all[3].first)
+                lower.contains("chapultepec") || lower.contains("archeolog") || lower.contains("mexico") ->
+                    DemoPreviewReply(DemoWidgets.chapultepecReader.leadParagraph, article = DemoWidgets.chapultepecReader)
+                lower.contains("weather") ->
+                    DemoPreviewReply(DemoWidgets.all[4].first, widget = DemoWidgets.weatherWidget)
+                lower.contains("flight") ->
+                    DemoPreviewReply(DemoWidgets.all[5].first, widget = DemoWidgets.flightStatus)
+                lower.contains("maria") || lower.contains("cookie") || lower.contains("dessert") ->
+                    DemoPreviewReply(DemoWidgets.MARIA_DESSERT_RESPONSE, citation = DemoWidgets.mariaDessertCitation)
+                else -> {
+                    val demoPair = DemoWidgets.all[_uiState.value.demoWidgetIndex]
+                    DemoPreviewReply(
+                        text = "Visual preview for \"$trimmed\". Activate Google Gemini Intelligence natively or add your Gemini API key for live cloud answers.",
+                        widget = demoPair.second
+                    )
+                }
+            }
+            val routedMode = OverlayResponseRouter.resolveTargetOverlayMode(
+                currentMode = _uiState.value.demoOverlayState.mode,
+                prompt = trimmed,
+                responseText = reply.text,
+                hasRichWidget = reply.widget != null,
+                hasReaderArticle = reply.article != null
+            )
             _uiState.update { state ->
                 state.copy(
                     demoOverlayState = state.demoOverlayState.copy(
-                        mode = targetDisplayMode,
+                        mode = routedMode,
                         searchQuery = "",
                         lastUserPrompt = trimmed,
-                        followUpPrompt = "",
-                        messageCitation = null,
-                        transcriptText = "Visual preview for \"$trimmed\". When you activate Google Gemini Intelligence natively on your phone, LiquidGlassGemini skins its visuals without touching Google's engine.",
+                        followUpPrompt = reply.article?.followUpBubble.orEmpty(),
+                        messageCitation = reply.citation,
+                        readerArticle = reply.article,
+                        transcriptText = reply.text,
                         statusBadge = "Visual Preview",
-                        richWidget = demoPair.second
+                        richWidget = reply.widget
                     )
                 )
             }
@@ -1016,16 +1056,18 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 savedId = savedThread.id
             }
             _uiState.update { state ->
-                val resolvedMode = when (state.demoOverlayState.mode) {
-                    OverlayMode.HALF_SHEET -> OverlayMode.HALF_SHEET
-                    OverlayMode.FULL_PAGE -> OverlayMode.FULL_PAGE
-                    else -> OverlayMode.EXPANDED_CARD
-                }
+                val resolvedMode = com.liquidglass.gemini.model.OverlayResponseRouter.resolveTargetOverlayMode(
+                    currentMode = state.demoOverlayState.mode,
+                    prompt = trimmed,
+                    responseText = response.text,
+                    hasRichWidget = response.widget != null
+                )
                 state.copy(
                     demoOverlayState = state.demoOverlayState.copy(
                         mode = resolvedMode,
                         voiceState = if (response.isError) VoiceSessionState.ERROR else VoiceSessionState.IDLE,
                         transcriptText = response.text,
+                        readerArticle = null,
                         richWidget = response.widget ?: state.demoOverlayState.richWidget,
                         activeThreadId = savedId,
                         statusBadge = if (response.isError) "Gemini Error" else "Gemini 2.5 Flash"
@@ -1304,24 +1346,55 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleDemoBackdropTheme() {
+    fun selectDemoBackdropTheme(theme: DemoBackdropTheme) {
         _uiState.update { state ->
-            val next = when (state.demoBackdropTheme) {
-                DemoBackdropTheme.TITANIUM_LOCKSCREEN -> DemoBackdropTheme.PRISM_HOMESCREEN
-                DemoBackdropTheme.PRISM_HOMESCREEN -> DemoBackdropTheme.MESSAGES_THREAD
-                DemoBackdropTheme.MESSAGES_THREAD -> DemoBackdropTheme.MAPS_MANHATTAN
-                DemoBackdropTheme.MAPS_MANHATTAN -> DemoBackdropTheme.HOME_WEATHER
-                DemoBackdropTheme.HOME_WEATHER -> DemoBackdropTheme.TITANIUM_LOCKSCREEN
-            }
-            val palette = paletteForTheme(next)
-            state.copy(
-                demoBackdropTheme = next,
-                demoOverlayState = state.demoOverlayState.copy(
+            val palette = paletteForTheme(theme)
+            val updatedOverlay = when (theme) {
+                DemoBackdropTheme.MESSAGES_THREAD -> state.demoOverlayState.copy(
                     ambientPrimaryArgb = palette.primaryArgb,
-                    ambientAccentArgb = palette.accentArgb
+                    ambientAccentArgb = palette.accentArgb,
+                    transcriptText = DemoWidgets.all[2].first,
+                    richWidget = null,
+                    readerArticle = null
                 )
+                DemoBackdropTheme.MAPS_MANHATTAN -> state.demoOverlayState.copy(
+                    ambientPrimaryArgb = palette.primaryArgb,
+                    ambientAccentArgb = palette.accentArgb,
+                    transcriptText = DemoWidgets.all[3].first,
+                    richWidget = null,
+                    readerArticle = null
+                )
+                DemoBackdropTheme.PRISM_HOMESCREEN -> state.demoOverlayState.copy(
+                    ambientPrimaryArgb = palette.primaryArgb,
+                    ambientAccentArgb = palette.accentArgb,
+                    transcriptText = DemoWidgets.all[1].first,
+                    richWidget = DemoWidgets.sportsScore,
+                    readerArticle = null
+                )
+                else -> state.demoOverlayState.copy(
+                    ambientPrimaryArgb = palette.primaryArgb,
+                    ambientAccentArgb = palette.accentArgb,
+                    transcriptText = DemoWidgets.all[0].first,
+                    richWidget = null,
+                    readerArticle = null
+                )
+            }
+            state.copy(
+                demoBackdropTheme = theme,
+                demoOverlayState = updatedOverlay
             )
         }
+    }
+
+    fun toggleDemoBackdropTheme() {
+        val next = when (_uiState.value.demoBackdropTheme) {
+            DemoBackdropTheme.TITANIUM_LOCKSCREEN -> DemoBackdropTheme.MESSAGES_THREAD
+            DemoBackdropTheme.MESSAGES_THREAD -> DemoBackdropTheme.MAPS_MANHATTAN
+            DemoBackdropTheme.MAPS_MANHATTAN -> DemoBackdropTheme.PRISM_HOMESCREEN
+            DemoBackdropTheme.PRISM_HOMESCREEN -> DemoBackdropTheme.HOME_WEATHER
+            DemoBackdropTheme.HOME_WEATHER -> DemoBackdropTheme.TITANIUM_LOCKSCREEN
+        }
+        selectDemoBackdropTheme(next)
     }
 
     fun updateDemoAmbientPalette(primaryArgb: Int, accentArgb: Int) {
@@ -1380,6 +1453,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                     lastUserPrompt = "",
                     followUpPrompt = "",
                     messageCitation = null,
+                    readerArticle = null,
                     transcriptText = nextPair.first,
                     richWidget = nextPair.second,
                     statusBadge = "Widget #${nextIdx + 1} · Gemini"
@@ -1387,6 +1461,26 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
     }
+
+    fun openDefaultAssistantSettings() {
+        val ctx = getApplication<Application>()
+        val intent = android.content.Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { ctx.startActivity(intent) }.onFailure {
+            val fallback = android.content.Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { ctx.startActivity(fallback) }
+        }
+    }
+
+    private data class DemoPreviewReply(
+        val text: String,
+        val widget: RichWidgetData? = null,
+        val article: ReaderArticleData? = null,
+        val citation: MessageCitationData? = null
+    )
 
     fun onDemoWidgetAction(action: GeminiWidgetAction) {
         val current = _uiState.value.demoOverlayState

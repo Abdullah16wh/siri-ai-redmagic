@@ -146,6 +146,7 @@
 
     <string name="half_sheet_stage_label">Half</string>
     <string name="full_page_stage_label">Full</string>
+    <string name="overlay_ask_placeholder">Search or Ask</string>
     <string name="full_page_ask_placeholder">Ask Gemini</string>
     <string name="full_page_ask_intelligence_placeholder">Ask Gemini</string>
     <string name="full_page_action_capture">Capture Screen</string>

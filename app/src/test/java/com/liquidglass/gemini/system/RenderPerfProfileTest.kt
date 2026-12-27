@@ -115,6 +115,8 @@ class RenderPerfProfileTest {
         assertTrue(src.contains("uniform float stateMode;"))
         assertTrue(src.contains("volumetricGlassLight"))
         assertTrue(src.contains("directionalFresnelTint"))
+        assertTrue(src.contains("siriRainbowWave"))
+        assertTrue(src.contains("obsidianBlack"))
         assertFalse("Lightweight shader must not render horizontal prism wave lines", src.contains("prismWaves"))
         assertFalse("Lightweight shader must not restore rainbow aurora ring", src.contains("siriAuroraPalette"))
         assertFalse("Lightweight shader must not contain heavy for-loops", src.contains("for ("))

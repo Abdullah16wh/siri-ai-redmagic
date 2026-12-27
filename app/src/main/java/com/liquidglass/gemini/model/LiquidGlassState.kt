@@ -260,6 +260,21 @@ data class MessageCitationData(
 )
 
 @Immutable
+data class SourceChipData(
+    val label: String,
+    val url: String
+)
+
+@Immutable
+data class ReaderArticleData(
+    val title: String,
+    val leadParagraph: String,
+    val bulletFacts: List<String> = emptyList(),
+    val sourceChips: List<SourceChipData> = emptyList(),
+    val followUpBubble: String = ""
+)
+
+@Immutable
 data class OverlayUiState(
     val mode: OverlayMode = OverlayMode.COMPACT_DROPLET,
     val engineMode: AiEngineMode = AiEngineMode.GEMINI_INTELLIGENCE,
@@ -276,6 +291,7 @@ data class OverlayUiState(
     val ambientAccentArgb: Int = AmbientTintPalette.DEFAULT_ACCENT_ARGB,
     val richWidget: RichWidgetData? = null,
     val messageCitation: MessageCitationData? = null,
+    val readerArticle: ReaderArticleData? = null,
     val geometry: OverlayGeometryConfig = OverlayGeometryConfig(),
     val voiceConfig: VoiceCustomizationConfig = VoiceCustomizationConfig(),
     val lastCaptureTimestamp: Long = 0L,
@@ -459,7 +475,7 @@ object DemoWidgets {
     )
 
     val all: List<Pair<String, RichWidgetData?>> = listOf(
-        "The Golden Gate Bridge is painted in a color officially known as International Orange." to null,
+        "The Golden Gate Bridge is painted in a color officially known as **International Orange**." to null,
         "Based on your photos, you attended the Los Angeles Chargers at Dallas Cowboys game on December 21, 2025. The Chargers won the game with a final score of 34 to 17." to sportsScore,
         "Based on this conversation, it looks like his previous name was Rico and there's a suggestion to choose a name that rhymes so he doesn't get confused.\n\nHere are a few rhyming options you could consider:\n• Nico\n• Chico\n• Pico\n\nWould you like to suggest one of these to the group?" to null,
         "I've put together a plan to visit your pinned parks in New York, starting in Midtown and heading south through Manhattan and Brooklyn:\n1. Bryant Park: Start your day in Midtown Manhattan at this iconic park between 40th and 42nd Streets. It's open from 7:00 AM to 10:00 PM.\n2. Little Island: Head southwest to the Meatpacking District to see this unique floating park on the Hudson River, open until 11:00 PM." to null,
@@ -499,6 +515,63 @@ object DemoWidgets {
 
     const val AGA_CALATHEA_RESPONSE: String =
         "Aga sent you a message about **Calathea**. She described it as a patterned tropical houseplant."
+
+    val chapultepecReader = ReaderArticleData(
+        title = "Bosque de Chapultepec",
+        leadParagraph = "Bosque de Chapultepec is one of the **largest city parks in the Western Hemisphere**, spanning nearly 1,700 acres in the heart of Mexico City. Once a sacred retreat for Aztec rulers, it now anchors the city's cultural and ecological core.",
+        bulletFacts = listOf(
+            "**Chapultepec Castle**: Perched atop Chapultepec Hill, the only royal castle in North America to house sovereigns, now home to the National Museum of History.",
+            "**National Museum of Anthropology**: Houses the iconic Aztec Sun Stone and world-renowned Mesoamerican artifacts.",
+            "**Ecological Lungs**: Over 100,000 trees, botanical gardens, lakes, and the centuries-old Montezuma cypress grove."
+        ),
+        sourceChips = listOf(
+            SourceChipData(label = "wikipedia.org +6", url = "https://en.wikipedia.org/wiki/Chapultepec"),
+            SourceChipData(label = "chapultepec.org.mx", url = "https://www.chapultepec.org.mx/")
+        ),
+        followUpBubble = "What archeological discoveries were made here?"
+    )
+}
+
+/**
+ * Pure dynamic response router mapping query/answer structure to the optimal Liquid Glass state:
+ * - Short facts or rich data widgets -> [OverlayMode.EXPANDED_CARD]
+ * - Contextual bulleted/numbered lists & itineraries -> [OverlayMode.HALF_SHEET]
+ * - Long-form research articles & multi-turn reading -> [OverlayMode.FULL_PAGE]
+ */
+object OverlayResponseRouter {
+    fun resolveTargetOverlayMode(
+        currentMode: OverlayMode,
+        prompt: String,
+        responseText: String,
+        hasRichWidget: Boolean,
+        hasReaderArticle: Boolean = false
+    ): OverlayMode {
+        if (currentMode == OverlayMode.FULL_PAGE || hasReaderArticle) {
+            return OverlayMode.FULL_PAGE
+        }
+        val lowerPrompt = prompt.lowercase()
+        val trimmed = responseText.trim()
+        if (hasRichWidget) {
+            return OverlayMode.EXPANDED_CARD
+        }
+        val asksDeepResearch = lowerPrompt.contains("history") ||
+            lowerPrompt.contains("article") ||
+            lowerPrompt.contains("explain in detail") ||
+            lowerPrompt.contains("chapultepec") ||
+            lowerPrompt.contains("archeolog") ||
+            lowerPrompt.contains("research")
+        if (asksDeepResearch || trimmed.length > 460) {
+            return OverlayMode.FULL_PAGE
+        }
+        val hasListItems = trimmed.lines().count { line ->
+            val t = line.trim()
+            t.startsWith("•") || t.startsWith("- ") || Regex("""^\d+[.)]\s+""").containsMatchIn(t)
+        } >= 2
+        if (hasListItems || currentMode == OverlayMode.HALF_SHEET) {
+            return OverlayMode.HALF_SHEET
+        }
+        return OverlayMode.EXPANDED_CARD
+    }
 }
 
 /**

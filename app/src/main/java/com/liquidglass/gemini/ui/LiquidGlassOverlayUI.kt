@@ -1,5 +1,6 @@
 package com.liquidglass.gemini.ui
 
+import android.net.Uri
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -17,10 +18,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -824,41 +827,47 @@ private fun SearchOrAskBarContent(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 16.dp, end = 12.dp),
+            .padding(start = if (isLive && !isTypingSuppressed) 14.dp else 22.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Layer 4: Integrated circular floating glass well hosting the reactive AI orb (replaces horizontal lines)
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .liquidGlassSurface(
-                    cornerRadius = 20.dp,
-                    tint = if (isLive && !isTypingSuppressed) PrismCyan else Color.Transparent,
-                    elevated = true,
-                    strokeWidth = 0.75.dp,
-                    meniscusStrength = 0.78f,
-                    rimStrength = 0.58f
-                ),
-            contentAlignment = Alignment.Center
+        // Reactive AI orb well appears cleanly during live voice activity while idle Ask stays sleek
+        AnimatedVisibility(
+            visible = isLive && !isTypingSuppressed,
+            enter = fadeIn(spring(stiffness = 380f)) + scaleIn(initialScale = 0.8f),
+            exit = fadeOut(spring(stiffness = 440f)) + scaleOut(targetScale = 0.8f)
         ) {
-            LiquidMetalOrbIcon(
-                size = 26.dp,
-                audioLevel = if (isTypingSuppressed) 0f else audioLevel,
-                spectrumBands = if (isTypingSuppressed) emptyList() else audioSpectrum,
-                isActive = isLive && !isTypingSuppressed,
-                showSpectrum = !isTypingSuppressed &&
-                    (voiceState == VoiceSessionState.LISTENING || voiceState == VoiceSessionState.SPEAKING),
-                stateMode = if (isTypingSuppressed) 0f else voiceState.toOrbStateMode(),
-                animateClock = animateClock,
-                ambientPrimary = ambientPrimary,
-                ambientAccent = ambientAccent,
-                testTagName = "ask_bar_status_orb"
-            )
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .liquidGlassSurface(
+                        cornerRadius = 19.dp,
+                        tint = PrismCyan,
+                        elevated = true,
+                        strokeWidth = 0.75.dp,
+                        meniscusStrength = 0.78f,
+                        rimStrength = 0.58f
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                LiquidMetalOrbIcon(
+                    size = 24.dp,
+                    audioLevel = if (isTypingSuppressed) 0f else audioLevel,
+                    spectrumBands = if (isTypingSuppressed) emptyList() else audioSpectrum,
+                    isActive = isLive && !isTypingSuppressed,
+                    showSpectrum = !isTypingSuppressed &&
+                        (voiceState == VoiceSessionState.LISTENING || voiceState == VoiceSessionState.SPEAKING),
+                    stateMode = if (isTypingSuppressed) 0f else voiceState.toOrbStateMode(),
+                    animateClock = animateClock,
+                    ambientPrimary = ambientPrimary,
+                    ambientAccent = ambientAccent,
+                    testTagName = "ask_bar_status_orb"
+                )
+            }
         }
 
-        // Layer 5: Crisp high-contrast text input
+        // Crisp high-contrast text input ("Search or Ask" muted #B8BCC4 idle, bright white when typing)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -899,18 +908,17 @@ private fun SearchOrAskBarContent(
                                 voiceState == VoiceSessionState.THINKING -> "Thinking…"
                                 voiceState == VoiceSessionState.SPEAKING -> "Speaking…"
                                 isLive -> "Listening…"
-                                engineMode == AiEngineMode.GEMINI_INTELLIGENCE -> "Ask Gemini"
-                                else -> "Ask anything"
+                                else -> stringResource(R.string.overlay_ask_placeholder)
                             },
                             fontFamily = PlusJakartaSansFontFamily,
-                            fontSize = 17.5.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Normal,
                             letterSpacing = (-0.2).sp,
                             style = TextStyle(shadow = readableShadow),
-                            color = if (isLive) {
-                                Color(0xFFD6F7FF)
-                            } else {
-                                Color.White.copy(alpha = 0.80f)
+                            color = when {
+                                isLive -> Color(0xFFD6F7FF)
+                                isTypingSuppressed -> Color.White.copy(alpha = 0.90f)
+                                else -> Color(0xFFB8BCC4)
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1048,6 +1056,7 @@ internal fun computeExpandedCardHeightDp(transcriptText: String, hasRichWidget: 
 private fun FormattedGlassResponseText(
     text: String,
     isPlaceholder: Boolean,
+    onWidgetAction: (GeminiWidgetAction) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val blocks = remember(text) { parseGlassResponseBlocks(text) }
@@ -1069,14 +1078,31 @@ private fun FormattedGlassResponseText(
         blocks.forEach { block ->
             when (block) {
                 is GlassTextBlock.Paragraph -> {
+                    val styledParagraph = remember(block.text, isPlaceholder) {
+                        val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
+                        buildAnnotatedString {
+                            segments.forEach { seg ->
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = when {
+                                            seg.isBold -> FontWeight.Bold
+                                            isPlaceholder -> FontWeight.Medium
+                                            else -> FontWeight.Normal
+                                        },
+                                        color = if (seg.isBold) Color.White else primaryColor,
+                                        shadow = textShadow
+                                    )
+                                ) {
+                                    append(seg.text)
+                                }
+                            }
+                        }
+                    }
                     Text(
-                        text = block.text,
+                        text = styledParagraph,
                         fontFamily = PlusJakartaSansFontFamily,
                         fontSize = 15.5.sp,
-                        lineHeight = 21.5.sp,
-                        fontWeight = if (isPlaceholder) FontWeight.Medium else FontWeight.Normal,
-                        style = TextStyle(shadow = textShadow),
-                        color = primaryColor
+                        lineHeight = 21.5.sp
                     )
                 }
                 is GlassTextBlock.Bullet -> {
@@ -1094,20 +1120,50 @@ private fun FormattedGlassResponseText(
                             style = TextStyle(shadow = textShadow),
                             color = secondaryColor
                         )
+                        val styledBullet = remember(block.text) {
+                            val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
+                            buildAnnotatedString {
+                                segments.forEach { seg ->
+                                    withStyle(
+                                        SpanStyle(
+                                            fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (seg.isBold) Color.White else primaryColor,
+                                            shadow = textShadow
+                                        )
+                                    ) {
+                                        append(seg.text)
+                                    }
+                                }
+                            }
+                        }
                         Text(
-                            text = block.text,
+                            text = styledBullet,
                             fontFamily = PlusJakartaSansFontFamily,
                             fontSize = 15.5.sp,
-                            lineHeight = 21.sp,
-                            fontWeight = FontWeight.Medium,
-                            style = TextStyle(shadow = textShadow),
-                            color = primaryColor
+                            lineHeight = 21.sp
                         )
                     }
                 }
                 is GlassTextBlock.Numbered -> {
+                    val placeName = block.leadIn?.trimEnd(':')?.trim()
+                    val rowModifier = if (!placeName.isNullOrBlank()) {
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                onWidgetAction(
+                                    GeminiWidgetAction.OpenActionUri(
+                                        uri = "geo:0,0?q=${Uri.encode(placeName)}",
+                                        label = placeName
+                                    )
+                                )
+                            }
+                            .padding(vertical = 2.dp)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = rowModifier,
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -1297,7 +1353,8 @@ private fun ExpandedGlassCardContent(
                 }
                 FormattedGlassResponseText(
                     text = displayText,
-                    isPlaceholder = isPlaceholder
+                    isPlaceholder = isPlaceholder,
+                    onWidgetAction = onWidgetAction
                 )
             }
         }
@@ -1453,10 +1510,28 @@ fun NestedFrostedWidgetPill(
     ambientAccent: Color = PrismCyan,
     onAction: (GeminiWidgetAction) -> Unit = {}
 ) {
+    var isPressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
+        label = "nested_widget_press_scale"
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(74.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
+                    waitForUpOrCancellation()
+                    isPressed = false
+                }
+            }
             .testTag("nested_frosted_widget_pill")
             .clip(RoundedCornerShape(30.dp))
             .liquidGlassSurface(
