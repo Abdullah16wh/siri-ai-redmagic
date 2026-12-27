@@ -992,7 +992,8 @@ private fun HalfSheetWarmSmokedBackdrop(
                 envTilt = envTiltState.value,
                 parallaxDepth = state.geometry.parallaxDepth,
                 refractionIntensity = state.geometry.refractionIntensity,
-                audioRefractionMultiplier = state.geometry.audioRefractionMultiplier
+                audioRefractionMultiplier = state.geometry.audioRefractionMultiplier,
+                stateMode = if (isTypingInSheet) 0f else state.voiceState.toOrbStateMode()
             )
             drawRect(brush = shaderBrush)
         }
@@ -1006,7 +1007,7 @@ private fun HalfSheetWarmSmokedBackdrop(
                     alignment = Alignment.TopCenter,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = 0.46f }
+                        .graphicsLayer { alpha = 0.56f }
                 )
             }
             Box(
@@ -1014,20 +1015,18 @@ private fun HalfSheetWarmSmokedBackdrop(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.00f to Color(0xBE131928),
-                            0.55f to Color(0xA6171F32),
-                            0.86f to Color(0x8E1E2840),
-                            1.00f to Color(0x7624304B)
+                            0.00f to Color(0x88151D30),
+                            0.55f to Color(0x761A243A),
+                            0.86f to Color(0x64212D46),
+                            1.00f to Color(0x52283654)
                         )
                     )
                     .border(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.36f),
-                                ambientAccent.copy(alpha = 0.22f),
-                                Color.White.copy(alpha = 0.48f)
-                            )
+                        width = 0.85.dp,
+                        brush = Brush.linearGradient(
+                            0.00f to Color.White.copy(alpha = 0.28f),
+                            0.45f to Color.White.copy(alpha = 0.05f),
+                            1.00f to ambientAccent.copy(alpha = 0.24f)
                         ),
                         shape = RoundedCornerShape(
                             topStart = 0.dp,

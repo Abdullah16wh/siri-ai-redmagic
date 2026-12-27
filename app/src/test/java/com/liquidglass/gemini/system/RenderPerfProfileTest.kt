@@ -112,8 +112,10 @@ class RenderPerfProfileTest {
         assertTrue(src.contains("evalCauchyIorFast("))
         assertTrue(src.contains("schlickFresnelFast("))
         assertTrue(src.contains("evalRippleFast("))
-        assertTrue(src.contains("prismWaves"))
-        assertTrue(src.contains("silverRim"))
+        assertTrue(src.contains("uniform float stateMode;"))
+        assertTrue(src.contains("volumetricGlassLight"))
+        assertTrue(src.contains("directionalFresnelTint"))
+        assertFalse("Lightweight shader must not render horizontal prism wave lines", src.contains("prismWaves"))
         assertFalse("Lightweight shader must not restore rainbow aurora ring", src.contains("siriAuroraPalette"))
         assertFalse("Lightweight shader must not contain heavy for-loops", src.contains("for ("))
     }

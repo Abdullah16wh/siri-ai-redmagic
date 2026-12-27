@@ -73,17 +73,17 @@ fun Modifier.liquidGlassSurface(
     val strokePx = strokeWidth.toPx()
     val halfStroke = strokePx * 0.5f
 
-    val topAlpha = if (elevated) 0.66f else 0.54f
-    val midAlpha = if (elevated) 0.72f else 0.62f
-    val bottomAlpha = if (elevated) 0.80f else 0.72f
+    val topAlpha = if (elevated) 0.50f else 0.38f
+    val midAlpha = if (elevated) 0.56f else 0.44f
+    val bottomAlpha = if (elevated) 0.64f else 0.52f
 
     val topColor = if (tint != Color.Transparent) {
-        androidx.compose.ui.graphics.lerp(GlassSurfaceTop, tint, 0.24f).copy(alpha = topAlpha)
+        androidx.compose.ui.graphics.lerp(GlassSurfaceTop, tint, 0.28f).copy(alpha = topAlpha)
     } else {
         GlassSurfaceTop.copy(alpha = topAlpha)
     }
     val midColor = if (tint != Color.Transparent) {
-        androidx.compose.ui.graphics.lerp(GlassSurfaceMid, tint, 0.14f).copy(alpha = midAlpha)
+        androidx.compose.ui.graphics.lerp(GlassSurfaceMid, tint, 0.16f).copy(alpha = midAlpha)
     } else {
         GlassSurfaceMid.copy(alpha = midAlpha)
     }
@@ -91,45 +91,45 @@ fun Modifier.liquidGlassSurface(
 
     val bodyBrush = Brush.verticalGradient(
         0.0f to topColor,
-        0.40f to midColor,
+        0.42f to midColor,
         1.0f to bottomColor
     )
 
     val meniscusBrush = Brush.verticalGradient(
         colors = listOf(
-            GlassSpecular.copy(alpha = (if (elevated) 0.22f else 0.16f) * meniscusStrength),
-            GlassSpecular.copy(alpha = 0.05f * meniscusStrength),
+            GlassSpecular.copy(alpha = (if (elevated) 0.20f else 0.14f) * meniscusStrength),
+            GlassSpecular.copy(alpha = 0.04f * meniscusStrength),
             Color.Transparent
         ),
         startY = 0f,
-        endY = (size.height * 0.36f).coerceAtLeast(20f)
+        endY = (size.height * 0.38f).coerceAtLeast(20f)
     )
 
     val bottomBounceBrush = Brush.verticalGradient(
         colors = listOf(
             Color.Transparent,
-            (if (tint != Color.Transparent) tint else GlassSpecular).copy(alpha = 0.08f * meniscusStrength)
+            (if (tint != Color.Transparent) tint else GlassSpecular).copy(alpha = 0.09f * meniscusStrength)
         ),
-        startY = size.height * 0.68f,
+        startY = size.height * 0.66f,
         endY = size.height
     )
 
     val bevelTint = if (tint != Color.Transparent) tint else GlassSpecular
     val borderBrush = Brush.linearGradient(
-        0.00f to GlassSpecular.copy(alpha = (if (elevated) 0.68f else 0.54f) * rimStrength),
-        0.24f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.34f else 0.24f) * rimStrength),
-        0.52f to GlassSpecular.copy(alpha = 0.14f * rimStrength),
-        0.80f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.24f else 0.18f) * rimStrength),
-        1.00f to GlassSpecular.copy(alpha = 0.38f * rimStrength),
+        0.00f to GlassSpecular.copy(alpha = (if (elevated) 0.46f else 0.34f) * rimStrength),
+        0.26f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.24f else 0.14f) * rimStrength),
+        0.52f to GlassSpecular.copy(alpha = 0.05f * rimStrength),
+        0.78f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.18f else 0.11f) * rimStrength),
+        1.00f to GlassSpecular.copy(alpha = 0.26f * rimStrength),
         start = Offset.Zero,
         end = Offset(size.width, size.height)
     )
 
     val topHighlightBrush = Brush.horizontalGradient(
         0.00f to Color.Transparent,
-        0.16f to GlassSpecular.copy(alpha = 0.44f * rimStrength),
-        0.50f to GlassSpecular.copy(alpha = (if (elevated) 0.76f else 0.62f) * rimStrength),
-        0.84f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.36f else 0.42f) * rimStrength),
+        0.18f to GlassSpecular.copy(alpha = 0.32f * rimStrength),
+        0.50f to GlassSpecular.copy(alpha = (if (elevated) 0.54f else 0.42f) * rimStrength),
+        0.82f to bevelTint.copy(alpha = (if (tint != Color.Transparent) 0.26f else 0.28f) * rimStrength),
         1.00f to Color.Transparent
     )
 
