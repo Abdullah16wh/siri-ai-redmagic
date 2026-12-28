@@ -171,8 +171,11 @@ data class OverlayGeometryConfig(
     val waveAmplitude: Float = 0.032f,    // normal ripple amplitude (0.00..0.25)
     val orbSizeDp: Float = 112f,          // camera-covering Orb width in dp (80..140, default 112dp)
     val orbCrownHeightDp: Float = 6f,     // top pill crown extension in dp (0..24 -> 112x118dp default)
+    val pillWidthDp: Float = 88f,         // top jet-black camera pill width in dp (64..112, default 88dp)
+    val pillHeightDp: Float = 36f,        // top jet-black camera pill height in dp (24..48, default 36dp)
     val orbTopOffsetDp: Float = 0f,       // vertical Y offset from physical top edge (-24..48, default 0dp)
     val causticPosition: Float = 0.0f,    // arched horizon caustic vertical shift (-0.25..0.25)
+    val causticStrength: Float = 1.0f,    // arched horizon caustic brightness multiplier (0.00..2.00)
     val topMaskOpacity: Float = 0.98f,    // jet-black inner pill mask opacity (0.75..1.00)
     val lowerScrimDarkness: Float = 0.36f,// lower translucent glass scrim darkness (0.12..0.78)
     val offsetBelowCutoutDp: Float = 0f   // legacy alias synced with orbTopOffsetDp
@@ -651,9 +654,12 @@ object OverlayRuntimeBus {
                     scale = 1.0f,
                     orbSizeDp = 112f,
                     orbCrownHeightDp = 6f,
+                    pillWidthDp = 88f,
+                    pillHeightDp = 36f,
                     orbTopOffsetDp = 0f,
                     offsetBelowCutoutDp = 0f,
                     causticPosition = 0.0f,
+                    causticStrength = 1.0f,
                     topMaskOpacity = 0.98f,
                     lowerScrimDarkness = 0.36f
                 )
@@ -887,8 +893,11 @@ class OverlayPreferences(context: Context) {
             waveAmplitude = prefs.getFloat(KEY_WAVE_AMPLITUDE, 0.032f).coerceIn(0f, 0.25f),
             orbSizeDp = prefs.getFloat(KEY_ORB_SIZE_DP, 112f).coerceIn(80f, 140f),
             orbCrownHeightDp = prefs.getFloat(KEY_ORB_CROWN_HEIGHT_DP, 6f).coerceIn(0f, 24f),
+            pillWidthDp = prefs.getFloat(KEY_PILL_WIDTH_DP, 88f).coerceIn(64f, 112f),
+            pillHeightDp = prefs.getFloat(KEY_PILL_HEIGHT_DP, 36f).coerceIn(24f, 48f),
             orbTopOffsetDp = topOffset,
             causticPosition = prefs.getFloat(KEY_CAUSTIC_POSITION, 0.0f).coerceIn(-0.25f, 0.25f),
+            causticStrength = prefs.getFloat(KEY_CAUSTIC_STRENGTH, 1.0f).coerceIn(0.0f, 2.0f),
             topMaskOpacity = prefs.getFloat(KEY_TOP_MASK_OPACITY, 0.98f).coerceIn(0.75f, 1.00f),
             lowerScrimDarkness = prefs.getFloat(KEY_LOWER_SCRIM_DARKNESS, 0.36f).coerceIn(0.12f, 0.78f),
             offsetBelowCutoutDp = topOffset
@@ -916,8 +925,11 @@ class OverlayPreferences(context: Context) {
             .putFloat(KEY_WAVE_AMPLITUDE, config.waveAmplitude)
             .putFloat(KEY_ORB_SIZE_DP, config.orbSizeDp.coerceIn(80f, 140f))
             .putFloat(KEY_ORB_CROWN_HEIGHT_DP, config.orbCrownHeightDp.coerceIn(0f, 24f))
+            .putFloat(KEY_PILL_WIDTH_DP, config.pillWidthDp.coerceIn(64f, 112f))
+            .putFloat(KEY_PILL_HEIGHT_DP, config.pillHeightDp.coerceIn(24f, 48f))
             .putFloat(KEY_ORB_TOP_OFFSET_DP, clampedTop)
             .putFloat(KEY_CAUSTIC_POSITION, config.causticPosition.coerceIn(-0.25f, 0.25f))
+            .putFloat(KEY_CAUSTIC_STRENGTH, config.causticStrength.coerceIn(0.0f, 2.0f))
             .putFloat(KEY_TOP_MASK_OPACITY, config.topMaskOpacity.coerceIn(0.75f, 1.00f))
             .putFloat(KEY_LOWER_SCRIM_DARKNESS, config.lowerScrimDarkness.coerceIn(0.12f, 0.78f))
             .putFloat(KEY_OFFSET_BELOW_CUTOUT_DP, clampedTop)
@@ -1011,8 +1023,11 @@ class OverlayPreferences(context: Context) {
         private const val KEY_GEMINI_COEXISTENCE_MODE = "gemini_coexistence_mode"
         private const val KEY_ORB_SIZE_DP = "orb_size_dp_v2"
         private const val KEY_ORB_CROWN_HEIGHT_DP = "orb_crown_height_dp"
+        private const val KEY_PILL_WIDTH_DP = "orb_pill_width_dp"
+        private const val KEY_PILL_HEIGHT_DP = "orb_pill_height_dp"
         private const val KEY_ORB_TOP_OFFSET_DP = "orb_top_offset_dp"
         private const val KEY_CAUSTIC_POSITION = "optical_caustic_position"
+        private const val KEY_CAUSTIC_STRENGTH = "optical_caustic_strength"
         private const val KEY_TOP_MASK_OPACITY = "optical_top_mask_opacity"
         private const val KEY_LOWER_SCRIM_DARKNESS = "optical_lower_scrim_darkness"
         private const val KEY_OFFSET_BELOW_CUTOUT_DP = "offset_below_cutout_dp"

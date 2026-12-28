@@ -657,15 +657,18 @@ fun LiquidGlassOverlayUI(
                         spectrumBands = effectiveSpectrum,
                         stateMode = smoothStateMode,
                         causticPosition = state.geometry.causticPosition,
+                        causticStrength = state.geometry.causticStrength,
                         topMaskOpacity = state.geometry.topMaskOpacity,
                         lowerScrimDarkness = state.geometry.lowerScrimDarkness,
-                        density = density.density
+                        density = density.density,
+                        pillWidthDp = state.geometry.pillWidthDp,
+                        pillHeightDp = state.geometry.pillHeightDp
                     )
                     drawRect(brush = shaderBrush)
                 } else {
                     // Fail-safe Native Compose Safe Glass with exact pill-crowned glass droplet
-                    // silhouette (88x36dp jet-black pill fused into 112dp clear lower glass sphere)
-                    // + arched blue->white->amber caustic + bottom-only Fresnel rim.
+                    // silhouette (pillWidthDp x pillHeightDp jet-black pill fused into 112dp clear
+                    // lower glass sphere) + arched blue->white->amber caustic + bottom-only Fresnel rim.
                     val corner = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx)
                     val topLeft = Offset(sidePx, topPx)
                     val rectSize = androidx.compose.ui.geometry.Size(cardW, cardH)
@@ -675,18 +678,24 @@ fun LiquidGlassOverlayUI(
                     val s = (cardW / 112f).coerceAtLeast(0.5f)
                     val tNow = timeProvider()
                     val voiceSwell = (voiceEnergy * 0.45f + smoothedAudioLevel * 0.55f).coerceIn(0f, 1f)
+                    val pillW = state.geometry.pillWidthDp.coerceIn(64f, 112f)
+                    val pillH = state.geometry.pillHeightDp.coerceIn(24f, 48f)
+                    val pillHalfW = pillW * 0.5f
+                    val pillR = pillH * 0.5f
+                    val flatHalfW = (pillHalfW - pillR).coerceAtLeast(4f)
+                    val causticGain = state.geometry.causticStrength.coerceIn(0f, 2f)
 
                     if (orbWeight > 0.10f) {
                         val dropletPath = Path().apply {
-                            moveTo(cx - 26f * s, topPx)
-                            lineTo(cx + 26f * s, topPx)
+                            moveTo(cx - flatHalfW * s, topPx)
+                            lineTo(cx + flatHalfW * s, topPx)
                             cubicTo(
-                                cx + 36f * s, topPx,
-                                cx + 44f * s, topPx + 8f * s,
-                                cx + 44f * s, topPx + 18f * s
+                                cx + (flatHalfW + pillR * 0.55f) * s, topPx,
+                                cx + pillHalfW * s, topPx + (pillR * 0.45f) * s,
+                                cx + pillHalfW * s, topPx + pillR * s
                             )
                             cubicTo(
-                                cx + 44f * s, topPx + 30f * s,
+                                cx + pillHalfW * s, topPx + (pillR + 12f) * s,
                                 cx + 56f * s, topPx + 38f * s,
                                 cx + 56f * s, topPx + 62f * s
                             )
@@ -703,13 +712,13 @@ fun LiquidGlassOverlayUI(
                             )
                             cubicTo(
                                 cx - 56f * s, topPx + 38f * s,
-                                cx - 44f * s, topPx + 30f * s,
-                                cx - 44f * s, topPx + 18f * s
+                                cx - pillHalfW * s, topPx + (pillR + 12f) * s,
+                                cx - pillHalfW * s, topPx + pillR * s
                             )
                             cubicTo(
-                                cx - 44f * s, topPx + 8f * s,
-                                cx - 36f * s, topPx,
-                                cx - 26f * s, topPx
+                                cx - pillHalfW * s, topPx + (pillR * 0.45f) * s,
+                                cx - (flatHalfW + pillR * 0.55f) * s, topPx,
+                                cx - flatHalfW * s, topPx
                             )
                             close()
                         }
@@ -717,8 +726,8 @@ fun LiquidGlassOverlayUI(
                         // Soft ambient glow pooling just beneath the lower semicircular glass arc
                         drawCircle(
                             brush = Brush.radialGradient(
-                                0f to Color(0xFFDCEEFF).copy(alpha = 0.24f * orbWeightSq),
-                                0.50f to Color(0xFF8CD3FF).copy(alpha = 0.11f * orbWeightSq),
+                                0f to Color(0xFFDCEEFF).copy(alpha = (0.24f * orbWeightSq * causticGain).coerceIn(0f, 0.45f)),
+                                0.50f to Color(0xFF8CD3FF).copy(alpha = (0.11f * orbWeightSq * causticGain).coerceIn(0f, 0.25f)),
                                 1f to Color.Transparent,
                                 center = Offset(cx, topPx + 114f * s),
                                 radius = (58f * s).coerceAtLeast(12f)
@@ -743,9 +752,9 @@ fun LiquidGlassOverlayUI(
                                 )
                             )
 
-                            // Opaque jet-black inner pill mask (~86x36dp) absorbing S21 FE punch-hole camera
-                            val innerPillW = 86f * s
-                            val innerPillH = 36f * s
+                            // Opaque jet-black inner pill mask absorbing S21 FE punch-hole camera
+                            val innerPillW = (pillW - 2f).coerceAtLeast(48f) * s
+                            val innerPillH = pillH * s
                             drawRoundRect(
                                 color = Color.Black.copy(alpha = topMaskAlpha),
                                 topLeft = Offset(cx - innerPillW * 0.5f, topPx),
@@ -754,41 +763,43 @@ fun LiquidGlassOverlayUI(
                             )
 
                             // Arched horizon rainbow caustic band strictly below pill (cyan/blue -> white -> amber)
-                            val causticCenterY = topPx + (47f + state.geometry.causticPosition.coerceIn(-0.25f, 0.25f) * 28f) * s
-                            val arcHalfSpan = 34f * s
-                            val bandSpecs = listOf(
-                                Triple(Color(0xFF60B2FF).copy(alpha = (0.48f + voiceSwell * 0.18f) * orbWeightSq), -4.0f * s, 5.5f * s),
-                                Triple(Color(0xFFFAFDFF).copy(alpha = (0.86f + voiceSwell * 0.12f) * orbWeightSq), 0.0f, 3.8f * s),
-                                Triple(Color(0xFFFFAF54).copy(alpha = (0.56f + voiceSwell * 0.18f) * orbWeightSq), 4.0f * s, 5.5f * s)
-                            )
-                            val steps = 20
-                            bandSpecs.forEach { (bandColor, dyOffset, strokeW) ->
-                                val arcPath = Path()
-                                for (i in 0..steps) {
-                                    val u = i.toFloat() / steps.toFloat()
-                                    val xDp = (u * 2f - 1f) * 34f
-                                    val x = cx + xDp * s
-                                    val voiceRipple = if (voiceSwell > 0.01f) {
-                                        kotlin.math.sin((xDp * 0.16f - tNow * 2.2f).toDouble()).toFloat() * 1.8f * voiceSwell * s
-                                    } else {
-                                        0f
-                                    }
-                                    val y = causticCenterY + dyOffset + (xDp * xDp) * 0.0055f * s + voiceRipple
-                                    if (i == 0) arcPath.moveTo(x, y) else arcPath.lineTo(x, y)
-                                }
-                                drawPath(
-                                    path = arcPath,
-                                    brush = Brush.horizontalGradient(
-                                        0.0f to Color.Transparent,
-                                        0.24f to bandColor,
-                                        0.50f to bandColor,
-                                        0.76f to bandColor,
-                                        1.0f to Color.Transparent,
-                                        startX = cx - arcHalfSpan,
-                                        endX = cx + arcHalfSpan
-                                    ),
-                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            if (causticGain > 0.01f) {
+                                val causticCenterY = topPx + ((pillH + 11f) + state.geometry.causticPosition.coerceIn(-0.25f, 0.25f) * 28f) * s
+                                val arcHalfSpan = 34f * s
+                                val bandSpecs = listOf(
+                                    Triple(Color(0xFF60B2FF).copy(alpha = ((0.48f + voiceSwell * 0.18f) * orbWeightSq * causticGain).coerceIn(0f, 1f)), -4.0f * s, 5.5f * s),
+                                    Triple(Color(0xFFFAFDFF).copy(alpha = ((0.86f + voiceSwell * 0.12f) * orbWeightSq * causticGain).coerceIn(0f, 1f)), 0.0f, 3.8f * s),
+                                    Triple(Color(0xFFFFAF54).copy(alpha = ((0.56f + voiceSwell * 0.18f) * orbWeightSq * causticGain).coerceIn(0f, 1f)), 4.0f * s, 5.5f * s)
                                 )
+                                val steps = 20
+                                bandSpecs.forEach { (bandColor, dyOffset, strokeW) ->
+                                    val arcPath = Path()
+                                    for (i in 0..steps) {
+                                        val u = i.toFloat() / steps.toFloat()
+                                        val xDp = (u * 2f - 1f) * 34f
+                                        val x = cx + xDp * s
+                                        val voiceRipple = if (voiceSwell > 0.01f) {
+                                            kotlin.math.sin((xDp * 0.16f - tNow * 2.2f).toDouble()).toFloat() * 1.8f * voiceSwell * s
+                                        } else {
+                                            0f
+                                        }
+                                        val y = causticCenterY + dyOffset + (xDp * xDp) * 0.0055f * s + voiceRipple
+                                        if (i == 0) arcPath.moveTo(x, y) else arcPath.lineTo(x, y)
+                                    }
+                                    drawPath(
+                                        path = arcPath,
+                                        brush = Brush.horizontalGradient(
+                                            0.0f to Color.Transparent,
+                                            0.24f to bandColor,
+                                            0.50f to bandColor,
+                                            0.76f to bandColor,
+                                            1.0f to Color.Transparent,
+                                            startX = cx - arcHalfSpan,
+                                            endX = cx + arcHalfSpan
+                                        ),
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                    )
+                                }
                             }
 
                             // Faint compressed internal bottom-lip bevel reflection
@@ -1233,21 +1244,33 @@ private fun SearchOrAskBarContent(
 }
 
 internal sealed interface GlassTextBlock {
+    data class Heading(val level: Int, val text: String) : GlassTextBlock
     data class Paragraph(val text: String) : GlassTextBlock
     data class Bullet(val text: String) : GlassTextBlock
     data class Numbered(val number: String, val leadIn: String?, val body: String) : GlassTextBlock
 }
 
+private val HEADING_BLOCK_REGEX = Regex("""^(#{1,4})\s+(.+)$""")
 private val NUMBERED_BLOCK_REGEX = Regex("""^(\d+)[.)]\s+(.+)$""")
 private val BULLET_BLOCK_REGEX = Regex("""^[•\-*]\s+(.+)$""")
 
 internal fun parseGlassResponseBlocks(text: String): List<GlassTextBlock> {
-    val lines = text.replace("\r\n", "\n").lines()
+    val lines = MarkdownParser.stripOuterMarkdownFences(text).replace("\r\n", "\n").lines()
     val result = mutableListOf<GlassTextBlock>()
 
     for (raw in lines) {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) continue
+        if (trimmed.isEmpty() || trimmed == "---" || trimmed == "***") continue
+        val headingMatch = HEADING_BLOCK_REGEX.matchEntire(trimmed)
+        if (headingMatch != null) {
+            result.add(
+                GlassTextBlock.Heading(
+                    level = headingMatch.groupValues[1].length.coerceIn(1, 4),
+                    text = headingMatch.groupValues[2].trim()
+                )
+            )
+            continue
+        }
         val numMatch = NUMBERED_BLOCK_REGEX.matchEntire(trimmed)
         if (numMatch != null) {
             val num = numMatch.groupValues[1]
@@ -1279,6 +1302,7 @@ internal fun computeExpandedCardHeightDp(transcriptText: String, hasRichWidget: 
     var estimatedLines = 0
     for (block in blocks) {
         val charLen = when (block) {
+            is GlassTextBlock.Heading -> block.text.length + 6
             is GlassTextBlock.Paragraph -> block.text.length
             is GlassTextBlock.Bullet -> block.text.length + 4
             is GlassTextBlock.Numbered -> (block.leadIn?.length ?: 0) + block.body.length + 5
@@ -1321,26 +1345,36 @@ private fun FormattedGlassResponseText(
     ) {
         blocks.forEach { block ->
             when (block) {
+                is GlassTextBlock.Heading -> {
+                    val headingStyled = remember(block.text) {
+                        FullPageAssistantFormatter.buildRichAnnotatedString(
+                            input = block.text,
+                            baseColor = Color.White,
+                            boldColor = Color.White,
+                            codeColor = PrismCyan,
+                            codeBackground = Color.White.copy(alpha = 0.14f),
+                            baseWeight = FontWeight.Bold,
+                            shadow = textShadow
+                        )
+                    }
+                    Text(
+                        text = headingStyled,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = if (block.level <= 2) 17.5.sp else 16.sp,
+                        lineHeight = 22.sp
+                    )
+                }
                 is GlassTextBlock.Paragraph -> {
                     val styledParagraph = remember(block.text, isPlaceholder) {
-                        val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
-                        buildAnnotatedString {
-                            segments.forEach { seg ->
-                                withStyle(
-                                    SpanStyle(
-                                        fontWeight = when {
-                                            seg.isBold -> FontWeight.Bold
-                                            isPlaceholder -> FontWeight.Medium
-                                            else -> FontWeight.Normal
-                                        },
-                                        color = if (seg.isBold) Color.White else primaryColor,
-                                        shadow = textShadow
-                                    )
-                                ) {
-                                    append(seg.text)
-                                }
-                            }
-                        }
+                        FullPageAssistantFormatter.buildRichAnnotatedString(
+                            input = block.text,
+                            baseColor = primaryColor,
+                            boldColor = Color.White,
+                            codeColor = PrismCyan,
+                            codeBackground = Color.White.copy(alpha = 0.14f),
+                            baseWeight = if (isPlaceholder) FontWeight.Medium else FontWeight.Normal,
+                            shadow = textShadow
+                        )
                     }
                     Text(
                         text = styledParagraph,
@@ -1365,20 +1399,15 @@ private fun FormattedGlassResponseText(
                             color = secondaryColor
                         )
                         val styledBullet = remember(block.text) {
-                            val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
-                            buildAnnotatedString {
-                                segments.forEach { seg ->
-                                    withStyle(
-                                        SpanStyle(
-                                            fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (seg.isBold) Color.White else primaryColor,
-                                            shadow = textShadow
-                                        )
-                                    ) {
-                                        append(seg.text)
-                                    }
-                                }
-                            }
+                            FullPageAssistantFormatter.buildRichAnnotatedString(
+                                input = block.text,
+                                baseColor = primaryColor,
+                                boldColor = Color.White,
+                                codeColor = PrismCyan,
+                                codeBackground = Color.White.copy(alpha = 0.14f),
+                                baseWeight = FontWeight.Medium,
+                                shadow = textShadow
+                            )
                         }
                         Text(
                             text = styledBullet,

@@ -64,6 +64,7 @@ object LiquidGlassShader {
         uniform float4 spec2;
         uniform float4 spec3;
         uniform float causticPosition;
+        uniform float uCausticStrength;
         uniform float topMaskOpacity;
         uniform float lowerScrimDarkness;
         uniform float uDensity;
@@ -744,8 +745,9 @@ object LiquidGlassShader {
             // Vertical spectral order: cool cyan/blue on top -> crisp glowing white core -> warm amber/orange underneath
             // Strictly gated by orbWeightSq (orbFactor^2) so Ask/Card/Half text stays 100% razor-crisp.
             float causticShiftDp = clamp(causticPosition, -0.25, 0.25) * 36.0;
+            float causticGain = clamp(uCausticStrength, 0.0, 2.0);
             float voiceWaveRipple = sin(pOrb.x * 0.14 - time * (2.4 + activeEnergy * 2.2)) * (1.4 * activeEnergy);
-            float arcY = 47.0 + causticShiftDp + (pOrb.x * pOrb.x) * 0.0055 + voiceWaveRipple;
+            float arcY = (uPillHeight + 11.0) + causticShiftDp + (pOrb.x * pOrb.x) * 0.0055 + voiceWaveRipple;
             float dyCaustic = pOrb.y - arcY;
             float hx = pOrb.x / 25.0;
             float horizFade = exp(-(hx * hx) * 0.5);
@@ -760,7 +762,7 @@ object LiquidGlassShader {
                 float3(0.20, 0.58, 1.00) * blueBand  * 0.85 +
                 float3(1.00, 0.99, 0.96) * whiteCore * 1.15 +
                 float3(1.00, 0.42, 0.14) * amberBand * 0.95
-            ) * horizFade * orbWeightSq * safeWaveVis * voiceSwell;
+            ) * horizFade * orbWeightSq * safeWaveVis * voiceSwell * causticGain;
 
             // Faint compressed reflection lip right inside the circular lower glass bevel
             float pocketLip = exp(-abs(dOrbDp + 5.5) / 3.2) * smoothstep(68.0, 96.0, pOrb.y) * orbWeightSq;
@@ -1444,6 +1446,7 @@ object LiquidGlassShader {
         uniform float4 spec2;
         uniform float4 spec3;
         uniform float causticPosition;
+        uniform float uCausticStrength;
         uniform float topMaskOpacity;
         uniform float lowerScrimDarkness;
         uniform float uDensity;
@@ -1715,8 +1718,9 @@ object LiquidGlassShader {
             float highSpec = (spec2.z + spec2.w + spec3.x + spec3.y) * 0.25;
 
             float causticShiftDp = clamp(causticPosition, -0.25, 0.25) * 36.0;
+            float causticGain = clamp(uCausticStrength, 0.0, 2.0);
             float voiceWaveRipple = sin(pOrb.x * 0.14 - time * (2.4 + activeEnergy * 2.2)) * (1.4 * activeEnergy);
-            float arcY = 47.0 + causticShiftDp + (pOrb.x * pOrb.x) * 0.0055 + voiceWaveRipple;
+            float arcY = (uPillHeight + 11.0) + causticShiftDp + (pOrb.x * pOrb.x) * 0.0055 + voiceWaveRipple;
             float dyCaustic = pOrb.y - arcY;
             float hx = pOrb.x / 25.0;
             float horizFade = exp(-(hx * hx) * 0.5);
@@ -1731,7 +1735,7 @@ object LiquidGlassShader {
                 float3(0.20, 0.58, 1.00) * blueBand  * 0.85 +
                 float3(1.00, 0.99, 0.96) * whiteCore * 1.15 +
                 float3(1.00, 0.42, 0.14) * amberBand * 0.95
-            ) * horizFade * orbWeightSq * safeWaveVis * voiceSwell;
+            ) * horizFade * orbWeightSq * safeWaveVis * voiceSwell * causticGain;
 
             // Faint compressed reflection lip right inside the semicircular lower glass edge
             float pocketLip = exp(-abs(dOrbDp + 5.5) / 3.2) * smoothstep(68.0, 96.0, pOrb.y) * orbWeightSq;
@@ -1917,6 +1921,7 @@ object LiquidGlassShader {
                     shader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
                     shader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
                     shader.setFloatUniform("causticPosition", 0.0f)
+                    shader.setFloatUniform("uCausticStrength", 1.0f)
                     shader.setFloatUniform("topMaskOpacity", 0.98f)
                     shader.setFloatUniform("lowerScrimDarkness", 0.36f)
                     shader.setFloatUniform("uDensity", 3.0f)
@@ -1992,6 +1997,7 @@ object LiquidGlassShader {
             spectrumBands: FloatArray = ZERO_SPECTRUM,
             stateMode: Float = 0f,
             causticPosition: Float = 0.0f,
+            causticStrength: Float = 1.0f,
             topMaskOpacity: Float = 0.98f,
             lowerScrimDarkness: Float = 0.36f,
             density: Float = 3.0f,
@@ -2064,6 +2070,7 @@ object LiquidGlassShader {
                 shader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
                 shader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
                 shader.setFloatUniform("causticPosition", causticPosition.coerceIn(-0.25f, 0.25f))
+                shader.setFloatUniform("uCausticStrength", causticStrength.coerceIn(0.0f, 2.0f))
                 shader.setFloatUniform("topMaskOpacity", topMaskOpacity.coerceIn(0.75f, 1.00f))
                 shader.setFloatUniform("lowerScrimDarkness", lowerScrimDarkness.coerceIn(0.12f, 0.78f))
                 shader.setFloatUniform("uDensity", density.coerceAtLeast(1.0f))

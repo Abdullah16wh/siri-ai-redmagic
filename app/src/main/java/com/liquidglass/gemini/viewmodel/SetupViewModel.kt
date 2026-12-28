@@ -422,9 +422,12 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             scale = 1.0f,
             orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
             orbCrownHeightDp = OverlayDiagnostics.DEFAULT_ORB_CROWN_HEIGHT_DP,
+            pillWidthDp = 88f,
+            pillHeightDp = 36f,
             orbTopOffsetDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             causticPosition = 0.0f,
+            causticStrength = 1.0f,
             topMaskOpacity = 0.98f,
             lowerScrimDarkness = 0.36f
         )
@@ -832,8 +835,17 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updatePillWidthDp(value: Float) =
+        updateGeometry { it.copy(pillWidthDp = value.coerceIn(64f, 112f)) }
+
+    fun updatePillHeightDp(value: Float) =
+        updateGeometry { it.copy(pillHeightDp = value.coerceIn(24f, 48f)) }
+
     fun updateCausticPosition(value: Float) =
         updateGeometry { it.copy(causticPosition = value.coerceIn(-0.25f, 0.25f)) }
+
+    fun updateCausticStrength(value: Float) =
+        updateGeometry { it.copy(causticStrength = value.coerceIn(0.0f, 2.0f)) }
 
     fun updateTopMaskOpacity(value: Float) =
         updateGeometry { it.copy(topMaskOpacity = value.coerceIn(0.75f, 1.00f)) }
@@ -904,6 +916,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             offsetY = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
             orbCrownHeightDp = OverlayDiagnostics.DEFAULT_ORB_CROWN_HEIGHT_DP,
+            pillWidthDp = 88f,
+            pillHeightDp = 36f,
             orbTopOffsetDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             refractionIndex = 1.46f,
@@ -919,6 +933,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             waveSpeed = 1.65f,
             waveAmplitude = 0.032f,
             causticPosition = 0.0f,
+            causticStrength = 1.0f,
             topMaskOpacity = 0.98f,
             lowerScrimDarkness = 0.36f
         )

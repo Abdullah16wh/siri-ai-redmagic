@@ -71,7 +71,8 @@ class LiquidGlassShaderFixesTest {
             "uniform float uPillHeight;",
             "uniform float uCircleRadius;",
             "uniform float uCircleCenterY;",
-            "uniform float uSmoothBlendK;"
+            "uniform float uSmoothBlendK;",
+            "uniform float uCausticStrength;"
         )
         for (uniform in requiredUniforms) {
             assertTrue("Full shader must declare $uniform", full.contains(uniform))
@@ -83,6 +84,16 @@ class LiquidGlassShaderFixesTest {
         assertTrue("Lightweight shader must define sdCircleFast", lite.contains("float sdCircleFast("))
         assertTrue("Full shader must evaluate composite pill-orb SDF", full.contains("evalPillOrbSdfDp"))
         assertTrue("Lightweight shader must evaluate composite pill-orb SDF", lite.contains("evalPillOrbSdfDpFast"))
+    }
+
+    @Test
+    fun `FullPageAssistantFormatter parses headings bold italic and inline code cleanly`() {
+        val segments = com.liquidglass.gemini.ui.FullPageAssistantFormatter.parseRichSegments(
+            "Use **LiquidGlass** with *AGSL* and `RuntimeShader`"
+        )
+        assertTrue(segments.any { it.text == "LiquidGlass" && it.isBold })
+        assertTrue(segments.any { it.text == "AGSL" && it.isItalic })
+        assertTrue(segments.any { it.text == "RuntimeShader" && it.isCode })
     }
 
     @Test

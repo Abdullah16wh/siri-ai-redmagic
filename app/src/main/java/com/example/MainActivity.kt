@@ -82,6 +82,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -515,11 +516,14 @@ private fun LiquidGlassConsole(
                                     onPinAskShortcut = { viewModel.pinAskLiquidGlassShortcut() },
                                     onOrbSizeChange = viewModel::updateOrbSizeDp,
                                     onOrbCrownHeightChange = viewModel::updateOrbCrownHeightDp,
+                                    onPillWidthChange = viewModel::updatePillWidthDp,
+                                    onPillHeightChange = viewModel::updatePillHeightDp,
                                     onOrbTopOffsetChange = viewModel::updateOrbTopOffsetDp,
                                     onOffsetXChange = viewModel::updateOffsetX,
                                     onRefractionIndexChange = viewModel::updateRefractionIndex,
                                     onDispersionIntensityChange = viewModel::updateDispersionIntensity,
                                     onCausticPositionChange = viewModel::updateCausticPosition,
+                                    onCausticStrengthChange = viewModel::updateCausticStrength,
                                     onFrostBlurIntensityChange = viewModel::updateFrostBlurIntensity,
                                     onTopMaskOpacityChange = viewModel::updateTopMaskOpacity,
                                     onLowerScrimDarknessChange = viewModel::updateLowerScrimDarkness,
@@ -1091,6 +1095,7 @@ private fun LiveRefractionPreviewCard(
                         (scene == DemoBackdropTheme.PRISM_HOMESCREEN && backdropTheme == DemoBackdropTheme.HOME_WEATHER)
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .then(
                                 if (active) {
@@ -1100,7 +1105,7 @@ private fun LiveRefractionPreviewCard(
                                 }
                             )
                             .clickable { onSelectBackdrop(scene) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("preview_backdrop_${scene.name.lowercase()}"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1357,11 +1362,14 @@ private fun GeminiEngineCard(
     onPinAskShortcut: () -> Unit,
     onOrbSizeChange: (Float) -> Unit,
     onOrbCrownHeightChange: (Float) -> Unit,
+    onPillWidthChange: (Float) -> Unit,
+    onPillHeightChange: (Float) -> Unit,
     onOrbTopOffsetChange: (Float) -> Unit,
     onOffsetXChange: (Float) -> Unit,
     onRefractionIndexChange: (Float) -> Unit,
     onDispersionIntensityChange: (Float) -> Unit,
     onCausticPositionChange: (Float) -> Unit,
+    onCausticStrengthChange: (Float) -> Unit,
     onFrostBlurIntensityChange: (Float) -> Unit,
     onTopMaskOpacityChange: (Float) -> Unit,
     onLowerScrimDarknessChange: (Float) -> Unit,
@@ -1794,6 +1802,22 @@ private fun GeminiEngineCard(
                     testTag = "slider_orb_crown"
                 )
                 OpticalTuningSliderRow(
+                    label = "Top Black Pill Width (64–112 dp)",
+                    value = geometry.pillWidthDp,
+                    valueRange = 64f..112f,
+                    valueText = "${geometry.pillWidthDp.toInt()} dp",
+                    onValueChange = onPillWidthChange,
+                    testTag = "slider_pill_width"
+                )
+                OpticalTuningSliderRow(
+                    label = "Top Black Pill Height (24–48 dp)",
+                    value = geometry.pillHeightDp,
+                    valueRange = 24f..48f,
+                    valueText = "${geometry.pillHeightDp.toInt()} dp",
+                    onValueChange = onPillHeightChange,
+                    testTag = "slider_pill_height"
+                )
+                OpticalTuningSliderRow(
                     label = "Vertical Y Offset (Cutout Align)",
                     value = geometry.orbTopOffsetDp,
                     valueRange = -24f..48f,
@@ -1834,12 +1858,20 @@ private fun GeminiEngineCard(
                     testTag = "slider_dispersion"
                 )
                 OpticalTuningSliderRow(
-                    label = "Caustic Glow Position",
+                    label = "Horizon Glow Height",
                     value = geometry.causticPosition,
                     valueRange = -0.25f..0.25f,
                     valueText = String.format(Locale.US, "%+.2f", geometry.causticPosition),
                     onValueChange = onCausticPositionChange,
                     testTag = "slider_caustic_position"
+                )
+                OpticalTuningSliderRow(
+                    label = "Horizon Glow Strength",
+                    value = geometry.causticStrength,
+                    valueRange = 0.0f..2.0f,
+                    valueText = "${(geometry.causticStrength * 100).toInt()}%",
+                    onValueChange = onCausticStrengthChange,
+                    testTag = "slider_caustic_strength"
                 )
                 OpticalTuningSliderRow(
                     label = "Blur Radius",

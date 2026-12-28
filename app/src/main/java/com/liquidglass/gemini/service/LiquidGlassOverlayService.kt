@@ -420,10 +420,13 @@ class LiquidGlassOverlayService : AccessibilityService() {
             scale = 1.0f,
             orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
             orbCrownHeightDp = OverlayDiagnostics.DEFAULT_ORB_CROWN_HEIGHT_DP,
+            pillWidthDp = 88f,
+            pillHeightDp = 36f,
             orbTopOffsetDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
-            causticPosition = 0.06f,
-            topMaskOpacity = 0.96f,
+            causticPosition = 0.0f,
+            causticStrength = 1.0f,
+            topMaskOpacity = 0.98f,
             lowerScrimDarkness = 0.36f
         )
         if (::preferences.isInitialized) {

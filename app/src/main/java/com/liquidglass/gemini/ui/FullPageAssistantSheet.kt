@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -111,10 +112,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -127,8 +130,10 @@ import kotlinx.coroutines.launch
 import com.example.R
 import com.example.ui.theme.ChromeSilver
 import com.example.ui.theme.EmeraldLive
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.PrismCyan
+import com.example.ui.theme.SpaceGroteskFontFamily
 import com.liquidglass.gemini.model.AiEngineMode
 import com.liquidglass.gemini.model.ConversationMessage
 import com.liquidglass.gemini.model.DemoWidgets
@@ -170,7 +175,14 @@ object FullPageAssistantFormatter {
         COLLAPSE
     }
 
-    data class TextSegment(val text: String, val isBold: Boolean)
+    data class TextSegment(
+        val text: String,
+        val isBold: Boolean = false,
+        val isItalic: Boolean = false,
+        val isCode: Boolean = false
+    )
+
+    private val INLINE_MARKDOWN_REGEX = Regex("""(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)""")
 
     fun parseBoldSegments(input: String): List<TextSegment> {
         if (input.isEmpty()) return emptyList()
@@ -197,6 +209,94 @@ object FullPageAssistantFormatter {
             index = close + 2
         }
         return segments
+    }
+
+    fun parseRichSegments(input: String): List<TextSegment> {
+        if (input.isEmpty()) return emptyList()
+        val segments = mutableListOf<TextSegment>()
+        var cursor = 0
+        for (match in INLINE_MARKDOWN_REGEX.findAll(input)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            if (start > cursor) {
+                segments.add(TextSegment(input.substring(cursor, start)))
+            }
+            val token = match.value
+            when {
+                token.startsWith("**") && token.endsWith("**") && token.length > 4 -> {
+                    segments.add(TextSegment(token.substring(2, token.length - 2), isBold = true))
+                }
+                token.startsWith("`") && token.endsWith("`") && token.length > 2 -> {
+                    segments.add(TextSegment(token.substring(1, token.length - 1), isCode = true))
+                }
+                token.startsWith("*") && token.endsWith("*") && token.length > 2 -> {
+                    segments.add(TextSegment(token.substring(1, token.length - 1), isItalic = true))
+                }
+                else -> segments.add(TextSegment(token))
+            }
+            cursor = end
+        }
+        if (cursor < input.length) {
+            segments.add(TextSegment(input.substring(cursor)))
+        }
+        return segments
+    }
+
+    fun buildRichAnnotatedString(
+        input: String,
+        baseColor: Color,
+        boldColor: Color,
+        codeColor: Color,
+        codeBackground: Color,
+        baseWeight: FontWeight = FontWeight.Normal,
+        shadow: Shadow? = null
+    ): AnnotatedString {
+        val segments = parseRichSegments(input)
+        return buildAnnotatedString {
+            segments.forEach { seg ->
+                when {
+                    seg.isCode -> withStyle(
+                        SpanStyle(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = codeColor,
+                            background = codeBackground
+                        )
+                    ) {
+                        append(" ${seg.text} ")
+                    }
+                    seg.isBold -> withStyle(
+                        SpanStyle(
+                            fontWeight = FontWeight.Bold,
+                            color = boldColor,
+                            shadow = shadow
+                        )
+                    ) {
+                        append(seg.text)
+                    }
+                    seg.isItalic -> withStyle(
+                        SpanStyle(
+                            fontStyle = FontStyle.Italic,
+                            fontWeight = baseWeight,
+                            color = baseColor,
+                            shadow = shadow
+                        )
+                    ) {
+                        append(seg.text)
+                    }
+                    else -> withStyle(
+                        SpanStyle(
+                            fontWeight = baseWeight,
+                            color = baseColor,
+                            shadow = shadow
+                        )
+                    ) {
+                        append(seg.text)
+                    }
+                }
+            }
+        }
     }
 
     fun shouldExpandOnPullDown(accumulatedDyPx: Float): Boolean =
@@ -898,18 +998,23 @@ fun FullPageAssistantSheet(
                             },
                             testTag = "full_page_action_capture"
                         )
-                        if (onPickPhoto != null) {
-                            FullPageQuickActionPill(
-                                icon = Icons.Rounded.PhotoLibrary,
-                                label = "Pick Photo",
-                                isLightReader = isLightReader,
-                                onClick = {
-                                    showQuickActions = false
+                        FullPageQuickActionPill(
+                            icon = Icons.Rounded.PhotoLibrary,
+                            label = "Pick Photo",
+                            isLightReader = isLightReader,
+                            onClick = {
+                                showQuickActions = false
+                                if (onPickPhoto != null) {
                                     onPickPhoto()
-                                },
-                                testTag = "full_page_action_pick_photo"
-                            )
-                        }
+                                } else {
+                                    val pickerIntent = Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    runCatching { context.startActivity(pickerIntent) }
+                                }
+                            },
+                            testTag = "full_page_action_pick_photo"
+                        )
                         FullPageQuickActionPill(
                             icon = Icons.Rounded.ContentPaste,
                             label = "Paste",
@@ -923,6 +1028,35 @@ fun FullPageAssistantSheet(
                                 }
                             },
                             testTag = "full_page_action_paste"
+                        )
+                        FullPageQuickActionPill(
+                            icon = Icons.Rounded.Share,
+                            label = "Share Context",
+                            isLightReader = isLightReader,
+                            onClick = {
+                                showQuickActions = false
+                                val shareBody = buildString {
+                                    if (state.screenContextApp.isNotBlank()) {
+                                        append("App: ").append(state.screenContextApp).append("\n")
+                                    }
+                                    if (effectiveResponse.isNotBlank()) {
+                                        append(effectiveResponse.replace("**", "").replace("`", ""))
+                                    } else if (state.screenContextSummary.isNotBlank()) {
+                                        append(state.screenContextSummary)
+                                    } else {
+                                        append("LiquidGlassGemini")
+                                    }
+                                }.trim()
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareBody)
+                                }
+                                val chooser = Intent.createChooser(sendIntent, "Share Context").apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                runCatching { context.startActivity(chooser) }
+                            },
+                            testTag = "full_page_action_share_context"
                         )
                         FullPageQuickActionPill(
                             icon = Icons.Rounded.GraphicEq,
@@ -1536,7 +1670,10 @@ private fun AssistantBoldFormattedText(
     modifier: Modifier = Modifier
 ) {
     val blocks = remember(text) { parseGlassResponseBlocks(text) }
-    val boldColor = if (primaryInk.red < 0.3f) Color(0xFF0A0C10) else Color.White
+    val isDarkInk = primaryInk.red < 0.3f
+    val boldColor = if (isDarkInk) Color(0xFF0A0C10) else Color.White
+    val codeColor = if (isDarkInk) Color(0xFF0F4C81) else PrismCyan
+    val codeBg = if (isDarkInk) Color(0xFFE8EEF7) else Color.White.copy(alpha = 0.12f)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -1544,21 +1681,39 @@ private fun AssistantBoldFormattedText(
     ) {
         blocks.forEach { block ->
             when (block) {
+                is GlassTextBlock.Heading -> {
+                    val annotated = remember(block.text, boldColor, codeColor, codeBg) {
+                        FullPageAssistantFormatter.buildRichAnnotatedString(
+                            input = block.text,
+                            baseColor = boldColor,
+                            boldColor = boldColor,
+                            codeColor = codeColor,
+                            codeBackground = codeBg,
+                            baseWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = annotated,
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontSize = when (block.level) {
+                            1 -> 21.sp
+                            2 -> 19.sp
+                            else -> 17.sp
+                        },
+                        lineHeight = 26.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 is GlassTextBlock.Paragraph -> {
-                    val annotated = remember(block.text, primaryInk, boldColor) {
-                        val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
-                        buildAnnotatedString {
-                            segments.forEach { seg ->
-                                withStyle(
-                                    SpanStyle(
-                                        fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (seg.isBold) boldColor else primaryInk
-                                    )
-                                ) {
-                                    append(seg.text)
-                                }
-                            }
-                        }
+                    val annotated = remember(block.text, primaryInk, boldColor, codeColor, codeBg) {
+                        FullPageAssistantFormatter.buildRichAnnotatedString(
+                            input = block.text,
+                            baseColor = primaryInk,
+                            boldColor = boldColor,
+                            codeColor = codeColor,
+                            codeBackground = codeBg,
+                            baseWeight = FontWeight.Normal
+                        )
                     }
                     Text(
                         text = annotated,
@@ -1582,20 +1737,15 @@ private fun AssistantBoldFormattedText(
                             fontWeight = FontWeight.Bold,
                             color = secondaryInk
                         )
-                        val annotated = remember(block.text, primaryInk, boldColor) {
-                            val segments = FullPageAssistantFormatter.parseBoldSegments(block.text)
-                            buildAnnotatedString {
-                                segments.forEach { seg ->
-                                    withStyle(
-                                        SpanStyle(
-                                            fontWeight = if (seg.isBold) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (seg.isBold) boldColor else primaryInk
-                                        )
-                                    ) {
-                                        append(seg.text)
-                                    }
-                                }
-                            }
+                        val annotated = remember(block.text, primaryInk, boldColor, codeColor, codeBg) {
+                            FullPageAssistantFormatter.buildRichAnnotatedString(
+                                input = block.text,
+                                baseColor = primaryInk,
+                                boldColor = boldColor,
+                                codeColor = codeColor,
+                                codeBackground = codeBg,
+                                baseWeight = FontWeight.Medium
+                            )
                         }
                         Text(
                             text = annotated,
@@ -1607,7 +1757,7 @@ private fun AssistantBoldFormattedText(
                     }
                 }
                 is GlassTextBlock.Numbered -> {
-                    val placeName = block.leadIn?.trimEnd(':')?.trim()
+                    val placeName = block.leadIn?.replace("**", "")?.trimEnd(':')?.trim()
                     val rowMod = if (!placeName.isNullOrBlank()) {
                         Modifier
                             .fillMaxWidth()
@@ -1637,17 +1787,31 @@ private fun AssistantBoldFormattedText(
                             fontWeight = FontWeight.SemiBold,
                             color = secondaryInk
                         )
-                        val annotated = remember(block, primaryInk, secondaryInk, boldColor) {
+                        val annotated = remember(block, primaryInk, boldColor, codeColor, codeBg) {
                             buildAnnotatedString {
                                 if (!block.leadIn.isNullOrBlank()) {
-                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
-                                        append(block.leadIn)
-                                        if (block.body.isNotEmpty()) append(" ")
-                                    }
+                                    append(
+                                        FullPageAssistantFormatter.buildRichAnnotatedString(
+                                            input = block.leadIn,
+                                            baseColor = boldColor,
+                                            boldColor = boldColor,
+                                            codeColor = codeColor,
+                                            codeBackground = codeBg,
+                                            baseWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    if (block.body.isNotEmpty()) append(" ")
                                 }
-                                withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = primaryInk)) {
-                                    append(block.body)
-                                }
+                                append(
+                                    FullPageAssistantFormatter.buildRichAnnotatedString(
+                                        input = block.body,
+                                        baseColor = primaryInk,
+                                        boldColor = boldColor,
+                                        codeColor = codeColor,
+                                        codeBackground = codeBg,
+                                        baseWeight = FontWeight.Normal
+                                    )
+                                )
                             }
                         }
                         Text(
