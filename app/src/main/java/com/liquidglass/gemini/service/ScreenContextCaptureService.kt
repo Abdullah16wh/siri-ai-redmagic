@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -29,6 +31,7 @@ import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
 import com.liquidglass.gemini.model.OverlayRuntimeBus
+import com.liquidglass.gemini.shader.BackdropBlurProcessor
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
 import com.liquidglass.gemini.system.CapturedVisualFrame
 import com.liquidglass.gemini.system.RenderPerfProfile
@@ -69,6 +72,26 @@ class ScreenContextCaptureService : Service() {
     private var currentCaptureHeight: Int = 1280
     @Volatile
     private var currentDensityDpi: Int = 320
+    @Volatile
+    private var isScreenInteractive: Boolean = true
+    private var screenStateReceiverRegistered: Boolean = false
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive = false
+                    forceNextCapture.set(false)
+                    captureHandler?.removeCallbacksAndMessages(null)
+                    Log.d(TAG, "Display turned off; pausing MediaProjection frame sampling")
+                }
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT -> {
+                    isScreenInteractive = true
+                }
+            }
+        }
+    }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -149,9 +172,45 @@ class ScreenContextCaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        val powerManager = getSystemService(PowerManager::class.java)
+        isScreenInteractive = powerManager?.isInteractive != false
+        registerScreenStateReceiver()
+    }
+
     override fun onDestroy() {
+        unregisterScreenStateReceiver()
         releaseResources()
         super.onDestroy()
+    }
+
+    private fun registerScreenStateReceiver() {
+        if (screenStateReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenStateReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenStateReceiver, filter)
+            }
+            screenStateReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to register screen state receiver", e)
+        }
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        if (!screenStateReceiverRegistered) return
+        screenStateReceiverRegistered = false
+        try {
+            unregisterReceiver(screenStateReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     private fun startProjectionSession(resultCode: Int, resultData: Intent) {
@@ -272,7 +331,7 @@ class ScreenContextCaptureService : Service() {
 
         // Pause backdrop sampling completely when the display is off (critical for S21 FE / Mali-G78 battery)
         val powerManager = getSystemService(PowerManager::class.java)
-        if (powerManager != null && !powerManager.isInteractive) {
+        if (!isScreenInteractive || (powerManager != null && !powerManager.isInteractive)) {
             image.close()
             return
         }
@@ -283,8 +342,9 @@ class ScreenContextCaptureService : Service() {
             return
         }
 
-        // Throttle continuous scans so we don't spin CPU/GPU at 60-120Hz
-        if (!forced && (now - lastPublishMs) < CONTINUOUS_MIN_INTERVAL_MS) {
+        // Enforce a hard <=15 Hz ceiling (66ms) even on forced captures and gentle throttling on continuous scans
+        val minInterval = if (forced) MIN_FORCED_INTERVAL_MS else CONTINUOUS_MIN_INTERVAL_MS
+        if ((now - lastPublishMs) < minInterval) {
             image.close()
             return
         }
@@ -381,11 +441,14 @@ class ScreenContextCaptureService : Service() {
     }
 
     private fun createPreviewCopy(source: Bitmap): Bitmap {
-        val maxSide = 360
-        val scale = minOf(1f, maxSide.toFloat() / max(source.width, source.height).coerceAtLeast(1))
-        val targetW = (source.width * scale).roundToInt().coerceAtLeast(1)
-        val targetH = (source.height * scale).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        // source is already downscaled to ~0.25x-0.35x display size by scaleToCaptureBounds;
+        // apply fast 2-pass frosted blur and return an immutable ARGB_8888 bitmap for BitmapShader.
+        return BackdropBlurProcessor.prepareGlassBackdrop(
+            source = source,
+            targetScale = 1.0f,
+            blurRadiusPx = BackdropBlurProcessor.DEFAULT_BLUR_RADIUS_PX,
+            maxDim = 540
+        )
     }
 
     private fun resolveDisplayBounds(): Triple<Int, Int, Int> {
@@ -520,6 +583,7 @@ class ScreenContextCaptureService : Service() {
         private const val NOTIFICATION_ID = 4401
         private const val VIRTUAL_DISPLAY_NAME = "LiquidGlassScreenSemantics"
         private const val MAX_CAPTURE_DIMENSION = 768
+        private const val MIN_FORCED_INTERVAL_MS = 66L
         private const val CONTINUOUS_MIN_INTERVAL_MS = 1400L
 
         const val ACTION_START = "com.liquidglass.gemini.action.START_SCREEN_CAPTURE"

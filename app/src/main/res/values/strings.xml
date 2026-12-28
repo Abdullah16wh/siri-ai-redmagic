@@ -186,4 +186,10 @@
     <string name="graphics_quality_high_desc">Full optical refraction, specular reflections &amp; fluid waves</string>
     <string name="graphics_quality_balanced_desc">Optimized Mali-G78 / One UI refraction &amp; smooth orb motion</string>
     <string name="graphics_quality_perf_desc">Lightweight zero-loop glass shader with minimal GPU load</string>
+    <string name="ask_liquidglass_shortcut_label">Ask LiquidGlass</string>
+    <string name="gemini_coexistence_title">Google Gemini Coexistence</string>
+    <string name="gemini_coexistence_auto_hide_short">Auto-Hide</string>
+    <string name="gemini_coexistence_replace_short">Replace Sheet</string>
+    <string name="gemini_coexistence_standalone_note">Tapping Google\'s standalone Gemini app icon always opens Google\'s app on non-root Android. Pin "Ask LiquidGlass" to your Home Screen or set it as your default Assist app for instant Liquid Glass access.</string>
+    <string name="button_pin_ask_shortcut">Pin Ask Shortcut</string>
 </resources>

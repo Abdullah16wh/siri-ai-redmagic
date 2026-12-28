@@ -22,6 +22,7 @@ import com.liquidglass.gemini.model.ConversationThread
 import com.liquidglass.gemini.model.ConversationThreadHelper
 import com.liquidglass.gemini.model.DemoBackdropTheme
 import com.liquidglass.gemini.model.DemoWidgets
+import com.liquidglass.gemini.model.GeminiCoexistenceMode
 import com.liquidglass.gemini.model.GeminiWidgetAction
 import com.liquidglass.gemini.model.GeminiWidgetType
 import com.liquidglass.gemini.model.HapticPatternStyle
@@ -121,7 +122,8 @@ data class SetupUiState(
     val liveAudioMetrics: AudioStreamMetrics = AudioStreamMetrics(),
     val onlyShowOnGeminiActivation: Boolean = true,
     val isGeminiIntelligenceActive: Boolean = false,
-    val graphicsQualityTier: GraphicsQualityTier = GraphicsQualityTier.AUTO
+    val graphicsQualityTier: GraphicsQualityTier = GraphicsQualityTier.AUTO,
+    val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE
 )
 
 class SetupViewModel(application: Application) : AndroidViewModel(application) {
@@ -276,12 +278,14 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         val photoCrossRefEnabled = preferences.isPhotoCrossRefEnabled()
         val onlyOnGeminiActivation = preferences.isOnlyShowOnGeminiActivation()
         val graphicsQualityTier = preferences.getGraphicsQualityTier()
+        val coexistenceMode = preferences.getGeminiCoexistenceMode()
         RenderPerfProfile.setUserGraphicsQuality(graphicsQualityTier)
         val initialStats = photoIndexer.stats.value
         OverlayRuntimeBus.updateGeometry(geometry)
         OverlayRuntimeBus.updateEngineMode(engineMode)
         OverlayRuntimeBus.updateVoiceConfig(voiceConfig)
         OverlayRuntimeBus.setOnlyShowOnGeminiActivation(onlyOnGeminiActivation)
+        OverlayRuntimeBus.setGeminiCoexistenceMode(coexistenceMode)
         OverlayRuntimeBus.setAutoScreenContextEnabled(autoContextEnabled)
         OverlayRuntimeBus.setPhotoCrossRefEnabled(photoCrossRefEnabled)
         OverlayRuntimeBus.updatePhotoIndexStats(initialStats.indexedCount)
@@ -297,6 +301,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             onlyShowOnGeminiActivation = onlyOnGeminiActivation,
             isGeminiIntelligenceActive = OverlayRuntimeBus.state.value.isGeminiIntelligenceActive,
             graphicsQualityTier = graphicsQualityTier,
+            geminiCoexistenceMode = coexistenceMode,
             photoEmbeddingStats = initialStats,
             permissions = readPermissionSnapshot(),
             isAccessibilityEnabled = checkAccessibilityServiceEnabled(),
@@ -343,6 +348,21 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(graphicsQualityTier = tier)
         }
+    }
+
+    fun setGeminiCoexistenceMode(mode: GeminiCoexistenceMode) {
+        preferences.saveGeminiCoexistenceMode(mode)
+        OverlayRuntimeBus.setGeminiCoexistenceMode(mode)
+        _uiState.update { state ->
+            state.copy(
+                geminiCoexistenceMode = mode,
+                demoOverlayState = state.demoOverlayState.copy(geminiCoexistenceMode = mode)
+            )
+        }
+    }
+
+    fun pinAskLiquidGlassShortcut(): Boolean {
+        return com.liquidglass.gemini.ui.LaunchOverlayActivity.requestPinHomeShortcut(getApplication())
     }
 
     fun activateGeminiIntelligenceOverlay() {

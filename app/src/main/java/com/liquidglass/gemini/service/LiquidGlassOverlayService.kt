@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -13,6 +14,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,6 +49,7 @@ import com.liquidglass.gemini.live.GeminiLiveClient
 import com.liquidglass.gemini.live.GeminiRestClient
 import com.liquidglass.gemini.model.AiEngineMode
 import com.liquidglass.gemini.model.ConversationStore
+import com.liquidglass.gemini.model.GeminiCoexistenceMode
 import com.liquidglass.gemini.model.GeminiWidgetAction
 import com.liquidglass.gemini.model.GeminiWidgetType
 import com.liquidglass.gemini.model.HapticPatternStyle
@@ -54,9 +60,11 @@ import com.liquidglass.gemini.model.OverlayRuntimeBus
 import com.liquidglass.gemini.model.VoiceSessionState
 import com.liquidglass.gemini.photos.PhotoEmbeddingIndexStore
 import com.liquidglass.gemini.photos.PhotoEmbeddingIndexer
+import com.liquidglass.gemini.shader.BackdropBlurProcessor
 import com.liquidglass.gemini.shader.TouchRippleController
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
 import com.liquidglass.gemini.system.DisplayRefreshHelper
+import com.liquidglass.gemini.system.GeminiCoexistencePolicy
 import com.liquidglass.gemini.system.GeminiIntelligenceBridge
 import com.liquidglass.gemini.system.GeminiIntelligenceSnapshot
 import com.liquidglass.gemini.system.OrbHapticEngine
@@ -122,7 +130,11 @@ class LiquidGlassOverlayService : AccessibilityService() {
     @Volatile
     private var cleanPreGeminiBitmap: Bitmap? = null
     @Volatile
+    private var blurredPreGeminiBitmap: Bitmap? = null
+    @Volatile
     private var lastPreGeminiCaptureMs: Long = 0L
+    private var wasImeVisibleInAskBar: Boolean = false
+    private var backInvokedCallback: OnBackInvokedCallback? = null
     @Volatile
     private var isGeminiOverlaySheetActive: Boolean = false
     @Volatile
@@ -162,6 +174,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
         OverlayRuntimeBus.updateEngineMode(preferences.getEngineMode())
         OverlayRuntimeBus.updateVoiceConfig(preferences.getVoiceConfig())
         OverlayRuntimeBus.setOnlyShowOnGeminiActivation(preferences.isOnlyShowOnGeminiActivation())
+        OverlayRuntimeBus.setGeminiCoexistenceMode(preferences.getGeminiCoexistenceMode())
         OverlayRuntimeBus.setAutoScreenContextEnabled(preferences.isAutoScreenContextEnabled())
         OverlayRuntimeBus.setPhotoCrossRefEnabled(preferences.isPhotoCrossRefEnabled())
         OverlayRuntimeBus.updatePhotoIndexStats(
@@ -305,13 +318,48 @@ class LiquidGlassOverlayService : AccessibilityService() {
             val busState = OverlayRuntimeBus.state.value
             val eventType = event.eventType
             val pkg = event.packageName?.toString().orEmpty()
+            val cls = event.className?.toString().orEmpty()
 
             val isWindowEvent = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
             val isContentEvent = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             if (!isWindowEvent && !isContentEvent) return
 
-            // 1. Detect Google Gemini Intelligence activation/dismissal and skin its visuals only
+            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                Log.d(TAG, "WindowStateChanged pkg=$pkg cls=$cls")
+            }
+
+            // 0. Dual-UI Conflict Guard: Auto-hide smoothly whenever Google's standalone Gemini app
+            // (`com.google.android.apps.bard`) or Google's native Gemini sheet owns the foreground.
+            val isStandaloneBard = GeminiCoexistencePolicy.isStandaloneGoogleGeminiApp(pkg)
+            val isGoogleSheetEvent = GeminiCoexistencePolicy.isGoogleAssistantOrGeminiSheet(pkg, cls)
+            if (isWindowEvent) {
+                if (GeminiCoexistencePolicy.shouldSuppressOverlay(
+                        mode = busState.geminiCoexistenceMode,
+                        foregroundPackage = pkg,
+                        className = cls,
+                        isGeminiWindowActive = isStandaloneBard || isGoogleSheetEvent,
+                        isOverlaySheet = isGoogleSheetEvent && !isStandaloneBard
+                    )
+                ) {
+                    if (!busState.isSuppressedByForegroundGemini) {
+                        Log.d(TAG, "Auto-hiding overlay for foreground Gemini UI (pkg=$pkg, mode=${busState.geminiCoexistenceMode})")
+                        suppressOverlayForForegroundGemini()
+                    }
+                    return
+                } else if (busState.isSuppressedByForegroundGemini &&
+                    !GeminiCoexistencePolicy.isTransientSystemOrImePackage(pkg) &&
+                    pkg != packageName
+                ) {
+                    Log.d(TAG, "Restoring overlay after leaving foreground Gemini UI (pkg=$pkg)")
+                    OverlayRuntimeBus.setSuppressedByForegroundGemini(false)
+                    syncWindowLayoutForCurrentState()
+                }
+            } else if (busState.isSuppressedByForegroundGemini) {
+                return
+            }
+
+            // 1. Detect Google Gemini Intelligence activation/dismissal (when REPLACE_ASSISTANT_SHEET is active)
             val now = System.currentTimeMillis()
             val isGeminiCandidateEvent = GeminiIntelligenceBridge.isEventFromGeminiCandidate(event)
             val shouldInspectGemini = isWindowEvent ||
@@ -329,7 +377,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
             }
 
             // 2. Keep a fresh clean pre-Gemini screen snapshot so we can seamlessly erase Google's
-            // lower Gemini bar and colored side borders the instant Gemini Intelligence activates.
+            // lower Gemini bar and colored side borders when REPLACE_ASSISTANT_SHEET activates.
             if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
                 !busState.isGeminiIntelligenceActive &&
                 !busState.isHostAppForeground &&
@@ -346,6 +394,26 @@ class LiquidGlassOverlayService : AccessibilityService() {
         }.onFailure { e ->
             Log.w(TAG, "Recovered from accessibility event exception", e)
         }
+    }
+
+    private fun suppressOverlayForForegroundGemini() {
+        geminiLiveSyncJob?.cancel()
+        geminiLiveSyncJob = null
+        awaitingGeminiReplyAtMs = 0L
+        isGeminiOverlaySheetActive = false
+        isGeminiLiveSessionActive = false
+        detectedGeminiLowerTopPx = -1
+        stopSiriOverlayPulse()
+        OverlayRuntimeBus.update { current ->
+            current.copy(
+                mode = OverlayMode.COMPACT_DROPLET,
+                isInputFocused = false,
+                isGeminiIntelligenceActive = false,
+                isGeminiLiveSession = false,
+                isSuppressedByForegroundGemini = true
+            )
+        }
+        syncWindowLayoutForCurrentState()
     }
 
     private fun requestGeminiInspectionAsync(lastKnownPrompt: String) {
@@ -369,6 +437,17 @@ class LiquidGlassOverlayService : AccessibilityService() {
     private fun handleGeminiIntelligenceSnapshot(snapshot: GeminiIntelligenceSnapshot) {
         val current = OverlayRuntimeBus.state.value
         if (snapshot.isGeminiActive) {
+            if (GeminiCoexistencePolicy.shouldSuppressOverlay(
+                    mode = current.geminiCoexistenceMode,
+                    foregroundPackage = snapshot.sourcePackage,
+                    className = snapshot.windowClassName,
+                    isGeminiWindowActive = true,
+                    isOverlaySheet = snapshot.isOverlaySheet
+                )
+            ) {
+                suppressOverlayForForegroundGemini()
+                return
+            }
             geminiDismissRunnable?.let { mainHandler.removeCallbacks(it) }
             geminiDismissRunnable = null
             val maskStateChanged = isGeminiOverlaySheetActive != snapshot.isOverlaySheet ||
@@ -434,7 +513,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 else -> if (snapshot.isOverlaySheet) "Gemini" else "Gemini Live"
             }
 
-            val cleanRefractionBackdrop = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
+            val cleanRefractionBackdrop = blurredPreGeminiBitmap?.takeIf { !it.isRecycled }
+                ?: cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
             val nextBackdrop = current.backdropBitmap ?: cleanRefractionBackdrop
             val nextMuted = if (geminiLiveClient.isActive()) current.isMicMuted else snapshot.isLivePaused
             val nextPrompt = snapshot.latestUserPrompt.ifBlank { current.lastUserPrompt }
@@ -656,6 +736,51 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 }
                 false
             }
+            // Collapse ASK_BAR -> COMPACT_DROPLET smoothly when the user dismisses the IME keyboard
+            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+                val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+                val currentState = OverlayRuntimeBus.state.value
+                if (currentState.mode == OverlayMode.ASK_BAR) {
+                    if (imeVisible) {
+                        wasImeVisibleInAskBar = true
+                    } else if (wasImeVisibleInAskBar) {
+                        wasImeVisibleInAskBar = false
+                        if (currentState.searchQuery.isBlank()) {
+                            collapseToCompactDroplet()
+                        }
+                    }
+                } else {
+                    wasImeVisibleInAskBar = false
+                }
+                insets
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val callback = OnBackInvokedCallback {
+                    val currentState = OverlayRuntimeBus.state.value
+                    when (currentState.mode) {
+                        OverlayMode.FULL_PAGE, OverlayMode.HALF_SHEET -> handleCollapseFromFullPage(dismissCompletely = false)
+                        OverlayMode.ASK_BAR, OverlayMode.EXPANDED_CARD -> collapseToCompactDroplet()
+                        OverlayMode.COMPACT_DROPLET -> Unit
+                    }
+                }
+                backInvokedCallback = callback
+                addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        runCatching {
+                            v.findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(
+                                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                                callback
+                            )
+                        }
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) {
+                        runCatching {
+                            v.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(callback)
+                        }
+                    }
+                })
+            }
             setContent {
                 LiquidGlassGeminiTheme {
                     val uiState by OverlayRuntimeBus.state.collectAsState()
@@ -815,11 +940,14 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val isHostAppForeground: Boolean,
         val onlyShowOnGeminiActivation: Boolean,
         val isGeminiIntelligenceActive: Boolean,
-        val isOverlaySummoned: Boolean
+        val isOverlaySummoned: Boolean,
+        val isSuppressedByForegroundGemini: Boolean,
+        val geminiCoexistenceMode: GeminiCoexistenceMode
     )
 
     private fun shouldShowSystemOverlay(state: com.liquidglass.gemini.model.OverlayUiState): Boolean {
         if (state.isHostAppForeground) return false
+        if (state.isSuppressedByForegroundGemini) return false
         if (!state.onlyShowOnGeminiActivation) return true
         return state.isGeminiIntelligenceActive ||
             state.isOverlaySummoned ||
@@ -840,7 +968,9 @@ class LiquidGlassOverlayService : AccessibilityService() {
                         isHostAppForeground = it.isHostAppForeground,
                         onlyShowOnGeminiActivation = it.onlyShowOnGeminiActivation,
                         isGeminiIntelligenceActive = it.isGeminiIntelligenceActive,
-                        isOverlaySummoned = it.isOverlaySummoned
+                        isOverlaySummoned = it.isOverlaySummoned,
+                        isSuppressedByForegroundGemini = it.isSuppressedByForegroundGemini,
+                        geminiCoexistenceMode = it.geminiCoexistenceMode
                     )
                 }
                 .distinctUntilChanged()
@@ -935,9 +1065,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     ?.boundingRects
                     ?.firstOrNull { it.top <= dpToPx(64f) && it.height() > 0 }
                 if (topCutout != null) {
-                    // Hug Samsung Galaxy S21 FE punch-hole camera cutout cleanly with pitch-black upper dome
+                    // Anchor compact 80x70dp Orb snugly over Samsung S21 FE top punch-hole cutout
                     return (topCutout.top - dpToPx(2f)).coerceAtLeast(0)
                 }
+                return dpToPx(8f)
             }
             val insets = windowInsets.getInsetsIgnoringVisibility(
                 android.view.WindowInsets.Type.statusBars() or
@@ -1000,6 +1131,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
         geminiMaskView?.let { mask ->
             val shouldMaskGemini = state.isGeminiIntelligenceActive &&
+                !state.isSuppressedByForegroundGemini &&
+                state.geminiCoexistenceMode == GeminiCoexistenceMode.REPLACE_ASSISTANT_SHEET &&
                 !state.isHostAppForeground &&
                 state.mode != OverlayMode.FULL_PAGE
             if (shouldMaskGemini) {
@@ -1789,13 +1922,16 @@ class LiquidGlassOverlayService : AccessibilityService() {
                                 if (softBitmap != null) {
                                     val palette = AmbientWallpaperTracker.extractFromBitmap(softBitmap)
                                     val jpeg = compressForGemini(softBitmap)
+                                    // Downscale to ~0.25x & pre-blur into a fresh immutable ARGB_8888 backdrop
+                                    // so sharp app icons never bleed through glass text and Mali-G78 bandwidth stays low.
+                                    val blurredBackdrop = BackdropBlurProcessor.prepareGlassBackdrop(softBitmap)
                                     isCapturingScreenshot.set(false)
                                     mainHandler.post {
-                                        val cleanRef = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
+                                        val cleanRef = blurredPreGeminiBitmap?.takeIf { !it.isRecycled }
                                         val displayBackdrop = if (OverlayRuntimeBus.state.value.isGeminiIntelligenceActive && cleanRef != null) {
                                             cleanRef
                                         } else {
-                                            softBitmap
+                                            blurredBackdrop
                                         }
                                         OverlayRuntimeBus.update {
                                             it.copy(
@@ -1861,18 +1997,15 @@ class LiquidGlassOverlayService : AccessibilityService() {
         return out.toByteArray()
     }
 
-    private fun replaceCleanPreGeminiBitmap(next: Bitmap?) {
-        val prev = cleanPreGeminiBitmap
+    /**
+     * Atomically swaps pre-Gemini backdrop references without calling [Bitmap.recycle],
+     * eliminating use-after-recycle glitches when Skia's render thread still holds a
+     * [android.graphics.BitmapShader] reference to the prior frame.
+     */
+    private fun replaceCleanPreGeminiBitmap(next: Bitmap?, blurredNext: Bitmap? = null) {
         cleanPreGeminiBitmap = next
-        if (prev != null && prev !== next && !prev.isRecycled) {
-            val sharedWithOverlay = OverlayRuntimeBus.state.value.backdropBitmap === prev
-            val sharedWithProjection = ScreenCaptureRuntimeBus.state.value.latestPreviewBitmap === prev
-            if (!sharedWithOverlay && !sharedWithProjection) {
-                try {
-                    prev.recycle()
-                } catch (_: Exception) {
-                }
-            }
+        blurredPreGeminiBitmap = blurredNext ?: next?.takeIf { !it.isRecycled }?.let {
+            if (it.width <= 540 && it.height <= 540) it else null
         }
     }
 
@@ -1883,7 +2016,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val projected = captureState.latestPreviewBitmap?.takeIf { !it.isRecycled }
         if (captureState.isCapturing && projected != null) {
             lastPreGeminiCaptureMs = now
-            replaceCleanPreGeminiBitmap(projected)
+            // projected is already 0.25x pre-blurred by ScreenContextCaptureService
+            replaceCleanPreGeminiBitmap(projected, projected)
             return
         }
         captureSilentPreGeminiFrame(timeoutMs = 700L, onDone = null)
@@ -1958,17 +2092,11 @@ class LiquidGlassOverlayService : AccessibilityService() {
                             mainHandler.removeCallbacks(watchdog)
                             serviceScope.launch(Dispatchers.Default) {
                                 val softBitmap = copyHardwareScreenshotSafely(hwBuffer, colorSpace)
+                                val blurredCopy = softBitmap?.let { BackdropBlurProcessor.prepareGlassBackdrop(it) }
                                 mainHandler.post {
                                     isCapturingPreGeminiSnapshot.set(false)
-                                    if (softBitmap != null) {
-                                        if (!OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
-                                            replaceCleanPreGeminiBitmap(softBitmap)
-                                        } else {
-                                            try {
-                                                softBitmap.recycle()
-                                            } catch (_: Exception) {
-                                            }
-                                        }
+                                    if (softBitmap != null && !OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+                                        replaceCleanPreGeminiBitmap(softBitmap, blurredCopy)
                                     }
                                     onDone?.invoke()
                                 }

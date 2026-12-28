@@ -68,10 +68,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
@@ -83,6 +87,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -128,17 +133,17 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 
-private const val MORPH_DAMPING_RATIO = 0.80f
-private const val MORPH_STIFFNESS = 320f
+private const val MORPH_DAMPING_RATIO = 0.82f
+private const val MORPH_STIFFNESS = 420f
 
 /**
  * 3-Stage Viscous Morphing Liquid Glass Gemini Overlay UI.
  *
  * Uses continuous spring-physics morph progress (`stageProgress`) paired with kinetic morph energy
  * (`morphEnergy`) and living Siri/Gemini aurora harmonics fed directly into [LiquidGlassShader]:
- *  1. **Compact Wide Droplet (`152dp × 114dp`, `57dp` radius)**
- *  2. **"Search or Ask" Pill (`378dp × 114dp`, `56dp` radius)**
- *  3. **Expanded Gemini Glass Card (`382dp × 258dp`, `38dp` radius)**
+ *  1. **Compact Punch-Hole Droplet (`80dp × 70dp`, `35dp` radius)**
+ *  2. **"Search or Ask" Pill (`378dp × 82dp`, `41dp` radius)**
+ *  3. **Expanded Gemini Glass Card (`382dp × 188–364dp`, `40–48dp` radius)**
  */
 @Composable
 fun LiquidGlassOverlayUI(
@@ -187,41 +192,6 @@ fun LiquidGlassOverlayUI(
 
     var swipeAccumulator by remember { mutableFloatStateOf(0f) }
     var shaderTime by remember { mutableFloatStateOf(0f) }
-    val isOverlayActivelyAnimating = isLiveVoice ||
-        state.isGeminiIntelligenceActive ||
-        state.mode != OverlayMode.COMPACT_DROPLET ||
-        state.audioLevel > 0.03f ||
-        swipeAccumulator > 1f
-    LaunchedEffect(animateClock, isOverlayActivelyAnimating) {
-        if (!animateClock || !RenderPerfProfile.shouldRunContinuousClock(isOverlayActivelyAnimating)) {
-            return@LaunchedEffect
-        }
-        var startNanos = 0L
-        var prevNanos = 0L
-        var lastAdvanceNanos = 0L
-        val baseShaderTime = shaderTime
-        while (true) {
-            val delayMs = RenderPerfProfile.frameDelayMillis(isOverlayActivelyAnimating)
-            if (delayMs > 0L) delay(delayMs)
-            withFrameNanos { frameNanos ->
-                if (startNanos == 0L) {
-                    startNanos = frameNanos
-                    prevNanos = frameNanos
-                }
-                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isOverlayActivelyAnimating)) {
-                    val dt = ((frameNanos - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
-                    prevNanos = frameNanos
-                    lastAdvanceNanos = frameNanos
-                    shaderTime = baseShaderTime + (frameNanos - startNanos) / 1_000_000_000f
-                    AudioSpectrumAnalyzer.smoothSpectrumStep(
-                        current = smoothSpectrumBands,
-                        target = latestTargetSpectrum.value,
-                        dtSeconds = dt
-                    )
-                }
-            }
-        }
-    }
 
     val activeRippleController = rippleController ?: remember { TouchRippleController() }
     var rippleTickNanos by remember { mutableLongStateOf(0L) }
@@ -310,6 +280,43 @@ fun LiquidGlassOverlayUI(
     // Real-time kinetic ripple energy proportional to spring distance-to-target
     val morphEnergy = (abs(stageProgress - targetStage) * 2.6f).coerceIn(0f, 1f)
 
+    // Gate continuous frame clock strictly to active voice, morphing, or swipe gestures so
+    // settled idle Orb & static cards consume near-zero GPU/battery on Exynos 2100 / Mali-G78.
+    val isOverlayActivelyAnimating = isLiveVoice ||
+        state.audioLevel > 0.03f ||
+        swipeAccumulator > 1f ||
+        morphEnergy > 0.005f
+    LaunchedEffect(animateClock, isOverlayActivelyAnimating) {
+        if (!animateClock || !isOverlayActivelyAnimating) {
+            return@LaunchedEffect
+        }
+        var startNanos = 0L
+        var prevNanos = 0L
+        var lastAdvanceNanos = 0L
+        val baseShaderTime = shaderTime
+        while (true) {
+            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
+            if (delayMs > 0L) delay(delayMs)
+            withFrameNanos { frameNanos ->
+                if (startNanos == 0L) {
+                    startNanos = frameNanos
+                    prevNanos = frameNanos
+                }
+                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isActivelyAnimating = true)) {
+                    val dt = ((frameNanos - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    prevNanos = frameNanos
+                    lastAdvanceNanos = frameNanos
+                    shaderTime = baseShaderTime + (frameNanos - startNanos) / 1_000_000_000f
+                    AudioSpectrumAnalyzer.smoothSpectrumStep(
+                        current = smoothSpectrumBands,
+                        target = latestTargetSpectrum.value,
+                        dtSeconds = dt
+                    )
+                }
+            }
+        }
+    }
+
     val userGraphicsQuality by RenderPerfProfile.userGraphicsQuality.collectAsState()
     val useLightweightShader = remember(userGraphicsQuality) {
         RenderPerfProfile.activeProfile.useLightweightShaderPath(
@@ -342,9 +349,10 @@ fun LiquidGlassOverlayUI(
         val availableWidth = maxWidth
         val scale = state.geometry.scale.coerceIn(0.75f, 1.35f)
 
-        val compactWidth = (156.dp * scale).coerceAtMost(availableWidth - 16.dp)
-        val compactHeight = 118.dp * scale
-        val compactRadius = 59.dp * scale
+        // Compact 80x70dp Orb hugs Samsung S21 FE's top punch-hole cutout cleanly without spilling over launcher icons
+        val compactWidth = (80.dp * scale).coerceAtMost(availableWidth - 16.dp)
+        val compactHeight = 70.dp * scale
+        val compactRadius = 35.dp * scale
 
         val askBarWidth = 378.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
         val askBarHeight = 82.dp
@@ -426,7 +434,8 @@ fun LiquidGlassOverlayUI(
         }
         var cachedScreenWidthPx by remember { mutableFloatStateOf(initialScreenBounds.x) }
         var cachedScreenHeightPx by remember { mutableFloatStateOf(initialScreenBounds.y) }
-        var lastOriginQueryMs by remember { mutableLongStateOf(0L) }
+        var lastMeasuredSize by remember { mutableStateOf(IntSize.Zero) }
+        var lastRootOrigin by remember { mutableStateOf(Offset.Unspecified) }
         val timeProvider = remember { { shaderTime } }
 
         LaunchedEffect(state.mode, state.geometry.offsetX, state.geometry.offsetY, state.backdropBitmap) {
@@ -441,7 +450,6 @@ fun LiquidGlassOverlayUI(
                     windowLocation[0].toFloat(),
                     windowLocation[1].toFloat()
                 )
-                lastOriginQueryMs = System.currentTimeMillis()
             }
         }
 
@@ -457,17 +465,21 @@ fun LiquidGlassOverlayUI(
                     height = effectiveAnimatedHeight + topHalo + bottomHalo
                 )
                 .onGloballyPositioned { coords ->
-                    cardPositionInRoot = coords.positionInRoot()
-                    if (stageOriginInRoot == Offset.Zero) {
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastOriginQueryMs >= 250L) {
-                            hostView.getLocationOnScreen(windowLocation)
-                            cachedHostScreenOrigin = Offset(
-                                windowLocation[0].toFloat(),
-                                windowLocation[1].toFloat()
-                            )
-                            lastOriginQueryMs = nowMs
-                        }
+                    val newPos = coords.positionInRoot()
+                    val newSize = coords.size
+                    cardPositionInRoot = newPos
+                    // Immediately resync window screen origin whenever the overlay resizes or moves
+                    // (fixes jagged left-edge backdrop UV misalignment during Orb -> Ask morphs).
+                    if (stageOriginInRoot == Offset.Zero &&
+                        (newSize != lastMeasuredSize || newPos != lastRootOrigin)
+                    ) {
+                        lastMeasuredSize = newSize
+                        lastRootOrigin = newPos
+                        hostView.getLocationOnScreen(windowLocation)
+                        cachedHostScreenOrigin = Offset(
+                            windowLocation[0].toFloat(),
+                            windowLocation[1].toFloat()
+                        )
                     }
                 }
                 .testTag("liquid_glass_overlay_card")
@@ -1029,7 +1041,7 @@ internal fun parseGlassResponseBlocks(text: String): List<GlassTextBlock> {
 }
 
 internal fun computeExpandedCardHeightDp(transcriptText: String, hasRichWidget: Boolean): Int {
-    val clean = transcriptText.trim()
+    val clean = MarkdownParser.stripOuterMarkdownFences(transcriptText)
     if (clean.isEmpty()) return if (hasRichWidget) 248 else 188
     val blocks = parseGlassResponseBlocks(clean)
     var estimatedLines = 0
@@ -1259,86 +1271,99 @@ private fun ExpandedGlassCardContent(
         modifier = Modifier
             .fillMaxSize()
             .padding(
-                start = 24.dp,
-                end = 24.dp,
+                start = 22.dp,
+                end = 22.dp,
                 top = 18.dp,
-                bottom = if (hasWidget) 12.dp else 10.dp
+                bottom = 14.dp
             ),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Layer 4 + 5: Integrated Orb Status Strip + High-Contrast Response Content (zero horizontal waveform lines)
+        // Layer 4 + 5: Single Unified Status Pill + Scrollable Markdown Viewport with Top/Bottom Fade
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (isLive || state.transcriptText.isNotBlank()) {
+            if (statusBadgeText != null) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .liquidGlassSurface(
-                                cornerRadius = 15.dp,
-                                tint = statusTint,
-                                elevated = true,
-                                strokeWidth = 0.7.dp,
-                                meniscusStrength = 0.72f,
-                                rimStrength = 0.52f
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LiquidMetalOrbIcon(
-                            size = 22.dp,
-                            audioLevel = audioLevel,
-                            spectrumBands = state.audioSpectrum,
-                            isActive = isLive,
-                            showSpectrum = state.voiceState == VoiceSessionState.LISTENING ||
-                                state.voiceState == VoiceSessionState.SPEAKING,
-                            stateMode = state.voiceState.toOrbStateMode(),
-                            animateClock = animateClock,
-                            ambientPrimary = ambientPrimary,
-                            ambientAccent = ambientAccent,
-                            testTagName = "expanded_card_status_orb"
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .liquidGlassSurface(
+                            cornerRadius = 15.dp,
+                            tint = statusTint.copy(alpha = 0.42f),
+                            elevated = true,
+                            strokeWidth = 0.7.dp,
+                            meniscusStrength = 0.65f,
+                            rimStrength = 0.48f
                         )
-                    }
-                    if (statusBadgeText != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .liquidGlassSurface(
-                                    cornerRadius = 14.dp,
-                                    tint = statusTint,
-                                    elevated = false,
-                                    strokeWidth = 0.65.dp,
-                                    meniscusStrength = 0.62f,
-                                    rimStrength = 0.45f
-                                )
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = statusBadgeText,
-                                fontFamily = PlusJakartaSansFontFamily,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.2.sp,
-                                style = TextStyle(shadow = readableShadow),
-                                color = Color.White.copy(alpha = 0.94f)
-                            )
-                        }
-                    }
+                        .padding(start = 8.dp, end = 12.dp, top = 5.dp, bottom = 5.dp)
+                        .testTag("expanded_card_status_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    LiquidMetalOrbIcon(
+                        size = 16.dp,
+                        audioLevel = audioLevel,
+                        spectrumBands = state.audioSpectrum,
+                        isActive = isLive,
+                        showSpectrum = state.voiceState == VoiceSessionState.LISTENING ||
+                            state.voiceState == VoiceSessionState.SPEAKING,
+                        stateMode = state.voiceState.toOrbStateMode(),
+                        animateClock = animateClock,
+                        ambientPrimary = ambientPrimary,
+                        ambientAccent = ambientAccent,
+                        testTagName = "expanded_card_status_orb"
+                    )
+                    Text(
+                        text = statusBadgeText,
+                        fontFamily = PlusJakartaSansFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.2.sp,
+                        style = TextStyle(shadow = readableShadow),
+                        color = Color.White.copy(alpha = 0.96f)
+                    )
                 }
             }
 
+            val scrollState = rememberScrollState()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        val fadeHeightPx = 18.dp.toPx().coerceAtMost(size.height * 0.22f)
+                        if (scrollState.value > 0 && fadeHeightPx > 1f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black),
+                                    startY = 0f,
+                                    endY = fadeHeightPx
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, fadeHeightPx),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                        if (scrollState.value < scrollState.maxValue && fadeHeightPx > 1f) {
+                            val startY = (size.height - fadeHeightPx).coerceAtLeast(0f)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color.Black, Color.Transparent),
+                                    startY = startY,
+                                    endY = size.height
+                                ),
+                                topLeft = Offset(0f, startY),
+                                size = Size(size.width, fadeHeightPx),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    }
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 8.dp),
                 contentAlignment = Alignment.TopStart
             ) {
                 val isWaitingForReply = state.transcriptText.isBlank() &&
@@ -1351,7 +1376,7 @@ private fun ExpandedGlassCardContent(
                     state.voiceState == VoiceSessionState.SPEAKING -> "Speaking…"
                     else -> stringResource(R.string.overlay_ready_prompt)
                 }
-                FormattedGlassResponseText(
+                MarkdownGlassText(
                     text = displayText,
                     isPlaceholder = isPlaceholder,
                     onWidgetAction = onWidgetAction
@@ -1393,28 +1418,28 @@ private fun ExpandedGlassCardContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Layer 4 + 5: Floating Secondary Liquid Glass Control Dock + Subtle Grabber Pill (48dp accessible hit targets)
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(28.dp))
                     .liquidGlassSurface(
-                        cornerRadius = 26.dp,
-                        tint = if (isLive) statusTint.copy(alpha = 0.35f) else Color.Transparent,
+                        cornerRadius = 28.dp,
+                        tint = if (isLive) statusTint.copy(alpha = 0.32f) else Color.Transparent,
                         elevated = true,
                         strokeWidth = 0.75.dp,
                         meniscusStrength = 0.72f,
                         rimStrength = 0.54f
                     )
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 IconButton(
                     onClick = onRefreshCapture,
@@ -1574,21 +1599,21 @@ private fun CompactDropletTimerBadge(
 
     Box(
         modifier = modifier
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
             .testTag("compact_droplet_timer_badge"),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(Color(0xFF090B10).copy(alpha = 0.42f))
+                .background(Color(0xFF090B10).copy(alpha = 0.52f))
                 .border(0.75.dp, accent.copy(alpha = 0.45f), CircleShape)
-                .padding(horizontal = 11.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Canvas(modifier = Modifier.size(16.dp)) {
-                val stroke = 2.1.dp.toPx()
+            Canvas(modifier = Modifier.size(12.dp)) {
+                val stroke = 1.8.dp.toPx()
                 drawCircle(
                     color = Color.White.copy(alpha = 0.16f),
                     style = Stroke(width = stroke)
@@ -1606,7 +1631,7 @@ private fun CompactDropletTimerBadge(
                 style = TextStyle(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontFeatureSettings = "tnum",
-                    fontSize = 13.5.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (isDone) EmeraldLive else Color.White
                 ),

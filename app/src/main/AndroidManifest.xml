@@ -53,6 +53,20 @@
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <activity
+            android:name="com.liquidglass.gemini.ui.LaunchOverlayActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/ask_liquidglass_shortcut_label"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.liquidglass.gemini.action.SUMMON_ASK_BAR" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name="com.liquidglass.gemini.service.LiquidGlassOverlayService"
             android:exported="true"

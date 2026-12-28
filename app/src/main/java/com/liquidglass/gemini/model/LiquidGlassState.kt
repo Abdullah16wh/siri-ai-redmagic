@@ -48,6 +48,20 @@ enum class AiEngineMode {
     GEMINI_INTELLIGENCE
 }
 
+enum class GeminiCoexistenceMode(
+    val label: String,
+    val description: String
+) {
+    AUTO_HIDE(
+        label = "Auto-Hide (Recommended)",
+        description = "Smoothly hides LiquidGlassGemini whenever Google Gemini or the native Gemini sheet is open so two AI bars never clash."
+    ),
+    REPLACE_ASSISTANT_SHEET(
+        label = "Replace Assistant Sheet",
+        description = "Skins Google's Assistant sheet while auto-hiding when you open the standalone Google Gemini app."
+    )
+}
+
 enum class VoiceAccent(
     val displayName: String,
     val bcp47Tag: String
@@ -311,7 +325,9 @@ data class OverlayUiState(
     val onlyShowOnGeminiActivation: Boolean = true,
     val isGeminiIntelligenceActive: Boolean = false,
     val isGeminiLiveSession: Boolean = false,
-    val isOverlaySummoned: Boolean = false
+    val isOverlaySummoned: Boolean = false,
+    val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE,
+    val isSuppressedByForegroundGemini: Boolean = false
 )
 
 object DemoWidgets {
@@ -635,6 +651,24 @@ object OverlayRuntimeBus {
         _state.update { it.copy(onlyShowOnGeminiActivation = enabled) }
     }
 
+    fun setGeminiCoexistenceMode(mode: GeminiCoexistenceMode) {
+        _state.update { it.copy(geminiCoexistenceMode = mode) }
+    }
+
+    fun setSuppressedByForegroundGemini(suppressed: Boolean) {
+        _state.update { current ->
+            if (current.isSuppressedByForegroundGemini == suppressed) {
+                current
+            } else {
+                current.copy(
+                    isSuppressedByForegroundGemini = suppressed,
+                    mode = if (suppressed) OverlayMode.COMPACT_DROPLET else current.mode,
+                    isInputFocused = if (suppressed) false else current.isInputFocused
+                )
+            }
+        }
+    }
+
     fun setGeminiIntelligenceActive(active: Boolean) {
         _state.update {
             it.copy(
@@ -820,6 +854,17 @@ class OverlayPreferences(context: Context) {
         prefs.edit().putString(KEY_GRAPHICS_QUALITY_TIER, tier.name).apply()
     }
 
+    fun getGeminiCoexistenceMode(): GeminiCoexistenceMode {
+        val raw = prefs.getString(KEY_GEMINI_COEXISTENCE_MODE, null)
+            ?: return GeminiCoexistenceMode.AUTO_HIDE
+        return runCatching { GeminiCoexistenceMode.valueOf(raw) }
+            .getOrDefault(GeminiCoexistenceMode.AUTO_HIDE)
+    }
+
+    fun saveGeminiCoexistenceMode(mode: GeminiCoexistenceMode) {
+        prefs.edit().putString(KEY_GEMINI_COEXISTENCE_MODE, mode.name).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "liquid_glass_gemini_prefs"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
@@ -857,5 +902,6 @@ class OverlayPreferences(context: Context) {
         private const val KEY_PHOTO_CROSS_REF_ENABLED = "photo_cross_ref_enabled"
         private const val KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION = "only_show_on_gemini_activation"
         private const val KEY_GRAPHICS_QUALITY_TIER = "adaptive_graphics_quality_tier"
+        private const val KEY_GEMINI_COEXISTENCE_MODE = "gemini_coexistence_mode"
     }
 }

@@ -141,6 +141,7 @@ import com.example.ui.theme.PrismCyan
 import com.liquidglass.gemini.live.AudioSpectrumAnalyzer
 import com.liquidglass.gemini.model.AiEngineMode
 import com.liquidglass.gemini.model.DemoBackdropTheme
+import com.liquidglass.gemini.model.GeminiCoexistenceMode
 import com.liquidglass.gemini.model.GeminiWidgetAction
 import com.liquidglass.gemini.model.OverlayGeometryConfig
 import com.liquidglass.gemini.model.OverlayMode
@@ -452,6 +453,7 @@ private fun LiquidGlassConsole(
                                     engineMode = uiState.engineMode,
                                     onlyShowOnGeminiActivation = uiState.onlyShowOnGeminiActivation,
                                     graphicsQualityTier = uiState.graphicsQualityTier,
+                                    geminiCoexistenceMode = uiState.geminiCoexistenceMode,
                                     geometry = uiState.geometry,
                                     apiKeyInput = uiState.apiKeyInput,
                                     isApiKeyConfigured = uiState.isApiKeyConfigured,
@@ -461,6 +463,8 @@ private fun LiquidGlassConsole(
                                     onEngineModeSelected = viewModel::setEngineMode,
                                     onToggleOnlyOnGeminiActivation = viewModel::setOnlyShowOnGeminiActivation,
                                     onSelectGraphicsQuality = viewModel::setGraphicsQualityTier,
+                                    onSelectCoexistenceMode = viewModel::setGeminiCoexistenceMode,
+                                    onPinAskShortcut = { viewModel.pinAskLiquidGlassShortcut() },
                                     onRefractionIndexChange = viewModel::updateRefractionIndex,
                                     onDispersionIntensityChange = viewModel::updateDispersionIntensity,
                                     onFrostBlurIntensityChange = viewModel::updateFrostBlurIntensity,
@@ -1266,6 +1270,7 @@ private fun GeminiEngineCard(
     engineMode: AiEngineMode,
     onlyShowOnGeminiActivation: Boolean,
     graphicsQualityTier: GraphicsQualityTier,
+    geminiCoexistenceMode: GeminiCoexistenceMode,
     geometry: OverlayGeometryConfig,
     apiKeyInput: String,
     isApiKeyConfigured: Boolean,
@@ -1275,6 +1280,8 @@ private fun GeminiEngineCard(
     onEngineModeSelected: (AiEngineMode) -> Unit,
     onToggleOnlyOnGeminiActivation: (Boolean) -> Unit,
     onSelectGraphicsQuality: (GraphicsQualityTier) -> Unit,
+    onSelectCoexistenceMode: (GeminiCoexistenceMode) -> Unit,
+    onPinAskShortcut: () -> Unit,
     onRefractionIndexChange: (Float) -> Unit,
     onDispersionIntensityChange: (Float) -> Unit,
     onFrostBlurIntensityChange: (Float) -> Unit,
@@ -1444,6 +1451,111 @@ private fun GeminiEngineCard(
                 color = ChromeMuted,
                 lineHeight = 16.sp
             )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Google Gemini Coexistence Selector (prevents dual-UI collision with com.google.android.apps.bard)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .liquidGlassWell(cornerRadius = 18.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.gemini_coexistence_title),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                Text(
+                    text = if (geminiCoexistenceMode == GeminiCoexistenceMode.AUTO_HIDE) {
+                        stringResource(R.string.gemini_coexistence_auto_hide_short)
+                    } else {
+                        stringResource(R.string.gemini_coexistence_replace_short)
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = PrismCyan
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GeminiCoexistenceMode.entries.forEach { mode ->
+                    val selected = geminiCoexistenceMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(50))
+                            .then(
+                                if (selected) {
+                                    Modifier.liquidGlassSurface(
+                                        cornerRadius = 50.dp,
+                                        tint = AppleBlue,
+                                        elevated = true,
+                                        meniscusStrength = 1.1f
+                                    )
+                                } else {
+                                    Modifier.background(Color.White.copy(alpha = 0.05f))
+                                }
+                            )
+                            .clickable { onSelectCoexistenceMode(mode) }
+                            .testTag("gemini_coexistence_${mode.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (mode == GeminiCoexistenceMode.AUTO_HIDE) {
+                                stringResource(R.string.gemini_coexistence_auto_hide_short)
+                            } else {
+                                stringResource(R.string.gemini_coexistence_replace_short)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) Color.White else ChromeMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = geminiCoexistenceMode.description,
+                fontSize = 11.5.sp,
+                color = ChromeMuted,
+                lineHeight = 16.sp
+            )
+
+            Text(
+                text = stringResource(R.string.gemini_coexistence_standalone_note),
+                fontSize = 11.sp,
+                color = ChromeMuted.copy(alpha = 0.85f),
+                lineHeight = 15.5.sp
+            )
+
+            LiquidGlassButton(
+                onClick = onPinAskShortcut,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("button_pin_ask_shortcut")
+            ) {
+                Text(
+                    text = stringResource(R.string.button_pin_ask_shortcut),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
