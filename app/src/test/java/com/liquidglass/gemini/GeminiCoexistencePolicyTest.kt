@@ -68,4 +68,38 @@ class GeminiCoexistencePolicyTest {
         assertTrue(GeminiCoexistencePolicy.isTransientSystemOrImePackage("com.android.systemui"))
         assertFalse(GeminiCoexistencePolicy.isTransientSystemOrImePackage("com.android.chrome"))
     }
+
+    @Test
+    fun `resolveSafeActivationSettings breaks AUTO_HIDE plus onlyShowOnGeminiActivation deadlock`() {
+        val (safeOnly, safeMode) = GeminiCoexistencePolicy.resolveSafeActivationSettings(
+            onlyShowOnGeminiActivation = true,
+            coexistenceMode = GeminiCoexistenceMode.AUTO_HIDE
+        )
+        assertFalse("AUTO_HIDE must not deadlock with onlyShowOnGeminiActivation=true", safeOnly)
+        assertTrue(safeMode == GeminiCoexistenceMode.AUTO_HIDE)
+
+        val (replaceOnly, replaceMode) = GeminiCoexistencePolicy.resolveSafeActivationSettings(
+            onlyShowOnGeminiActivation = true,
+            coexistenceMode = GeminiCoexistenceMode.REPLACE_ASSISTANT_SHEET
+        )
+        assertTrue("REPLACE_ASSISTANT_SHEET allows onlyShowOnGeminiActivation=true", replaceOnly)
+        assertTrue(replaceMode == GeminiCoexistenceMode.REPLACE_ASSISTANT_SHEET)
+    }
+
+    @Test
+    fun `default OverlayUiState and summonOverlay never deadlock visibility`() {
+        val defaults = com.liquidglass.gemini.model.OverlayUiState()
+        assertFalse("Default onlyShowOnGeminiActivation must be false so Orb is visible out-of-the-box", defaults.onlyShowOnGeminiActivation)
+
+        com.liquidglass.gemini.model.OverlayRuntimeBus.setHostAppForeground(true)
+        com.liquidglass.gemini.model.OverlayRuntimeBus.setSuppressedByForegroundGemini(true)
+        com.liquidglass.gemini.model.OverlayRuntimeBus.summonOverlay(
+            initialMode = com.liquidglass.gemini.model.OverlayMode.ASK_BAR,
+            badge = "Search or Ask"
+        )
+        val afterSummon = com.liquidglass.gemini.model.OverlayRuntimeBus.state.value
+        assertFalse(afterSummon.isHostAppForeground)
+        assertFalse(afterSummon.isSuppressedByForegroundGemini)
+        assertTrue(afterSummon.isOverlaySummoned)
+    }
 }

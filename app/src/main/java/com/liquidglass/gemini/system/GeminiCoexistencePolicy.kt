@@ -48,8 +48,21 @@ object GeminiCoexistencePolicy {
             cls.contains("assistant") ||
             cls.contains("voiceinteraction") ||
             cls.contains("nga") ||
-            cls.contains("opa") ||
-            cls.contains("modal")
+            cls.contains("opa")
+    }
+
+    /**
+     * Prevents a permanent visibility deadlock where `onlyShowOnGeminiActivation == true`
+     * hides the overlay outside Gemini while `AUTO_HIDE` suppresses it whenever Gemini opens.
+     */
+    fun resolveSafeActivationSettings(
+        onlyShowOnGeminiActivation: Boolean,
+        coexistenceMode: GeminiCoexistenceMode
+    ): Pair<Boolean, GeminiCoexistenceMode> {
+        if (onlyShowOnGeminiActivation && coexistenceMode == GeminiCoexistenceMode.AUTO_HIDE) {
+            return false to GeminiCoexistenceMode.AUTO_HIDE
+        }
+        return onlyShowOnGeminiActivation to coexistenceMode
     }
 
     /**

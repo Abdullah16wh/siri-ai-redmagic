@@ -47,6 +47,7 @@ import com.liquidglass.gemini.service.ScreenContextCaptureService
 import com.liquidglass.gemini.shader.LiquidGlassShader
 import com.liquidglass.gemini.system.AmbientTintPalette
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
+import com.liquidglass.gemini.system.GeminiCoexistencePolicy
 import com.liquidglass.gemini.system.GoogleIntelligenceLauncher
 import com.liquidglass.gemini.system.GraphicsQualityTier
 import com.liquidglass.gemini.system.OrbHapticEngine
@@ -120,7 +121,7 @@ data class SetupUiState(
     val screenCaptureState: ScreenCaptureSessionState = ScreenCaptureSessionState(),
     val isSharingScreenToGemini: Boolean = false,
     val liveAudioMetrics: AudioStreamMetrics = AudioStreamMetrics(),
-    val onlyShowOnGeminiActivation: Boolean = true,
+    val onlyShowOnGeminiActivation: Boolean = false,
     val isGeminiIntelligenceActive: Boolean = false,
     val graphicsQualityTier: GraphicsQualityTier = GraphicsQualityTier.AUTO,
     val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE
@@ -276,9 +277,16 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         val voiceConfig = preferences.getVoiceConfig()
         val autoContextEnabled = preferences.isAutoScreenContextEnabled()
         val photoCrossRefEnabled = preferences.isPhotoCrossRefEnabled()
-        val onlyOnGeminiActivation = preferences.isOnlyShowOnGeminiActivation()
+        val rawOnlyOnGemini = preferences.isOnlyShowOnGeminiActivation()
         val graphicsQualityTier = preferences.getGraphicsQualityTier()
-        val coexistenceMode = preferences.getGeminiCoexistenceMode()
+        val rawCoexistenceMode = preferences.getGeminiCoexistenceMode()
+        val (onlyOnGeminiActivation, coexistenceMode) = GeminiCoexistencePolicy.resolveSafeActivationSettings(
+            onlyShowOnGeminiActivation = rawOnlyOnGemini,
+            coexistenceMode = rawCoexistenceMode
+        )
+        if (onlyOnGeminiActivation != rawOnlyOnGemini) {
+            preferences.saveOnlyShowOnGeminiActivation(onlyOnGeminiActivation)
+        }
         RenderPerfProfile.setUserGraphicsQuality(graphicsQualityTier)
         val initialStats = photoIndexer.stats.value
         OverlayRuntimeBus.updateGeometry(geometry)
@@ -332,12 +340,26 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setOnlyShowOnGeminiActivation(enabled: Boolean) {
+        val currentCoexistence = _uiState.value.geminiCoexistenceMode
+        val nextCoexistence = if (enabled && currentCoexistence == GeminiCoexistenceMode.AUTO_HIDE) {
+            GeminiCoexistenceMode.REPLACE_ASSISTANT_SHEET
+        } else {
+            currentCoexistence
+        }
         preferences.saveOnlyShowOnGeminiActivation(enabled)
         OverlayRuntimeBus.setOnlyShowOnGeminiActivation(enabled)
+        if (nextCoexistence != currentCoexistence) {
+            preferences.saveGeminiCoexistenceMode(nextCoexistence)
+            OverlayRuntimeBus.setGeminiCoexistenceMode(nextCoexistence)
+        }
         _uiState.update { state ->
             state.copy(
                 onlyShowOnGeminiActivation = enabled,
-                demoOverlayState = state.demoOverlayState.copy(onlyShowOnGeminiActivation = enabled)
+                geminiCoexistenceMode = nextCoexistence,
+                demoOverlayState = state.demoOverlayState.copy(
+                    onlyShowOnGeminiActivation = enabled,
+                    geminiCoexistenceMode = nextCoexistence
+                )
             )
         }
     }
@@ -351,12 +373,25 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setGeminiCoexistenceMode(mode: GeminiCoexistenceMode) {
+        val nextOnlyOnGemini = if (mode == GeminiCoexistenceMode.AUTO_HIDE) {
+            false
+        } else {
+            _uiState.value.onlyShowOnGeminiActivation
+        }
         preferences.saveGeminiCoexistenceMode(mode)
         OverlayRuntimeBus.setGeminiCoexistenceMode(mode)
+        if (nextOnlyOnGemini != _uiState.value.onlyShowOnGeminiActivation) {
+            preferences.saveOnlyShowOnGeminiActivation(nextOnlyOnGemini)
+            OverlayRuntimeBus.setOnlyShowOnGeminiActivation(nextOnlyOnGemini)
+        }
         _uiState.update { state ->
             state.copy(
                 geminiCoexistenceMode = mode,
-                demoOverlayState = state.demoOverlayState.copy(geminiCoexistenceMode = mode)
+                onlyShowOnGeminiActivation = nextOnlyOnGemini,
+                demoOverlayState = state.demoOverlayState.copy(
+                    geminiCoexistenceMode = mode,
+                    onlyShowOnGeminiActivation = nextOnlyOnGemini
+                )
             )
         }
     }

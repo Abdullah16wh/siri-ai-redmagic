@@ -39,4 +39,19 @@ class LiquidGlassShaderFixesTest {
         assertEquals(1, invalidW)
         assertEquals(1, invalidH)
     }
+
+    @Test
+    fun `AGSL shaders contain zero Mali-G78 NaN-prone pow calls on zero or negative bases`() {
+        val sources = listOf(
+            "AGSL_SOURCE" to LiquidGlassShader.AGSL_SOURCE,
+            "AGSL_LIGHTWEIGHT_SOURCE" to LiquidGlassShader.AGSL_LIGHTWEIGHT_SOURCE
+        )
+        val unsafeZeroPowRegex = Regex("""pow\(\s*max\([^)]*,\s*0\.0\s*\)""")
+        for ((name, src) in sources) {
+            assertFalse("$name must not call pow(max(..., 0.0), ...)", unsafeZeroPowRegex.containsMatchIn(src))
+            assertFalse("$name must not call pow(max(c, float3(0.0))", src.contains("pow(max(c, float3(0.0))"))
+            assertFalse("$name must not call pow(clamp(c, float3(0.0)", src.contains("pow(clamp(c, float3(0.0)"))
+            assertFalse("$name must not call pow((insideDepth", src.contains("pow((insideDepth"))
+        }
+    }
 }

@@ -173,8 +173,17 @@ class LiquidGlassOverlayService : AccessibilityService() {
         OverlayRuntimeBus.updateGeometry(preferences.getGeometry())
         OverlayRuntimeBus.updateEngineMode(preferences.getEngineMode())
         OverlayRuntimeBus.updateVoiceConfig(preferences.getVoiceConfig())
-        OverlayRuntimeBus.setOnlyShowOnGeminiActivation(preferences.isOnlyShowOnGeminiActivation())
-        OverlayRuntimeBus.setGeminiCoexistenceMode(preferences.getGeminiCoexistenceMode())
+        val savedOnlyOnGemini = preferences.isOnlyShowOnGeminiActivation()
+        val savedCoexistence = preferences.getGeminiCoexistenceMode()
+        val (safeOnlyOnGemini, safeCoexistence) = GeminiCoexistencePolicy.resolveSafeActivationSettings(
+            onlyShowOnGeminiActivation = savedOnlyOnGemini,
+            coexistenceMode = savedCoexistence
+        )
+        if (safeOnlyOnGemini != savedOnlyOnGemini) {
+            preferences.saveOnlyShowOnGeminiActivation(safeOnlyOnGemini)
+        }
+        OverlayRuntimeBus.setOnlyShowOnGeminiActivation(safeOnlyOnGemini)
+        OverlayRuntimeBus.setGeminiCoexistenceMode(safeCoexistence)
         OverlayRuntimeBus.setAutoScreenContextEnabled(preferences.isAutoScreenContextEnabled())
         OverlayRuntimeBus.setPhotoCrossRefEnabled(preferences.isPhotoCrossRefEnabled())
         OverlayRuntimeBus.updatePhotoIndexStats(
@@ -737,7 +746,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 false
             }
             // Collapse ASK_BAR -> COMPACT_DROPLET smoothly when the user dismisses the IME keyboard
-            ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
                 val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
                 val currentState = OverlayRuntimeBus.state.value
                 if (currentState.mode == OverlayMode.ASK_BAR) {
@@ -752,7 +761,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 } else {
                     wasImeVisibleInAskBar = false
                 }
-                insets
+                ViewCompat.onApplyWindowInsets(view, insets)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val callback = OnBackInvokedCallback {
@@ -977,6 +986,15 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 .collect { key ->
                     if (key.isOverlaySummoned &&
                         !key.isHostAppForeground &&
+                        !key.isSuppressedByForegroundGemini &&
+                        key.mode != OverlayMode.COMPACT_DROPLET &&
+                        OverlayRuntimeBus.state.value.backdropBitmap == null
+                    ) {
+                        captureSilentBackdropAndThen { _, _ -> }
+                    }
+                    if (key.isOverlaySummoned &&
+                        !key.isHostAppForeground &&
+                        !key.isSuppressedByForegroundGemini &&
                         !geminiLiveClient.isActive() &&
                         siriOverlayJob?.isActive != true &&
                         OverlayRuntimeBus.state.value.engineMode == AiEngineMode.GEMINI_INTELLIGENCE

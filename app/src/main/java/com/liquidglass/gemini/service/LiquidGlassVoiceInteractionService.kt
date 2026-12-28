@@ -11,6 +11,7 @@ import android.service.voice.VoiceInteractionSessionService
 import android.util.Log
 import com.liquidglass.gemini.model.OverlayMode
 import com.liquidglass.gemini.model.OverlayRuntimeBus
+import com.liquidglass.gemini.shader.BackdropBlurProcessor
 import com.liquidglass.gemini.system.AmbientWallpaperTracker
 import com.liquidglass.gemini.system.RenderPerfProfile
 import kotlin.math.max
@@ -94,7 +95,10 @@ class LiquidGlassVoiceInteractionSession(
             hide()
             return
         }
-        val scaled = downscaleForMaliBackdrop(screenshot)
+        val scaled = BackdropBlurProcessor.prepareGlassBackdrop(
+            source = screenshot,
+            maxDim = RenderPerfProfile.maxScreenshotDimensionPx.coerceAtMost(600)
+        )
         val palette = runCatching { AmbientWallpaperTracker.extractFromBitmap(scaled) }.getOrNull()
         OverlayRuntimeBus.update { current ->
             current.copy(

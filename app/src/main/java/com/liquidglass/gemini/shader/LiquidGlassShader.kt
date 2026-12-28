@@ -7,6 +7,7 @@ import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.util.Log
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import com.example.R
@@ -71,11 +72,12 @@ object LiquidGlassShader {
         }
 
         float3 toLinearSrgb(float3 c) {
-            return pow(max(c, float3(0.0)), float3(2.2));
+            float3 s = clamp(c, float3(0.0), float3(1.0));
+            return s * s;
         }
 
         float3 fromLinearSrgb(float3 c) {
-            return pow(clamp(c, float3(0.0), float3(1.0)), float3(1.0 / 2.2));
+            return sqrt(clamp(c, float3(0.0), float3(1.0)));
         }
 
         float2 clampDisplacement(float2 v, float maxPx) {
@@ -149,8 +151,11 @@ object LiquidGlassShader {
             float bevelAlign
         ) {
             float c = clamp(ndv, 0.001, 1.0);
-            float f0 = clamp(pow((ior - 1.0) / (ior + 1.0), 2.0), 0.020, 0.24);
-            float schlick = f0 + (1.0 - f0) * pow(max(1.0 - c, 0.0001), 5.0);
+            float r0 = (ior - 1.0) / max(ior + 1.0, 1.0);
+            float f0 = clamp(r0 * r0, 0.020, 0.24);
+            float omc = clamp(1.0 - c, 0.0, 1.0);
+            float omc2 = omc * omc;
+            float schlick = f0 + (1.0 - f0) * (omc2 * omc2 * omc);
             float sinTheta = sqrt(max(1.0 - c * c, 0.0));
             float innerDepthF = smoothstep(0.35, 1.00, sinTheta * (ior / 1.46));
 
@@ -191,7 +196,8 @@ object LiquidGlassShader {
             float env = exp(-(d * d) * 1.85) * (1.0 - smoothstep(0.52, 1.0, rp.z)) * rp.w;
             float slope = cos(d * 4.4) * env;
             float ca = abs(sin(d * 4.4)) * env;
-            float glint = pow(max(sin(d * 4.4 + 0.55), 0.0), 2.6) * env;
+            float glintBase = max(sin(d * 4.4 + 0.55), 0.0);
+            float glint = (glintBase > 0.0005 ? pow(glintBase, 2.6) : 0.0) * env;
             return float4(dir.x * slope * 28.0, dir.y * slope * 28.0, ca, glint);
         }
 
@@ -381,7 +387,8 @@ object LiquidGlassShader {
 
             // Dual overhead studio softboxes on +Y cubemap face
             if (faceTag > 0.5) {
-                float strip1 = exp(-pow(abs(abs(faceUv.x) - 0.36) / mix(0.10, 0.34, rough), 2.0));
+                float strip1T = abs(abs(faceUv.x) - 0.36) / mix(0.10, 0.34, rough);
+                float strip1 = exp(-(strip1T * strip1T));
                 float stripLen = smoothstep(0.95 + blurW, 0.55 - blurW * 0.4, abs(faceUv.y));
                 float centerKey = exp(-dot(faceUv, faceUv) / mix(0.16, 0.65, rough));
                 float3 softboxWarm = float3(1.18, 1.13, 1.06) * strip1 * stripLen * hdrDamp;
@@ -393,7 +400,8 @@ object LiquidGlassShader {
                 envCol += mix(float3(0.04, 0.05, 0.07), ambPrimary * 0.22, 0.50 * ambStr) * floorBounce;
             } else {
                 // Side/Front studio vertical rim light strips on +-X and +-Z faces
-                float sideStrip = exp(-pow(abs(abs(faceUv.x) - 0.42) / mix(0.12, 0.36, rough), 2.0));
+                float sideStripT = abs(abs(faceUv.x) - 0.42) / mix(0.12, 0.36, rough);
+                float sideStrip = exp(-(sideStripT * sideStripT));
                 float vertMask = smoothstep(-0.22, 0.68, faceUv.y);
                 float3 sideTint = mix(float3(0.78, 0.90, 1.00), ambAccent, 0.38 * ambStr);
                 envCol += sideTint * sideStrip * vertMask * 0.48 * hdrDamp;
@@ -474,7 +482,8 @@ object LiquidGlassShader {
             // 3D Physical Curved Lens Normal (outer rim refraction band capped cleanly)
             float rimWidth = mix(min(cardHalfSize.y * 0.42, 28.0), 28.0, clamp(stageProgress, 0.0, 1.0));
             float depthFromEdge = clamp(-dist / max(rimWidth, 1.0), 0.0, 1.0);
-            float domeProfile = pow(max(1.0 - depthFromEdge, 0.0), mix(1.65, 2.25, clamp(stageProgress, 0.0, 1.0)));
+            float invDepthEdge = max(1.0 - depthFromEdge, 0.0);
+            float domeProfile = invDepthEdge > 0.0005 ? pow(invDepthEdge, mix(1.65, 2.25, clamp(stageProgress, 0.0, 1.0))) : 0.0;
 
             float organicFlow = (
                 sin(time * 2.1 + normP.x * 2.8 - normP.y * 2.2) * (0.010 + fluidDrive * 0.045) +
@@ -505,7 +514,7 @@ object LiquidGlassShader {
             float nCenter = clamp(refractionIndex, 1.0, 2.4);
             float dispScale = clamp(dispersionIntensity, 0.0, 3.5);
             // Outer 10% bevel chromatic aberration cap (0.08..0.18 on bevel only; 0.0 across card text interiors)
-            float edgeRimBand = pow(max(1.0 - depthFromEdge, 0.0), 3.4);
+            float edgeRimBand = invDepthEdge > 0.0005 ? pow(invDepthEdge, 3.4) : 0.0;
             float outerBevel10 = smoothstep(0.86, 1.0, 1.0 - depthFromEdge);
             float cappedBevelDisp = clamp(dispScale * 0.14, 0.0, 0.18) * outerBevel10 * (1.0 - expandedWeight * (1.0 - outerBevel10));
             float effectiveDisp = cappedBevelDisp + rippleCa * 0.12 * outerBevel10;
@@ -526,7 +535,8 @@ object LiquidGlassShader {
 
                 float lowerWindow = (dropletWeight * 0.32 + askBarWeight * 0.24 + expandedWeight * 0.12) *
                     smoothstep(0.05, 0.72, normP.y) * smoothstep(0.08, 0.48, depthFromEdge);
-                float cornerCurlY = pow(max(abs(normP.x), 0.0), 2.4) * 3.2;
+                float absNormPx = abs(normP.x);
+                float cornerCurlY = (absNormPx > 0.0005 ? pow(absNormPx, 2.4) : 0.0) * 3.2;
                 float2 lensMagBase = float2(-normP.x * 2.4, 2.8 * (1.0 - normP.y * 0.48) + cornerCurlY) * lowerWindow;
                 float2 lensMagnifyMid = lensMagBase * bendGain;
                 float2 parallaxShift = float2(-safeTilt.x, safeTilt.y) *
@@ -636,8 +646,10 @@ object LiquidGlassShader {
             // Physical 3D curved glass wall depth in lower lens
             float insideDepthPx = max(-dist, 0.0);
             float lowerCrystalZone = clamp(1.0 - darkMask * 0.90, 0.06, 1.0);
-            float innerWallShadow = exp(-pow((insideDepthPx - 3.0) / 2.8, 2.0)) * 0.12 * lowerCrystalZone;
-            float innerCausticRing = exp(-pow((insideDepthPx - 7.0) / 4.5, 2.0)) * lowerCrystalZone;
+            float innerWallT = (insideDepthPx - 3.0) / 2.8;
+            float innerCausticT = (insideDepthPx - 7.0) / 4.5;
+            float innerWallShadow = exp(-(innerWallT * innerWallT)) * 0.12 * lowerCrystalZone;
+            float innerCausticRing = exp(-(innerCausticT * innerCausticT)) * lowerCrystalZone;
             glassBodyLin *= (1.0 - innerWallShadow);
             glassBodyLin += toLinearSrgb(mix(float3(0.84, 0.90, 0.96), dynamicAmbient, 0.20 * ambStr)) * innerCausticRing * 0.04;
 
@@ -707,8 +719,11 @@ object LiquidGlassShader {
             float3 listenGlow = (float3(0.20, 0.82, 0.98) * listenPoolA + float3(0.56, 0.36, 0.96) * listenPoolB) *
                 (0.12 + 0.18 * bevelBand) * listenWeight * safeWaveVis * orbWeightSq;
 
-            float orbitWaveA = pow(max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0), 4.0);
-            float orbitWaveB = pow(max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0), 4.5);
+            float oaBase = max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0);
+            float oaSq = oaBase * oaBase;
+            float orbitWaveA = oaSq * oaSq;
+            float obBase = max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0);
+            float orbitWaveB = obBase > 0.0005 ? pow(obBase, 4.5) : 0.0;
             float3 thinkGlow = (
                 float3(0.22, 0.82, 0.98) * orbitWaveA +
                 float3(0.96, 0.54, 0.24) * orbitWaveB * 0.65
@@ -752,9 +767,12 @@ object LiquidGlassShader {
             float edgeCauchyB = 0.012 * effectiveDisp * (0.65 + 0.35 * (max(nCenter - 1.0, 0.08) / 0.46));
             float nRedEdge = evalCauchyIor(nCenter, edgeCauchyB, 0.656);
             float nBlueEdge = evalCauchyIor(nCenter, edgeCauchyB, 0.450);
-            float f0R = clamp(pow((nRedEdge - 1.0) / (nRedEdge + 1.0), 2.0), 0.020, 0.18);
-            float f0G = clamp(pow((nCenter - 1.0) / (nCenter + 1.0), 2.0), 0.025, 0.18);
-            float f0B = clamp(pow((nBlueEdge - 1.0) / (nBlueEdge + 1.0), 2.0), 0.025, 0.20);
+            float r0R = (nRedEdge - 1.0) / max(nRedEdge + 1.0, 1.0);
+            float r0G = (nCenter - 1.0) / max(nCenter + 1.0, 1.0);
+            float r0B = (nBlueEdge - 1.0) / max(nBlueEdge + 1.0, 1.0);
+            float f0R = clamp(r0R * r0R, 0.020, 0.18);
+            float f0G = clamp(r0G * r0G, 0.025, 0.18);
+            float f0B = clamp(r0B * r0B, 0.025, 0.20);
             float schlickPow = pow(max(1.0 - ndv, 0.0001), 5.0);
             float3 f0Rgb = float3(f0R, f0G, f0B);
             float3 schlickFresnelRgb = f0Rgb + (float3(1.0) - f0Rgb) * schlickPow;
@@ -770,7 +788,8 @@ object LiquidGlassShader {
             float lowerGlassRim = smoothstep(-0.18, 0.82, sdfNormal.y);
             float sideMeniscus = abs(sdfNormal.x) * smoothstep(-0.20, 0.50, normP.y) * 0.34;
             float2 keyDir2D = safeNormalize2(float2(-0.48 + safeTilt.x * 0.36, -0.88 + safeTilt.y * 0.26));
-            float topSoftCatch = pow(max(dot(sdfNormal, keyDir2D), 0.0), 3.0) * 0.14;
+            float keyDot = max(dot(sdfNormal, keyDir2D), 0.0);
+            float topSoftCatch = (keyDot * keyDot * keyDot) * 0.14;
             float directionalRimMask = clamp((0.06 + lowerGlassRim * 0.54 + sideMeniscus + topSoftCatch) * (0.35 + 0.65 * topCutoutFade), 0.04, 0.62);
 
             float bevelMetalMask = smoothstep(-6.0, -0.45, dist) * directionalRimMask;
@@ -784,8 +803,8 @@ object LiquidGlassShader {
             float broadExp = mix(18.0, 6.0, envRoughness);
             float ndhKey = max(dot(worldN, halfKey), 0.0);
             float ndhRim = max(dot(worldN, halfRim), 0.0);
-            float specKey = pow(ndhKey, sharpExp) * (1.0 - envRoughness * 0.45) * 0.38 + pow(ndhKey, broadExp) * 0.08;
-            float specRim = pow(ndhRim, sharpExp * 0.80) * (1.0 - envRoughness * 0.40) * 0.30 + pow(ndhRim, broadExp) * 0.07;
+            float specKey = ndhKey > 0.0005 ? (pow(ndhKey, sharpExp) * (1.0 - envRoughness * 0.45) * 0.38 + pow(ndhKey, broadExp) * 0.08) : 0.0;
+            float specRim = ndhRim > 0.0005 ? (pow(ndhRim, sharpExp * 0.80) * (1.0 - envRoughness * 0.40) * 0.30 + pow(ndhRim, broadExp) * 0.07) : 0.0;
 
             float3 iridShift = float3(
                 0.97 + 0.05 * sin((1.0 - ndv) * 5.0),
@@ -807,7 +826,9 @@ object LiquidGlassShader {
                 clamp(lowerGlassRim * 0.55, 0.0, 1.0)
             );
             float rimSweepPhase = angleAround - time * (1.4 + activeEnergy * 1.8 + morphGlow * 2.2);
-            float bevelTravelGlint = pow(max(0.5 + 0.5 * cos(rimSweepPhase), 0.0), 6.0) *
+            float rimSweepCos = max(0.5 + 0.5 * cos(rimSweepPhase), 0.0);
+            float rimSweepCube = rimSweepCos * rimSweepCos * rimSweepCos;
+            float bevelTravelGlint = (rimSweepCube * rimSweepCube) *
                 (0.06 + 0.14 * activeEnergy + 0.16 * thinkWeight + 0.16 * morphGlow) * safeWaveVis * (0.25 + 0.75 * orbGate);
             float outerFresnelBoost = dynFresnelRim.x * directionalRimMask;
             float innerDepthBoost = dynFresnelRim.y * (0.20 + 0.65 * directionalRimMask);
@@ -912,8 +933,11 @@ object LiquidGlassShader {
             float bevelAlign
         ) {
             float c = clamp(ndv, 0.001, 1.0);
-            float f0 = clamp(pow((ior - 1.0) / (ior + 1.0), 2.0), 0.020, 0.24);
-            float schlick = f0 + (1.0 - f0) * pow(max(1.0 - c, 0.0001), 5.0);
+            float r0 = (ior - 1.0) / max(ior + 1.0, 1.0);
+            float f0 = clamp(r0 * r0, 0.020, 0.24);
+            float omc = clamp(1.0 - c, 0.0, 1.0);
+            float omc2 = omc * omc;
+            float schlick = f0 + (1.0 - f0) * (omc2 * omc2 * omc);
             float sinTheta = sqrt(max(1.0 - c * c, 0.0));
             float innerDepthF = smoothstep(0.35, 1.00, sinTheta * (ior / 1.46));
 
@@ -1021,7 +1045,8 @@ object LiquidGlassShader {
             float env = exp(-(d * d) * 1.85) * (1.0 - smoothstep(0.52, 1.0, rp.z)) * rp.w;
             float slope = cos(d * 4.4) * env;
             float ca = abs(sin(d * 4.4)) * env;
-            float glint = pow(max(sin(d * 4.4 + 0.55), 0.0), 2.6) * env;
+            float glintBase = max(sin(d * 4.4 + 0.55), 0.0);
+            float glint = (glintBase > 0.0005 ? pow(glintBase, 2.6) : 0.0) * env;
             return float4(dir.x * slope * 26.0, dir.y * slope * 26.0, ca, glint);
         }
 
@@ -1051,11 +1076,13 @@ object LiquidGlassShader {
             envCol += mix(float3(0.94, 0.97, 1.0), ambAccent, 0.22) * horizonBand * 0.65;
 
             if (faceTag > 0.5) {
-                float strip1 = exp(-pow(abs(abs(faceUv.x) - 0.36) / mix(0.11, 0.34, rough), 2.0));
+                float strip1T = abs(abs(faceUv.x) - 0.36) / mix(0.11, 0.34, rough);
+                float strip1 = exp(-(strip1T * strip1T));
                 float stripLen = smoothstep(0.95 + blurW, 0.55 - blurW * 0.4, abs(faceUv.y));
                 envCol += float3(1.16, 1.12, 1.05) * strip1 * stripLen * hdrDamp;
             } else if (faceTag == 0.0) {
-                float sideStrip = exp(-pow(abs(abs(faceUv.x) - 0.42) / mix(0.12, 0.36, rough), 2.0));
+                float sideStripT = abs(abs(faceUv.x) - 0.42) / mix(0.12, 0.36, rough);
+                float sideStrip = exp(-(sideStripT * sideStripT));
                 envCol += mix(float3(0.80, 0.92, 1.0), ambAccent, 0.35) * sideStrip * smoothstep(-0.2, 0.7, faceUv.y) * 0.46 * hdrDamp;
             }
             return clamp(envCol, 0.0, 1.6);
@@ -1206,7 +1233,9 @@ object LiquidGlassShader {
                                     (float3(0.26, 0.86, 1.00) * gCyan   * 0.40) +
                                     (float3(0.22, 0.48, 1.00) * gCobalt * 0.32)) * waveDispGain;
 
-            float rimGlint = pow(max(0.5 + 0.5 * sin(dp.x * 3.0 - time * 2.4), 0.0001), 4.0) * rimMask * (0.42 + 0.38 * audioLevel);
+            float rgBase = max(0.5 + 0.5 * sin(dp.x * 3.0 - time * 2.4), 0.0);
+            float rgSq = rgBase * rgBase;
+            float rimGlint = (rgSq * rgSq) * rimMask * (0.42 + 0.38 * audioLevel);
             float3 dynamicRimColor = mix(float3(0.95, 0.98, 1.0), liveWallpaperTint, 0.46);
 
             // Real-Time 3D Cubemap & Specular Pass on the Droplet Dome & Metallic Rim
@@ -1224,7 +1253,8 @@ object LiquidGlassShader {
             float3 envCol = samplePhotoEnvCubemap(reflDir, envRoughness, ambientPrimary, ambientAccent);
 
             float ndv = clamp(dot(worldN, viewVec), 0.001, 1.0);
-            float f0Glass = clamp(pow((refractionIndex - 1.0) / (refractionIndex + 1.0), 2.0), 0.025, 0.18);
+            float r0Glass = (refractionIndex - 1.0) / max(refractionIndex + 1.0, 1.0);
+            float f0Glass = clamp(r0Glass * r0Glass, 0.025, 0.18);
             float schlickFresnel = f0Glass + (1.0 - f0Glass) * pow(max(1.0 - ndv, 0.0001), 5.0);
 
             float3 lightKeyDir = normalize(float3(-0.44 + sin(time * 0.42) * 0.18 + safeTilt.x * 0.45, 0.72 - safeTilt.y * 0.38, 0.54));
@@ -1359,11 +1389,12 @@ object LiquidGlassShader {
         }
 
         float3 toLinearFast(float3 c) {
-            return pow(max(c, float3(0.0)), float3(2.2));
+            float3 s = clamp(c, float3(0.0), float3(1.0));
+            return s * s;
         }
 
         float3 fromLinearFast(float3 c) {
-            return pow(clamp(c, float3(0.0), float3(1.0)), float3(1.0 / 2.2));
+            return sqrt(clamp(c, float3(0.0), float3(1.0)));
         }
 
         float2 clampShiftFast(float2 v, float maxPx) {
@@ -1530,8 +1561,10 @@ object LiquidGlassShader {
 
             // Subtle 3D curved glass inner wall depth
             float lowerCrystalZone = clamp(1.0 - darkMask * 0.90, 0.06, 1.0);
-            float innerWallShadow = exp(-pow((insideDepth - 3.0) / 2.8, 2.0)) * 0.11 * lowerCrystalZone;
-            float innerCausticRing = exp(-pow((insideDepth - 7.0) / 4.5, 2.0)) * lowerCrystalZone;
+            float innerWallT = (insideDepth - 3.0) / 2.8;
+            float innerCausticT = (insideDepth - 7.0) / 4.5;
+            float innerWallShadow = exp(-(innerWallT * innerWallT)) * 0.11 * lowerCrystalZone;
+            float innerCausticRing = exp(-(innerCausticT * innerCausticT)) * lowerCrystalZone;
             colLin *= (1.0 - innerWallShadow);
             colLin += toLinearFast(mix(float3(0.84, 0.90, 0.96), ambientAccent, 0.20 * ambStr)) * innerCausticRing * 0.04;
 
@@ -1582,8 +1615,11 @@ object LiquidGlassShader {
             float3 listenGlow = mix(float3(0.20, 0.82, 0.98), float3(0.58, 0.36, 0.96), 0.5 + 0.5 * normP.x) *
                 listenPool * (0.12 + 0.16 * bevelBand) * listenW * safeWaveVis * orbWeightSq;
 
-            float orbitA = pow(max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0), 4.0);
-            float orbitB = pow(max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0), 4.5);
+            float oaBase = max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0);
+            float oaSq = oaBase * oaBase;
+            float orbitA = oaSq * oaSq;
+            float obBase = max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0);
+            float orbitB = obBase > 0.0005 ? pow(obBase, 4.5) : 0.0;
             float3 thinkGlow = (float3(0.22, 0.82, 0.98) * orbitA + float3(0.96, 0.54, 0.24) * orbitB * 0.65) *
                 (0.14 * bevelBand) * thinkW * safeWaveVis * orbWeightSq;
 
@@ -1599,7 +1635,8 @@ object LiquidGlassShader {
             float lowerGlassRim = smoothstep(-0.18, 0.82, outNormal2D.y);
             float sideMeniscus = abs(outNormal2D.x) * smoothstep(-0.20, 0.50, normP.y) * 0.34;
             float2 keyDir2D = safeNorm2Fast(float2(-0.48 + tiltClamped.x * 0.36, -0.88 + tiltClamped.y * 0.26));
-            float topSoftCatch = pow(max(dot(outNormal2D, keyDir2D), 0.0), 3.0) * 0.14;
+            float keyDot = max(dot(outNormal2D, keyDir2D), 0.0);
+            float topSoftCatch = (keyDot * keyDot * keyDot) * 0.14;
             float directionalRimMask = clamp((0.06 + lowerGlassRim * 0.54 + sideMeniscus + topSoftCatch) * (0.35 + 0.65 * topCutoutFade), 0.04, 0.58);
 
             float3 directionalFresnelTint = mix(
@@ -1611,7 +1648,8 @@ object LiquidGlassShader {
             float topHighlight = smoothstep(0.18, -0.92, normP.y) * exp(-insideDepth * 0.10) * 0.18;
             float3 keyLightDir = safeNorm3Fast(float3(-0.38 + tiltClamped.x * 0.40, -0.78 + tiltClamped.y * 0.30, 0.68));
             float3 halfVec = safeNorm3Fast(keyLightDir + float3(0.0, 0.0, 1.0));
-            float studioSpec = pow(max(dot(surfNormal, halfVec), 0.0), 28.0) * (0.20 + 0.55 * edgeRatio) * lowerCrystalZone;
+            float ndhStudio = max(dot(surfNormal, halfVec), 0.0);
+            float studioSpec = (ndhStudio > 0.0005 ? pow(ndhStudio, 28.0) : 0.0) * (0.20 + 0.55 * edgeRatio) * lowerCrystalZone;
             float specMul = clamp(specularIntensity, 0.0, 1.8);
             float rimContribution = clamp((rimLine * 0.38 * directionalRimMask + fresnel * 0.24 * edgeRatio * lowerCrystalZone) * specMul, 0.0, 0.44);
             colLin += toLinearFast(directionalFresnelTint) * rimContribution;
@@ -1655,8 +1693,12 @@ object LiquidGlassShader {
             } else {
                 AGSL_SOURCE
             }
-            runCatching { RuntimeShader(primarySource) }.getOrNull()
-                ?: runCatching { RuntimeShader(AGSL_LIGHTWEIGHT_SOURCE) }.getOrNull()
+            runCatching { RuntimeShader(primarySource) }
+                .onFailure { Log.e("LiquidGlassShader", "Primary AGSL compile failed (lightweight=$useLightweight)", it) }
+                .getOrNull()
+                ?: runCatching { RuntimeShader(AGSL_LIGHTWEIGHT_SOURCE) }
+                    .onFailure { Log.e("LiquidGlassShader", "Lightweight AGSL fallback compile failed", it) }
+                    .getOrNull()
         }
 
         private val fallbackBitmap: Bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {

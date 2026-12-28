@@ -322,7 +322,7 @@ data class OverlayUiState(
     val isMicMuted: Boolean = false,
     val liveInputTranscript: String = "",
     val isVoicePlaceholderMode: Boolean = false,
-    val onlyShowOnGeminiActivation: Boolean = true,
+    val onlyShowOnGeminiActivation: Boolean = false,
     val isGeminiIntelligenceActive: Boolean = false,
     val isGeminiLiveSession: Boolean = false,
     val isOverlaySummoned: Boolean = false,
@@ -685,6 +685,8 @@ object OverlayRuntimeBus {
         _state.update {
             it.copy(
                 mode = initialMode,
+                isHostAppForeground = false,
+                isSuppressedByForegroundGemini = false,
                 isOverlaySummoned = true,
                 statusBadge = badge
             )
@@ -731,7 +733,7 @@ class OverlayPreferences(context: Context) {
     }
 
     fun isOnlyShowOnGeminiActivation(): Boolean =
-        prefs.getBoolean(KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION, true)
+        prefs.getBoolean(KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION, false)
 
     fun saveOnlyShowOnGeminiActivation(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION, enabled).apply()
