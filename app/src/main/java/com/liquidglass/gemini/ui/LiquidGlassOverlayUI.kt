@@ -76,11 +76,13 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -280,14 +282,16 @@ fun LiquidGlassOverlayUI(
     // Real-time kinetic ripple energy proportional to spring distance-to-target
     val morphEnergy = (abs(stageProgress - targetStage) * 2.6f).coerceIn(0f, 1f)
 
-    // Gate continuous frame clock strictly to active voice, morphing, or swipe gestures so
-    // settled idle Orb & static cards consume near-zero GPU/battery on Exynos 2100 / Mali-G78.
+    // Keep Siri Orb waves gently flowing at low power when idle, ramping up to 120fps
+    // during voice, morphing, or swipe gestures on Exynos 2100 / Mali-G78.
     val isOverlayActivelyAnimating = isLiveVoice ||
         state.audioLevel > 0.03f ||
         swipeAccumulator > 1f ||
         morphEnergy > 0.005f
-    LaunchedEffect(animateClock, isOverlayActivelyAnimating) {
-        if (!animateClock || !isOverlayActivelyAnimating) {
+    val isCompactOrbVisible = state.mode == OverlayMode.COMPACT_DROPLET
+    val shouldRunWaveClock = animateClock && (isOverlayActivelyAnimating || isCompactOrbVisible)
+    LaunchedEffect(shouldRunWaveClock, isOverlayActivelyAnimating) {
+        if (!shouldRunWaveClock) {
             return@LaunchedEffect
         }
         var startNanos = 0L
@@ -295,14 +299,14 @@ fun LiquidGlassOverlayUI(
         var lastAdvanceNanos = 0L
         val baseShaderTime = shaderTime
         while (true) {
-            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = true)
+            val delayMs = RenderPerfProfile.frameDelayMillis(isActivelyAnimating = isOverlayActivelyAnimating)
             if (delayMs > 0L) delay(delayMs)
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) {
                     startNanos = frameNanos
                     prevNanos = frameNanos
                 }
-                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isActivelyAnimating = true)) {
+                if (RenderPerfProfile.shouldAdvanceFrame(lastAdvanceNanos, frameNanos, isActivelyAnimating = isOverlayActivelyAnimating)) {
                     val dt = ((frameNanos - prevNanos) / 1_000_000_000f).coerceIn(0f, 0.08f)
                     prevNanos = frameNanos
                     lastAdvanceNanos = frameNanos
@@ -350,12 +354,11 @@ fun LiquidGlassOverlayUI(
         val scale = state.geometry.scale.coerceIn(0.75f, 1.35f)
         val clampedOrbDp = state.geometry.orbSizeDp.coerceIn(52f, 64f)
 
-        // Fail-safe circular Orb (52-64dp, default 60dp) so it can never shrink to a speck on One UI
-        val compactDiameter = (clampedOrbDp * scale).coerceIn(52f, 68f).dp
+        // Fail-safe organic water-droplet Siri Orb (52-64dp height, slightly wider silhouette like reference)
+        val compactHeight = (clampedOrbDp * scale).coerceIn(52f, 66f).dp
+        val compactWidth = (compactHeight * 1.18f)
             .coerceAtMost((availableWidth - 16.dp).coerceAtLeast(52.dp))
-        val compactWidth = compactDiameter
-        val compactHeight = compactDiameter
-        val compactRadius = compactDiameter * 0.5f
+        val compactRadius = compactHeight * 0.5f
 
         val askBarWidth = 378.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
         val askBarHeight = 82.dp
@@ -412,7 +415,7 @@ fun LiquidGlassOverlayUI(
         )
 
         val isCompact = state.mode == OverlayMode.COMPACT_DROPLET
-        val sideHalo = 20.dp
+        val sideHalo = if (isCompact) 14.dp else 20.dp
         val topHalo = if (isCompact) 20.dp else 6.dp
         val bottomHalo = if (isCompact) 20.dp else 34.dp
         val offsetX = if (applyGeometryOffsets && isCompact) state.geometry.offsetX.dp else 0.dp
@@ -639,70 +642,125 @@ fun LiquidGlassOverlayUI(
                     )
                     drawRect(brush = shaderBrush)
                 } else {
-                    // Fail-safe Native Compose Safe Glass: guaranteed 100% visible dark smoked glass,
-                    // specular Fresnel rim, and subtle Orb-only lower caustic glow (zero MediaProjection required).
+                    // Fail-safe Native Compose Safe Glass matching the Liquid Glass Siri Orb reference:
+                    // deep obsidian dome + animated silk orange/gold/white/cyan/violet waves +
+                    // translucent crystal lower lens pocket + soft ice-blue downward caustic halo.
                     val corner = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx)
                     val topLeft = Offset(sidePx, topPx)
                     val rectSize = androidx.compose.ui.geometry.Size(cardW, cardH)
-                    // Soft ambient outer shadow so the Orb stands out over both bright and OLED dark wallpapers
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            0f to Color.Black.copy(alpha = 0.42f),
-                            0.72f to Color.Black.copy(alpha = 0.16f),
-                            1f to Color.Transparent,
-                            center = Offset(size.width * 0.5f, topPx + cardH * 0.56f),
-                            radius = (maxOf(cardW, cardH) * 0.68f).coerceAtLeast(8f)
-                        ),
-                        topLeft = Offset((sidePx - 10f).coerceAtLeast(0f), (topPx - 4f).coerceAtLeast(0f)),
-                        size = androidx.compose.ui.geometry.Size(
-                            (cardW + 20f).coerceAtMost(size.width),
-                            (cardH + 18f).coerceAtMost(size.height)
-                        ),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radiusPx + 8f, radiusPx + 8f)
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            0f to Color(0xEB070910),
-                            0.55f to Color(0xDC0E1320),
-                            1f to Color(0xCC182034),
-                            startY = topPx,
-                            endY = topPx + cardH
-                        ),
-                        topLeft = topLeft,
-                        size = rectSize,
-                        cornerRadius = corner
-                    )
-                    // Subtle Orb-only inner lower caustic crescent (never crosses card text)
-                    if (stageProgress < 0.25f) {
-                        val orbGlowAlpha = (1f - stageProgress * 4f).coerceIn(0f, 1f) * (0.48f + voiceEnergy * 0.35f)
-                        drawRoundRect(
+                    val orbWeight = (1f - stageProgress * 2.8f).coerceIn(0f, 1f)
+                    val tNow = timeProvider()
+                    val waveDrive = 0.65f + voiceEnergy * 0.85f
+
+                    // Soft ice-blue/white caustic halo pooling beneath the orb onto the wallpaper
+                    if (orbWeight > 0.02f) {
+                        drawCircle(
                             brush = Brush.radialGradient(
-                                0f to Color(0xFF42C8FF).copy(alpha = orbGlowAlpha * 0.72f),
-                                0.45f to Color(0xFF8A5CF6).copy(alpha = orbGlowAlpha * 0.42f),
-                                0.78f to Color(0xFFF28B3C).copy(alpha = orbGlowAlpha * 0.22f),
+                                0f to Color(0xFFD8F0FF).copy(alpha = 0.52f * orbWeight),
+                                0.45f to Color(0xFF7AD2FF).copy(alpha = 0.24f * orbWeight),
                                 1f to Color.Transparent,
-                                center = Offset(size.width * 0.5f, topPx + cardH * 0.72f),
-                                radius = (cardW * 0.58f).coerceAtLeast(8f)
+                                center = Offset(size.width * 0.5f, topPx + cardH * 0.94f),
+                                radius = (cardW * 0.64f).coerceAtLeast(12f)
+                            ),
+                            center = Offset(size.width * 0.5f, topPx + cardH * 0.94f),
+                            radius = (cardW * 0.64f).coerceAtLeast(12f)
+                        )
+                    }
+
+                    // Deep glossy obsidian top dome transitioning to crystal-clear translucent lower glass
+                    val clipRoundPath = Path().apply {
+                        addRoundRect(
+                            androidx.compose.ui.geometry.RoundRect(
+                                left = sidePx,
+                                top = topPx,
+                                right = sidePx + cardW,
+                                bottom = topPx + cardH,
+                                cornerRadius = corner
+                            )
+                        )
+                    }
+                    clipPath(clipRoundPath) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color(0xF504060B),
+                                0.42f to Color(0xEB080C14),
+                                0.64f to Color(0x6E182236),
+                                1.00f to Color(0x382A3F64),
+                                startY = topPx,
+                                endY = topPx + cardH
                             ),
                             topLeft = topLeft,
                             size = rectSize,
                             cornerRadius = corner
                         )
+
+                        // Flowing silk Siri waves across the orb equator (strictly inside Orb)
+                        if (orbWeight > 0.02f) {
+                            val centerY = topPx + cardH * 0.51f
+                            val waveSpecs = listOf(
+                                Triple(Color(0xFFFF6D24).copy(alpha = 0.72f * orbWeight), -cardH * 0.055f, 1.00f),
+                                Triple(Color(0xFFFFC45C).copy(alpha = 0.68f * orbWeight), -cardH * 0.022f, -0.92f),
+                                Triple(Color(0xFFFDFEFF).copy(alpha = 0.90f * orbWeight), 0.0f, 1.12f),
+                                Triple(Color(0xFF38D4FF).copy(alpha = 0.76f * orbWeight), cardH * 0.036f, -1.04f),
+                                Triple(Color(0xFF7C5CFF).copy(alpha = 0.52f * orbWeight), cardH * 0.072f, 0.86f)
+                            )
+                            val steps = 28
+                            waveSpecs.forEachIndexed { idx, (color, baseYOffset, speedSign) ->
+                                val wavePath = Path()
+                                val amp = cardH * (0.048f + (idx % 2) * 0.014f) * waveDrive
+                                val strokeW = (cardH * if (idx == 2) 0.14f else 0.18f).coerceAtLeast(3f)
+                                for (s in 0..steps) {
+                                    val u = s.toFloat() / steps.toFloat()
+                                    val nx = u * 2f - 1f
+                                    val x = sidePx + u * cardW
+                                    val meniscusCurve = (nx * nx) * cardH * 0.10f
+                                    val phase = nx * (3.2f + idx * 0.45f) - tNow * (1.85f * speedSign) + idx * 0.9f
+                                    val y = centerY + baseYOffset + meniscusCurve +
+                                        kotlin.math.sin(phase.toDouble()).toFloat() * amp
+                                    if (s == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+                                }
+                                drawPath(
+                                    path = wavePath,
+                                    color = color,
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                )
+                            }
+
+                            // Iconic curved crystal lower lens refraction pocket
+                            val pocketW = cardW * 0.62f
+                            val pocketH = cardH * 0.28f
+                            val pocketLeft = sidePx + (cardW - pocketW) * 0.5f
+                            val pocketTop = topPx + cardH * 0.63f
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    0f to Color.White.copy(alpha = 0.46f * orbWeight),
+                                    0.5f to Color(0xFF7AD7FF).copy(alpha = 0.34f * orbWeight),
+                                    1f to Color(0xFFFFC994).copy(alpha = 0.42f * orbWeight),
+                                    start = Offset(pocketLeft, pocketTop),
+                                    end = Offset(pocketLeft + pocketW, pocketTop + pocketH)
+                                ),
+                                topLeft = Offset(pocketLeft, pocketTop),
+                                size = androidx.compose.ui.geometry.Size(pocketW, pocketH),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(pocketH * 0.5f, pocketH * 0.5f),
+                                style = Stroke(width = 1.1f * density.density)
+                            )
+                        }
                     }
-                    // Curved glass Fresnel specular rim
+
+                    // Curved glass Fresnel specular outer rim
                     drawRoundRect(
                         brush = Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = 0.26f),
-                            0.35f to Color.White.copy(alpha = 0.10f),
-                            0.72f to Color(0xFF7AD7FF).copy(alpha = 0.46f),
-                            1.0f to Color.White.copy(alpha = 0.62f),
+                            0.0f to Color.White.copy(alpha = 0.24f),
+                            0.35f to Color.White.copy(alpha = 0.12f),
+                            0.72f to Color(0xFF8BE0FF).copy(alpha = 0.60f),
+                            1.0f to Color(0xFFFFDFC0).copy(alpha = 0.68f),
                             start = topLeft,
                             end = Offset(topLeft.x + cardW, topLeft.y + cardH)
                         ),
                         topLeft = topLeft,
                         size = rectSize,
                         cornerRadius = corner,
-                        style = Stroke(width = 1.35f * density.density)
+                        style = Stroke(width = 1.45f * density.density)
                     )
                 }
             }

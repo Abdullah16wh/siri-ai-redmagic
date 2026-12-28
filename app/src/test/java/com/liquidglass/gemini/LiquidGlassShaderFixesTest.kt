@@ -54,4 +54,20 @@ class LiquidGlassShaderFixesTest {
             assertFalse("$name must not call pow((insideDepth", src.contains("pow((insideDepth"))
         }
     }
+
+    @Test
+    fun `AGSL shaders define luminous Siri waves and lower droplet lens pocket without duplicate declarations`() {
+        val sources = listOf(
+            "AGSL_SOURCE" to LiquidGlassShader.AGSL_SOURCE,
+            "AGSL_LIGHTWEIGHT_SOURCE" to LiquidGlassShader.AGSL_LIGHTWEIGHT_SOURCE
+        )
+        for ((name, src) in sources) {
+            assertTrue("$name must render equator siriRainbowWave", src.contains("siriRainbowWave"))
+            assertTrue("$name must render curved lower crystal pocketLip", src.contains("pocketLip"))
+            assertFalse("$name must not contain placeholder identifiers", src.contains("placeholder"))
+            val horizonCount = Regex("""float\s+horizonCurve\s*=""").findAll(src).count()
+            assertEquals("$name must declare horizonCurve exactly once", 1, horizonCount)
+        }
+    }
 }
+

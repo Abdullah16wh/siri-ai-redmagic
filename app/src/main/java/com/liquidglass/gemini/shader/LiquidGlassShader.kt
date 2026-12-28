@@ -495,9 +495,18 @@ object LiquidGlassShader {
             float tiltZ = sqrt(max(1.0 - dot(tiltXY, tiltXY), 0.12));
             float3 glassNormal = safeNormalize3(float3(tiltXY.x, tiltXY.y, tiltZ));
 
-            // Deep #06070A smoked obsidian canopy -> adaptive high-contrast scrim for legibility
-            float horizonCurve = 0.08 + 0.12 * (normP.x * normP.x);
-            float dropletDark = smoothstep(0.46, -0.14, normP.y - horizonCurve) * 0.38 + 0.56;
+            // Deep glossy obsidian top dome -> crystal-clear lower magnifying droplet window (Orb only)
+            // while preserving high-contrast smoked scrims for Ask/Card/Half legibility
+            float horizonCurve = -0.02 + 0.16 * (normP.x * normP.x);
+            float pocketY0 = (normP.y - 0.56) / 0.30;
+            float pocketX0 = normP.x / 0.64;
+            float pocketDist0 = length(float2(pocketX0, pocketY0));
+            float pocketClear0 = smoothstep(1.02, 0.70, pocketDist0) * smoothstep(0.22, 0.40, normP.y);
+            float dropletDark = clamp(
+                smoothstep(0.30, -0.22, normP.y - horizonCurve) * 0.86 + 0.08 - pocketClear0 * 0.05,
+                0.04,
+                0.96
+            );
             float askBarDark = mix(0.87, 0.36, smoothstep(0.18, 0.92, normP.y));
             float expandedDark = mix(0.88, 0.83, smoothstep(-0.35, 0.85, normP.y));
 
@@ -674,51 +683,61 @@ object LiquidGlassShader {
             float midSpec = (spec1.x + spec1.y + spec2.x + spec2.y) * 0.25;
             float highSpec = (spec2.z + spec2.w + spec3.x + spec3.y) * 0.25;
 
-            float waveEnergy = clamp(0.42 + activeEnergy * 0.95 + avgSpecEnergy * 0.75 + morphGlow * 0.35, 0.42, 1.60);
+            float waveEnergy = clamp(0.56 + activeEnergy * 1.05 + avgSpecEnergy * 0.80 + morphGlow * 0.40, 0.56, 1.75);
             float2 waveP = normP - safeTilt * float2(0.06, -0.04) * parallaxScale;
             // Placed strictly in lower hemisphere of Orb below the #06070A obsidian dome
-            float arcBaseY = 0.18 + 0.15 * (waveP.x * waveP.x);
+            // Equator-sweeping luminous Siri silk waves (orange -> gold -> pearlescent white -> ice cyan -> violet)
+            // Strictly gated by orbWeightSq so Ask/Card/Half text stays 100% razor-crisp.
+            float arcBaseY = 0.02 + 0.15 * (waveP.x * waveP.x);
             float dyWave = waveP.y - arcBaseY;
-            float xTaper = smoothstep(0.92, 0.18, abs(normP.x));
-            float xTaperSoft = xTaper * xTaper;
-            float yBandEnv = smoothstep(-0.24, -0.02, dyWave) * (1.0 - smoothstep(0.14, 0.38, dyWave));
+            float xTaper = smoothstep(0.99, 0.16, abs(normP.x));
+            float xTaperSoft = xTaper * (0.45 + 0.55 * xTaper);
+            float yBandEnv = smoothstep(-0.36, -0.06, dyWave) * (1.0 - smoothstep(0.22, 0.48, dyWave));
 
-            float wSpeed = 1.6 + activeEnergy * 1.8 + listenWeight * 0.5 + speakWeight * 0.6;
-            float yOrange = -0.036 + sin(waveP.x * 3.8 - time * wSpeed) * (0.024 * waveEnergy) +
-                cos(waveP.x * 6.0 + time * 1.5) * (0.008 * waveEnergy * (0.4 + lowSpec));
-            float yGold   = -0.014 + cos(waveP.x * 4.4 + time * (wSpeed * 0.92) + 0.7) * (0.020 * waveEnergy);
-            float yWhite  =  0.004 + sin(waveP.x * 3.6 - time * (wSpeed * 1.05) + 1.1) * (0.016 * waveEnergy);
-            float yCyan   =  0.030 + cos(waveP.x * 4.2 + time * (wSpeed * 0.96) + 1.8) * (0.024 * waveEnergy) +
-                sin(waveP.x * 6.8 - time * 1.9) * (0.008 * waveEnergy * (0.4 + midSpec));
-            float yCobalt =  0.058 + sin(waveP.x * 3.4 - time * (wSpeed * 1.10) + 2.5) * (0.026 * waveEnergy);
-            float yViolet =  0.082 + cos(waveP.x * 4.6 + time * (wSpeed * 0.88) + 3.2) * (0.022 * waveEnergy * (0.5 + highSpec));
+            float wSpeed = 1.85 + activeEnergy * 2.1 + listenWeight * 0.65 + speakWeight * 0.75;
+            float yOrange = -0.068 + sin(waveP.x * 3.4 - time * wSpeed) * (0.042 * waveEnergy) +
+                cos(waveP.x * 6.2 + time * (wSpeed * 0.82)) * (0.016 * waveEnergy * (0.5 + lowSpec));
+            float yGold   = -0.028 + cos(waveP.x * 4.0 + time * (wSpeed * 0.92) + 0.6) * (0.036 * waveEnergy) +
+                sin(waveP.x * 5.4 - time * 1.4) * (0.012 * waveEnergy);
+            float yWhite  =  0.004 + sin(waveP.x * 3.2 - time * (wSpeed * 1.08) + 1.1) * (0.030 * waveEnergy) +
+                cos(waveP.x * 5.8 + time * (wSpeed * 0.75)) * (0.012 * waveEnergy);
+            float yCyan   =  0.044 + cos(waveP.x * 3.8 + time * (wSpeed * 0.96) + 1.8) * (0.040 * waveEnergy) +
+                sin(waveP.x * 6.4 - time * 1.9) * (0.016 * waveEnergy * (0.5 + midSpec));
+            float yCobalt =  0.084 + sin(waveP.x * 3.2 - time * (wSpeed * 1.12) + 2.4) * (0.042 * waveEnergy);
+            float yViolet =  0.118 + cos(waveP.x * 4.2 + time * (wSpeed * 0.86) + 3.1) * (0.036 * waveEnergy * (0.6 + highSpec));
 
-            float gOrange = exp(-abs(dyWave - yOrange) / 0.034) * xTaperSoft;
-            float gGold   = exp(-abs(dyWave - yGold)   / 0.028) * xTaperSoft;
-            float gWhite  = exp(-abs(dyWave - yWhite)  / 0.022) * xTaperSoft;
-            float gCore   = exp(-abs(dyWave - yWhite)  / 0.011) * xTaperSoft;
-            float gCyan   = exp(-abs(dyWave - yCyan)   / 0.036) * xTaperSoft;
-            float gCobalt = exp(-abs(dyWave - yCobalt) / 0.042) * xTaperSoft;
-            float gViolet = exp(-abs(dyWave - yViolet) / 0.046) * xTaperSoft;
+            float gOrange = exp(-abs(dyWave - yOrange) / 0.056) * xTaperSoft;
+            float gGold   = exp(-abs(dyWave - yGold)   / 0.046) * xTaperSoft;
+            float gWhite  = exp(-abs(dyWave - yWhite)  / 0.038) * xTaperSoft;
+            float gCore   = exp(-abs(dyWave - yWhite)  / 0.018) * xTaperSoft;
+            float gCyan   = exp(-abs(dyWave - yCyan)   / 0.054) * xTaperSoft;
+            float gCobalt = exp(-abs(dyWave - yCobalt) / 0.062) * xTaperSoft;
+            float gViolet = exp(-abs(dyWave - yViolet) / 0.068) * xTaperSoft;
 
-            float siriVis = clamp(orbWeightSq * 0.82, 0.0, 0.85) * safeWaveVis * yBandEnv;
-            float waveShimmer = 0.88 + 0.12 * sin(waveP.x * 3.2 - time * 2.1 + activeEnergy * 1.6);
+            float siriVis = clamp(orbWeightSq * 0.98, 0.0, 1.0) * safeWaveVis * yBandEnv;
+            float waveShimmer = 0.90 + 0.14 * sin(waveP.x * 3.0 - time * 2.2 + activeEnergy * 1.8);
             float3 siriRainbowWave = (
-                float3(0.95, 0.38, 0.12) * gOrange * 0.24 +
-                float3(0.98, 0.72, 0.26) * gGold   * 0.22 +
-                float3(0.96, 0.97, 1.00) * (gWhite * 0.22 + gCore * 0.24) +
-                float3(0.18, 0.82, 0.98) * gCyan   * 0.28 +
-                float3(0.24, 0.44, 0.96) * gCobalt * 0.24 +
-                float3(0.68, 0.30, 0.96) * gViolet * (0.18 + highSpec * 0.16)
-            ) * siriVis * waveShimmer * (0.76 + 0.34 * activeEnergy);
+                float3(1.00, 0.44, 0.12) * gOrange * 0.62 +
+                float3(1.00, 0.78, 0.36) * gGold   * 0.54 +
+                float3(0.98, 0.99, 1.00) * (gWhite * 0.58 + gCore * 0.56) +
+                float3(0.22, 0.84, 1.00) * gCyan   * 0.66 +
+                float3(0.28, 0.50, 0.98) * gCobalt * 0.46 +
+                float3(0.68, 0.36, 0.98) * gViolet * (0.36 + highSpec * 0.24)
+            ) * siriVis * waveShimmer * (0.86 + 0.34 * activeEnergy);
 
-            // Subtle state-reactive glow strictly gated by orbWeightSq (zero text washout in Ask/Card)
-            float2 listenCenterA = float2(-0.40 + sin(time * 1.15) * 0.14, 0.12 + cos(time * 0.95) * 0.12);
-            float2 listenCenterB = float2( 0.40 + cos(time * 1.05) * 0.14, 0.22 + sin(time * 1.20) * 0.12);
-            float listenPoolA = exp(-dot(normP - listenCenterA, normP - listenCenterA) * 2.8) * (0.24 + lowSpec * 0.55 + activeEnergy * 0.30);
-            float listenPoolB = exp(-dot(normP - listenCenterB, normP - listenCenterB) * 2.8) * (0.22 + midSpec * 0.55 + highSpec * 0.40 + activeEnergy * 0.28);
-            float3 listenGlow = (float3(0.20, 0.82, 0.98) * listenPoolA + float3(0.56, 0.36, 0.96) * listenPoolB) *
-                (0.12 + 0.18 * bevelBand) * listenWeight * safeWaveVis * orbWeightSq;
+            // Curved crystal lower lens refraction meniscus (iconic water-droplet pocket below waves)
+            float pocketUpperMask = smoothstep(0.14, 0.30, normP.y) * (1.0 - smoothstep(0.84, 0.98, normP.y));
+            float pocketLip = exp(-abs(pocketDist0 - 0.92) / 0.085) * pocketUpperMask * orbWeightSq;
+            float3 pocketGlint = mix(float3(0.76, 0.90, 1.00), float3(1.00, 0.84, 0.68), smoothstep(-0.3, 0.7, normP.x)) *
+                (pocketLip * 0.28);
+
+            // Complementary state-reactive volumetric edge glow (orb-only so card text stays razor crisp)
+            float2 listenCenterA = float2(-0.40 + sin(time * 1.15) * 0.14, 0.06 + cos(time * 0.95) * 0.12);
+            float2 listenCenterB = float2( 0.40 + cos(time * 1.05) * 0.14, 0.14 + sin(time * 1.20) * 0.12);
+            float listenPoolA = exp(-dot(normP - listenCenterA, normP - listenCenterA) * 2.6) * (0.28 + lowSpec * 0.60 + activeEnergy * 0.34);
+            float listenPoolB = exp(-dot(normP - listenCenterB, normP - listenCenterB) * 2.6) * (0.26 + midSpec * 0.60 + highSpec * 0.42 + activeEnergy * 0.30);
+            float3 listenGlow = (float3(0.20, 0.84, 1.00) * listenPoolA + float3(0.62, 0.38, 0.98) * listenPoolB) *
+                (0.16 + 0.22 * bevelBand) * listenWeight * safeWaveVis * orbWeightSq;
 
             float oaBase = max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0);
             float oaSq = oaBase * oaBase;
@@ -726,15 +745,15 @@ object LiquidGlassShader {
             float obBase = max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0);
             float orbitWaveB = obBase > 0.0005 ? pow(obBase, 4.5) : 0.0;
             float3 thinkGlow = (
-                float3(0.22, 0.82, 0.98) * orbitWaveA +
-                float3(0.96, 0.54, 0.24) * orbitWaveB * 0.65
-            ) * (0.14 * bevelBand) * thinkWeight * safeWaveVis * orbWeightSq;
+                float3(0.22, 0.84, 1.00) * orbitWaveA +
+                float3(0.98, 0.56, 0.24) * orbitWaveB * 0.72
+            ) * (0.18 * bevelBand) * thinkWeight * safeWaveVis * orbWeightSq;
 
             float speakBreath = 0.55 + 0.45 * sin(time * 2.8 + normP.x * 1.2);
-            float3 speakGlow = mix(float3(0.96, 0.56, 0.24), float3(0.24, 0.84, 0.98), 0.5 + 0.5 * sin(angleAround * 0.8 - time * 1.4)) *
-                (bevelBand * speakBreath * 0.14) * speakWeight * safeWaveVis * orbWeightSq;
+            float3 speakGlow = mix(float3(0.98, 0.56, 0.24), float3(0.24, 0.86, 1.00), 0.5 + 0.5 * sin(angleAround * 0.8 - time * 1.4)) *
+                (bevelBand * speakBreath * 0.18) * speakWeight * safeWaveVis * orbWeightSq;
 
-            float3 volumetricLight = (siriRainbowWave + listenGlow + thinkGlow + speakGlow) * prismDispGain;
+            float3 volumetricLight = (siriRainbowWave + pocketGlint + listenGlow + thinkGlow + speakGlow) * prismDispGain;
             glassBodyLin += toLinearSrgb(clamp(volumetricLight, float3(0.0), float3(1.0)));
 
             float particleActivity = clamp(max(activeEnergy * 0.92, max(avgSpecEnergy * 1.75, voicePulse * 0.90)) * (0.20 + 0.80 * audioRefrGain), 0.0, 1.40);
@@ -848,32 +867,34 @@ object LiquidGlassShader {
                 toLinearSrgb(directionalRimTint * chromaticRimEdge) * rimGain;
             float3 finalColor = clamp(fromLinearSrgb(litLin) + float3(oledDither(fragCoord)), float3(0.0), float3(1.0));
 
-            // Live overlay transparency when no backdrop is bound
-            float volLum = clamp(max(volumetricLight.r, max(volumetricLight.g, volumetricLight.b)) * 1.15, 0.0, 0.85);
+            // Live overlay transparency when no backdrop is bound:
+            // Deep obsidian dome + glowing waves stay opaque while the lower crystal lens stays translucent!
+            float volLum = clamp(max(volumetricLight.r, max(volumetricLight.g, volumetricLight.b)) * 1.25, 0.0, 0.96);
             float cubemapLum = clamp((schlickFresnel * 0.36 * envGain * glassClarity) + (specKey + specRim) * 0.28 * specGain * bevelCrystalMask, 0.0, 0.65);
             float bodyAlpha = 1.0;
             if (hasBackdrop < 0.5) {
-                float dropletAlpha = mix(0.68, 0.96, darkMask);
+                float dropletAlpha = mix(0.26, 0.96, darkMask);
                 float panelAlpha = mix(0.76, 0.93, darkMask);
                 float baseLiveAlpha = mix(panelAlpha, dropletAlpha, dropletWeight);
-                float featureVisibility = clamp(baseLiveAlpha + volLum * 0.35 + rimGain * 0.35 + cubemapLum * 0.22 + rippleGlint * 0.16, 0.62, 0.97);
+                float minFloor = mix(0.62, 0.24, dropletWeight);
+                float featureVisibility = clamp(baseLiveAlpha + volLum * 0.62 + rimGain * 0.55 + cubemapLum * 0.24 + rippleGlint * 0.16, minFloor, 0.98);
                 bodyAlpha = featureVisibility;
             }
 
-            // Smooth 1px SDF AA + strict premultiplied alpha output
+            // Smooth 1px SDF AA + soft ice-blue/white downward caustic halo + strict premultiplied alpha output
             float edgeFactor = smoothstep(1.0, -1.0, dist);
             float bodyOutAlpha = clamp(edgeFactor * bodyAlpha, 0.0, 1.0);
             if (dist > -1.0) {
                 float extDist = max(dist, 0.0);
-                float causticHalo = exp(-extDist * 0.062) * belowMask *
-                    (0.14 * orbWeightSq + 0.05 * askBarWeight + 0.04 * expandedWeight + 0.08 * activeEnergy * orbWeightSq + 0.06 * morphGlow);
-                float3 causticTint = mix(float3(0.76, 0.88, 0.98), dynamicAmbient, 0.35 * ambStr);
-                float3 causticCore = mix(causticTint, float3(0.95, 0.97, 1.0), exp(-extDist * 0.14));
-                float tightContact = exp(-extDist * 0.16) * mix(0.20, 0.28, clamp(stageProgress, 0.0, 1.0));
-                float broadAmbient = exp(-extDist * 0.052) * mix(0.16, 0.24, clamp(stageProgress, 0.0, 1.0)) * (0.45 + 0.55 * belowMask);
-                float shadowAlpha = clamp(tightContact + broadAmbient * (1.0 - belowMask * 0.40), 0.0, 0.40);
-                float extAlpha = clamp(causticHalo + shadowAlpha, 0.0, 0.62);
-                float3 extRgb = clamp(causticCore * causticHalo, float3(0.0), float3(extAlpha));
+                float causticHalo = exp(-extDist * 0.052) * belowMask *
+                    (0.36 * orbWeightSq + 0.05 * askBarWeight + 0.04 * expandedWeight + 0.14 * activeEnergy * orbWeightSq + 0.08 * morphGlow);
+                float3 causticTint = mix(float3(0.78, 0.91, 1.00), dynamicAmbient, 0.22 * ambStr);
+                float3 causticCore = mix(causticTint, float3(0.97, 0.99, 1.00), exp(-extDist * 0.11));
+                float tightContact = exp(-extDist * 0.16) * mix(0.16, 0.26, clamp(stageProgress, 0.0, 1.0));
+                float broadAmbient = exp(-extDist * 0.052) * mix(0.12, 0.22, clamp(stageProgress, 0.0, 1.0)) * (0.45 + 0.55 * belowMask);
+                float shadowAlpha = clamp(tightContact + broadAmbient * (1.0 - belowMask * 0.45), 0.0, 0.36);
+                float extAlpha = clamp(causticHalo + shadowAlpha, 0.0, 0.72);
+                float3 extRgb = clamp(causticCore * causticHalo * 0.92, float3(0.0), float3(extAlpha));
                 float3 blendedRgb = mix(extRgb, finalColor * bodyAlpha, edgeFactor);
                 float blendedAlpha = clamp(mix(extAlpha, bodyAlpha, edgeFactor), 0.0, 1.0);
                 return half4(half3(clamp(blendedRgb, float3(0.0), float3(blendedAlpha))), half(blendedAlpha));
@@ -1550,9 +1571,17 @@ object LiquidGlassShader {
             float ndv = clamp(surfNormal.z, 0.03, 1.0);
             float fresnel = schlickFresnelFast(ndv, baseIor);
 
-            // Deep #06070A smoked obsidian canopy + adaptive dark scrim so white text always pops cleanly
-            float horizonCurve = 0.08 + 0.12 * (normP.x * normP.x);
-            float dropletDark = smoothstep(0.46, -0.14, normP.y - horizonCurve) * 0.38 + 0.56;
+            // Deep glossy obsidian top dome -> crystal-clear lower magnifying droplet window (Orb only)
+            float horizonCurve = -0.02 + 0.16 * (normP.x * normP.x);
+            float pocketY0 = (normP.y - 0.56) / 0.30;
+            float pocketX0 = normP.x / 0.64;
+            float pocketDist0 = length(float2(pocketX0, pocketY0));
+            float pocketClear0 = smoothstep(1.02, 0.70, pocketDist0) * smoothstep(0.22, 0.40, normP.y);
+            float dropletDark = clamp(
+                smoothstep(0.30, -0.22, normP.y - horizonCurve) * 0.86 + 0.08 - pocketClear0 * 0.05,
+                0.04,
+                0.96
+            );
             float askDark = mix(0.87, 0.36, smoothstep(0.18, 0.92, normP.y));
             float expDark = mix(0.88, 0.83, smoothstep(-0.35, 0.85, normP.y));
             float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.96);
@@ -1569,7 +1598,7 @@ object LiquidGlassShader {
             colLin *= (1.0 - innerWallShadow);
             colLin += toLinearFast(mix(float3(0.84, 0.90, 0.96), ambientAccent, 0.20 * ambStr)) * innerCausticRing * 0.04;
 
-            // Orb-only curved Siri rainbow prism wave (strictly gated by orbFactor^2 -> zero leak in Ask/Card/Half!)
+            // Orb-only equator-sweeping luminous Siri silk waves (strictly gated by orbWeightSq -> zero leak in Ask/Card/Half!)
             float listenW = clamp(1.0 - abs(stateMode - 1.0), 0.0, 1.0);
             float thinkW  = clamp(1.0 - abs(stateMode - 2.0), 0.0, 1.0);
             float speakW  = clamp(1.0 - abs(stateMode - 3.0), 0.0, 1.0);
@@ -1580,55 +1609,61 @@ object LiquidGlassShader {
             float midSpec = (spec1.x + spec1.y + spec2.x + spec2.y) * 0.25;
             float highSpec = (spec2.z + spec2.w + spec3.x + spec3.y) * 0.25;
 
-            float waveEnergy = clamp(0.42 + activeEnergy * 0.95 + avgSpec * 0.75 + morphGlow * 0.35, 0.42, 1.60);
+            float waveEnergy = clamp(0.56 + activeEnergy * 1.05 + avgSpec * 0.80 + morphGlow * 0.40, 0.56, 1.75);
             float2 waveP = normP - tiltClamped * float2(0.06, -0.04) * clamp(parallaxDepth, 0.0, 1.5);
-            float arcBaseY = 0.18 + 0.15 * (waveP.x * waveP.x);
+            float arcBaseY = 0.02 + 0.15 * (waveP.x * waveP.x);
             float dyWave = waveP.y - arcBaseY;
-            float xTaper = smoothstep(0.92, 0.18, abs(normP.x));
-            float xTaperSoft = xTaper * xTaper;
-            float yBandEnv = smoothstep(-0.24, -0.02, dyWave) * (1.0 - smoothstep(0.14, 0.38, dyWave));
+            float xTaper = smoothstep(0.99, 0.16, abs(normP.x));
+            float xTaperSoft = xTaper * (0.45 + 0.55 * xTaper);
+            float yBandEnv = smoothstep(-0.36, -0.06, dyWave) * (1.0 - smoothstep(0.22, 0.48, dyWave));
 
-            float wSpeed = 1.6 + activeEnergy * 1.8 + listenW * 0.5 + speakW * 0.6;
-            float wOrange = exp(-abs(dyWave - (-0.036 + sin(waveP.x * 3.8 - time * wSpeed) * 0.024 * waveEnergy)) / 0.034) * xTaperSoft;
-            float wGold   = exp(-abs(dyWave - (-0.014 + cos(waveP.x * 4.4 + time * (wSpeed * 0.92) + 0.7) * 0.020 * waveEnergy)) / 0.028) * xTaperSoft;
-            float wWhite  = exp(-abs(dyWave - ( 0.004 + sin(waveP.x * 3.6 - time * (wSpeed * 1.05) + 1.1) * 0.016 * waveEnergy)) / 0.022) * xTaperSoft;
-            float wCore   = exp(-abs(dyWave - ( 0.004 + sin(waveP.x * 3.6 - time * (wSpeed * 1.05) + 1.1) * 0.016 * waveEnergy)) / 0.011) * xTaperSoft;
-            float wCyan   = exp(-abs(dyWave - ( 0.030 + cos(waveP.x * 4.2 + time * (wSpeed * 0.96) + 1.8) * 0.024 * waveEnergy)) / 0.036) * xTaperSoft;
-            float wCobalt = exp(-abs(dyWave - ( 0.058 + sin(waveP.x * 3.4 - time * (wSpeed * 1.10) + 2.5) * 0.026 * waveEnergy)) / 0.042) * xTaperSoft;
-            float wViolet = exp(-abs(dyWave - ( 0.082 + cos(waveP.x * 4.6 + time * (wSpeed * 0.88) + 3.2) * 0.022 * waveEnergy)) / 0.046) * xTaperSoft;
+            float wSpeed = 1.85 + activeEnergy * 2.1 + listenW * 0.65 + speakW * 0.75;
+            float wOrange = exp(-abs(dyWave - (-0.068 + sin(waveP.x * 3.4 - time * wSpeed) * 0.042 * waveEnergy)) / 0.056) * xTaperSoft;
+            float wGold   = exp(-abs(dyWave - (-0.028 + cos(waveP.x * 4.0 + time * (wSpeed * 0.92) + 0.6) * 0.036 * waveEnergy)) / 0.046) * xTaperSoft;
+            float wWhite  = exp(-abs(dyWave - ( 0.004 + sin(waveP.x * 3.2 - time * (wSpeed * 1.08) + 1.1) * 0.030 * waveEnergy)) / 0.038) * xTaperSoft;
+            float wCore   = exp(-abs(dyWave - ( 0.004 + sin(waveP.x * 3.2 - time * (wSpeed * 1.08) + 1.1) * 0.030 * waveEnergy)) / 0.018) * xTaperSoft;
+            float wCyan   = exp(-abs(dyWave - ( 0.044 + cos(waveP.x * 3.8 + time * (wSpeed * 0.96) + 1.8) * 0.040 * waveEnergy)) / 0.054) * xTaperSoft;
+            float wCobalt = exp(-abs(dyWave - ( 0.084 + sin(waveP.x * 3.2 - time * (wSpeed * 1.12) + 2.4) * 0.042 * waveEnergy)) / 0.062) * xTaperSoft;
+            float wViolet = exp(-abs(dyWave - ( 0.118 + cos(waveP.x * 4.2 + time * (wSpeed * 0.86) + 3.1) * 0.036 * waveEnergy)) / 0.068) * xTaperSoft;
 
-            float siriVis = clamp(orbWeightSq * 0.82, 0.0, 0.85) * safeWaveVis * yBandEnv;
-            float waveShimmer = 0.88 + 0.12 * sin(waveP.x * 3.2 - time * 2.1 + activeEnergy * 1.6);
+            float siriVis = clamp(orbWeightSq * 0.98, 0.0, 1.0) * safeWaveVis * yBandEnv;
+            float waveShimmer = 0.90 + 0.14 * sin(waveP.x * 3.0 - time * 2.2 + activeEnergy * 1.8);
             float3 siriRainbowWave = (
-                float3(0.95, 0.38, 0.12) * wOrange * 0.24 +
-                float3(0.98, 0.72, 0.26) * wGold   * 0.22 +
-                float3(0.96, 0.97, 1.00) * (wWhite * 0.22 + wCore * 0.24) +
-                float3(0.18, 0.82, 0.98) * wCyan   * 0.28 +
-                float3(0.24, 0.44, 0.96) * wCobalt * 0.24 +
-                float3(0.68, 0.30, 0.96) * wViolet * (0.18 + highSpec * 0.16)
-            ) * siriVis * waveShimmer * (0.76 + 0.34 * activeEnergy);
+                float3(1.00, 0.44, 0.12) * wOrange * 0.62 +
+                float3(1.00, 0.78, 0.36) * wGold   * 0.54 +
+                float3(0.98, 0.99, 1.00) * (wWhite * 0.58 + wCore * 0.56) +
+                float3(0.22, 0.84, 1.00) * wCyan   * 0.66 +
+                float3(0.28, 0.50, 0.98) * wCobalt * 0.46 +
+                float3(0.68, 0.36, 0.98) * wViolet * (0.36 + highSpec * 0.24)
+            ) * siriVis * waveShimmer * (0.86 + 0.34 * activeEnergy);
+
+            // Curved crystal lower lens refraction meniscus (water-droplet pocket below waves)
+            float pocketUpperMask = smoothstep(0.14, 0.30, normP.y) * (1.0 - smoothstep(0.84, 0.98, normP.y));
+            float pocketLip = exp(-abs(pocketDist0 - 0.92) / 0.085) * pocketUpperMask * orbWeightSq;
+            float3 pocketGlint = mix(float3(0.76, 0.90, 1.00), float3(1.00, 0.84, 0.68), smoothstep(-0.3, 0.7, normP.x)) *
+                (pocketLip * 0.28);
 
             // Complementary state-reactive volumetric edge glow (orb-only so card text stays razor crisp)
-            float2 listenPtA = float2(-0.40 + sin(time * 1.15) * 0.14, 0.12 + cos(time * 0.95) * 0.12);
-            float2 listenPtB = float2( 0.40 + cos(time * 1.05) * 0.14, 0.22 + sin(time * 1.20) * 0.12);
-            float listenPool = (exp(-dot(normP - listenPtA, normP - listenPtA) * 2.8) + exp(-dot(normP - listenPtB, normP - listenPtB) * 2.8)) *
-                (0.24 + activeEnergy * 0.38 + (lowSpec + midSpec) * 0.28);
-            float3 listenGlow = mix(float3(0.20, 0.82, 0.98), float3(0.58, 0.36, 0.96), 0.5 + 0.5 * normP.x) *
-                listenPool * (0.12 + 0.16 * bevelBand) * listenW * safeWaveVis * orbWeightSq;
+            float2 listenPtA = float2(-0.40 + sin(time * 1.15) * 0.14, 0.06 + cos(time * 0.95) * 0.12);
+            float2 listenPtB = float2( 0.40 + cos(time * 1.05) * 0.14, 0.14 + sin(time * 1.20) * 0.12);
+            float listenPool = (exp(-dot(normP - listenPtA, normP - listenPtA) * 2.6) + exp(-dot(normP - listenPtB, normP - listenPtB) * 2.6)) *
+                (0.28 + activeEnergy * 0.42 + (lowSpec + midSpec) * 0.30);
+            float3 listenGlow = mix(float3(0.20, 0.84, 1.00), float3(0.62, 0.38, 0.98), 0.5 + 0.5 * normP.x) *
+                listenPool * (0.16 + 0.22 * bevelBand) * listenW * safeWaveVis * orbWeightSq;
 
             float oaBase = max(0.5 + 0.5 * cos(angleAround - time * 2.4), 0.0);
             float oaSq = oaBase * oaBase;
             float orbitA = oaSq * oaSq;
             float obBase = max(0.5 + 0.5 * cos(angleAround + time * 1.7 + 2.4), 0.0);
             float orbitB = obBase > 0.0005 ? pow(obBase, 4.5) : 0.0;
-            float3 thinkGlow = (float3(0.22, 0.82, 0.98) * orbitA + float3(0.96, 0.54, 0.24) * orbitB * 0.65) *
-                (0.14 * bevelBand) * thinkW * safeWaveVis * orbWeightSq;
+            float3 thinkGlow = (float3(0.22, 0.84, 1.00) * orbitA + float3(0.98, 0.56, 0.24) * orbitB * 0.72) *
+                (0.18 * bevelBand) * thinkW * safeWaveVis * orbWeightSq;
 
             float speakBreath = 0.55 + 0.45 * sin(time * 2.8 + normP.x * 1.2);
-            float3 speakGlow = mix(float3(0.96, 0.56, 0.24), float3(0.24, 0.84, 0.98), 0.5 + 0.5 * sin(angleAround * 0.8 - time * 1.4)) *
-                (bevelBand * speakBreath * 0.14) * speakW * safeWaveVis * orbWeightSq;
+            float3 speakGlow = mix(float3(0.98, 0.56, 0.24), float3(0.24, 0.86, 1.00), 0.5 + 0.5 * sin(angleAround * 0.8 - time * 1.4)) *
+                (bevelBand * speakBreath * 0.18) * speakW * safeWaveVis * orbWeightSq;
 
-            float3 volumetricGlassLight = siriRainbowWave + listenGlow + thinkGlow + speakGlow;
+            float3 volumetricGlassLight = siriRainbowWave + pocketGlint + listenGlow + thinkGlow + speakGlow;
             colLin += toLinearFast(clamp(volumetricGlassLight, float3(0.0), float3(1.0)));
 
             // Soft directional Fresnel glass rim fading cleanly into top cutout bezel (no aliased 1px pure-white line)
@@ -1657,25 +1692,27 @@ object LiquidGlassShader {
             colLin += float3(0.88, 0.92, 0.98) * ((topHighlight * 0.08 + studioSpec * 0.14) * specMul);
             float3 col = clamp(fromLinearFast(colLin), float3(0.0), float3(1.0));
 
-            float volLum = clamp(max(volumetricGlassLight.r, max(volumetricGlassLight.g, volumetricGlassLight.b)) * 1.15, 0.0, 0.85);
+            float volLum = clamp(max(volumetricGlassLight.r, max(volumetricGlassLight.g, volumetricGlassLight.b)) * 1.25, 0.0, 0.96);
             float bodyAlpha = 1.0;
             if (hasBackdrop < 0.5) {
-                float dropletAlpha = mix(0.68, 0.96, darkMask);
+                float dropletAlpha = mix(0.26, 0.96, darkMask);
                 float panelAlpha = mix(0.76, 0.93, darkMask);
                 float baseLiveAlpha = mix(panelAlpha, dropletAlpha, dropletWeight);
-                bodyAlpha = clamp(baseLiveAlpha + volLum * 0.35 + rimContribution * 0.45, 0.62, 0.97);
+                float minFloor = mix(0.62, 0.24, dropletWeight);
+                bodyAlpha = clamp(baseLiveAlpha + volLum * 0.62 + rimContribution * 0.55, minFloor, 0.98);
             }
-            // Smooth 1px SDF anti-aliasing + strict premultiplied alpha output
+            // Smooth 1px SDF anti-aliasing + soft ice-blue/white downward caustic halo + strict premultiplied alpha output
             float edgeAa = smoothstep(1.0, -1.0, d);
             if (d > -1.0) {
                 float extDist = max(d, 0.0);
-                float causticHalo = exp(-extDist * 0.062) * belowMask * (0.12 * orbWeightSq + 0.04 * askWeight + 0.03 * expWeight + 0.06 * activeEnergy * orbWeightSq + 0.05 * morphGlow);
-                float3 causticTint = mix(float3(0.76, 0.88, 0.98), ambientAccent, 0.28 * ambStr);
-                float tightContact = exp(-extDist * 0.16) * mix(0.18, 0.26, clamp(stageProgress, 0.0, 1.0));
-                float broadShadow = exp(-extDist * 0.052) * mix(0.14, 0.22, clamp(stageProgress, 0.0, 1.0)) * (0.45 + 0.55 * belowMask);
-                float shadow = clamp(tightContact + broadShadow * (1.0 - belowMask * 0.40), 0.0, 0.38);
-                float extAlpha = clamp(shadow + causticHalo, 0.0, 0.58);
-                float3 extRgb = clamp(causticTint * causticHalo * 0.78, float3(0.0), float3(extAlpha));
+                float causticHalo = exp(-extDist * 0.052) * belowMask * (0.36 * orbWeightSq + 0.05 * askWeight + 0.04 * expWeight + 0.14 * activeEnergy * orbWeightSq + 0.08 * morphGlow);
+                float3 causticTint = mix(float3(0.78, 0.91, 1.00), ambientAccent, 0.22 * ambStr);
+                float3 causticCore = mix(causticTint, float3(0.97, 0.99, 1.00), exp(-extDist * 0.11));
+                float tightContact = exp(-extDist * 0.16) * mix(0.16, 0.26, clamp(stageProgress, 0.0, 1.0));
+                float broadShadow = exp(-extDist * 0.052) * mix(0.12, 0.22, clamp(stageProgress, 0.0, 1.0)) * (0.45 + 0.55 * belowMask);
+                float shadow = clamp(tightContact + broadShadow * (1.0 - belowMask * 0.45), 0.0, 0.36);
+                float extAlpha = clamp(shadow + causticHalo, 0.0, 0.72);
+                float3 extRgb = clamp(causticCore * causticHalo * 0.92, float3(0.0), float3(extAlpha));
                 float3 blendedRgb = mix(extRgb, col * bodyAlpha, edgeAa);
                 float blendedAlpha = clamp(mix(extAlpha, bodyAlpha, edgeAa), 0.0, 1.0);
                 return half4(half3(clamp(blendedRgb, float3(0.0), float3(blendedAlpha))), half(blendedAlpha));
