@@ -12,6 +12,7 @@ import com.liquidglass.gemini.model.VoiceCustomizationConfig
 import com.liquidglass.gemini.model.VoicePresets
 import com.liquidglass.gemini.model.VoiceSessionState
 import com.liquidglass.gemini.photos.MatchedPhotoVisual
+import com.liquidglass.gemini.system.OverlayDiagnostics
 import com.liquidglass.gemini.tools.PersonalContextTools
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,9 +90,13 @@ class GeminiLiveClient(
             }
         },
         onCaptureError = { errorMsg ->
+            OverlayDiagnostics.recordMicStatus(active = false, detail = errorMsg)
             onStateChanged(VoiceSessionState.ERROR, errorMsg)
         },
-        onMetricsChanged = onMetricsChanged
+        onMetricsChanged = onMetricsChanged,
+        onSilenceTimeout = {
+            stopListeningAndRelease("12s silence timeout")
+        }
     )
 
     private var scope: CoroutineScope? = null
@@ -332,6 +337,12 @@ class GeminiLiveClient(
     }
 
     override fun stopSession() {
+        stopListeningAndRelease("stopSession")
+    }
+
+    fun stopListeningAndRelease(reason: String) {
+        Log.d(TAG, "stopListeningAndRelease($reason)")
+        OverlayDiagnostics.recordMicStatus(active = false, detail = reason)
         stopSessionInternal(notifyIdle = true)
     }
 

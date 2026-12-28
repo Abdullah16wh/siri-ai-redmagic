@@ -1,6 +1,10 @@
 package com.liquidglass.gemini.service
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -8,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -21,11 +26,15 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,6 +77,8 @@ import com.liquidglass.gemini.system.GeminiCoexistencePolicy
 import com.liquidglass.gemini.system.GeminiIntelligenceBridge
 import com.liquidglass.gemini.system.GeminiIntelligenceSnapshot
 import com.liquidglass.gemini.system.OrbHapticEngine
+import com.liquidglass.gemini.system.OverlayDiagnostics
+import com.liquidglass.gemini.system.OverlayServiceHealth
 import com.liquidglass.gemini.system.RenderPerfProfile
 import com.liquidglass.gemini.system.ScreenCaptureMode
 import com.liquidglass.gemini.system.ScreenCaptureRuntimeBus
@@ -86,11 +97,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 
 /**
  * AccessibilityService hosting the 3-stage AGSL Liquid Glass overlay via
@@ -158,6 +175,19 @@ class LiquidGlassOverlayService : AccessibilityService() {
     @Volatile
     private var pendingGeminiPromptSetAtMs: Long = 0L
     private var geminiDismissRunnable: Runnable? = null
+    private var isScreenOffReceiverRegistered: Boolean = false
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                Log.i(TAG, "ACTION_SCREEN_OFF received — releasing mic and restoring overlay alpha")
+                stopListeningAndRelease("Screen turned off")
+                isCapturingScreenshot.set(false)
+                isCapturingPreGeminiSnapshot.set(false)
+                overlayView?.alpha = 1f
+                OverlayDiagnostics.recordRootAlpha(1f)
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -169,10 +199,22 @@ class LiquidGlassOverlayService : AccessibilityService() {
         conversationStore = ConversationStore.getInstance(this)
 
         OverlayRuntimeBus.setServiceActive(true)
+        OverlayDiagnostics.recordServiceHealth(OverlayServiceHealth.RUNNING, "Accessibility connected")
         RenderPerfProfile.setUserGraphicsQuality(preferences.getGraphicsQualityTier())
         OverlayRuntimeBus.updateGeometry(preferences.getGeometry())
         OverlayRuntimeBus.updateEngineMode(preferences.getEngineMode())
         OverlayRuntimeBus.updateVoiceConfig(preferences.getVoiceConfig())
+        val safeGlassMode = preferences.isSafeGlassMode()
+        OverlayRuntimeBus.setSafeGlassMode(safeGlassMode)
+        OverlayDiagnostics.recordBackdropBackend(
+            if (safeGlassMode) {
+                "Safe Glass Fallback"
+            } else if (ScreenCaptureRuntimeBus.state.value.isCapturing) {
+                "MediaProjection Active"
+            } else {
+                "Safe Glass Fallback"
+            }
+        )
         val savedOnlyOnGemini = preferences.isOnlyShowOnGeminiActivation()
         val savedCoexistence = preferences.getGeminiCoexistenceMode()
         val (safeOnlyOnGemini, safeCoexistence) = GeminiCoexistencePolicy.resolveSafeActivationSettings(
@@ -189,6 +231,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
         OverlayRuntimeBus.updatePhotoIndexStats(
             indexedCount = PhotoEmbeddingIndexStore.getInstance(this).getAllRecords().size
         )
+        registerScreenOffReceiver()
 
         ambientTracker = AmbientWallpaperTracker(this) { palette ->
             OverlayRuntimeBus.update { current ->
@@ -317,8 +360,103 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
         attachOverlayWindows()
         observeGeometryAndModeChanges()
+        observeForceResetRequests()
         observeMediaProjectionFrames()
         startTimerTickerLoop()
+    }
+
+    private fun registerScreenOffReceiver() {
+        if (isScreenOffReceiverRegistered) return
+        runCatching {
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenOffReceiver, filter)
+            }
+            isScreenOffReceiverRegistered = true
+        }.onFailure { e ->
+            OverlayDiagnostics.recordException("ScreenOffReceiver", e)
+        }
+    }
+
+    private fun unregisterScreenOffReceiver() {
+        if (!isScreenOffReceiverRegistered) return
+        runCatching { unregisterReceiver(screenOffReceiver) }
+        isScreenOffReceiverRegistered = false
+    }
+
+    private fun stopListeningAndRelease(reason: String) {
+        stopSiriOverlayPulse()
+        if (::geminiLiveClient.isInitialized) {
+            geminiLiveClient.stopListeningAndRelease(reason)
+        } else {
+            OverlayDiagnostics.recordMicStatus(active = false, detail = reason)
+        }
+        if (::orbHapticEngine.isInitialized) {
+            orbHapticEngine.cancelAll()
+        }
+        OverlayRuntimeBus.update { current ->
+            current.copy(
+                voiceState = VoiceSessionState.IDLE,
+                audioLevel = 0f,
+                audioSpectrum = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
+                isMicMuted = false
+            )
+        }
+    }
+
+    private fun performForceResetOrb() {
+        Log.i(TAG, "Force Reset Orb triggered — restoring safe S21 FE defaults")
+        stopListeningAndRelease("Force Reset")
+        isCapturingScreenshot.set(false)
+        isCapturingPreGeminiSnapshot.set(false)
+        OverlayDiagnostics.clearLastException()
+        val safeDefaults = OverlayGeometryConfig(
+            offsetX = 0f,
+            offsetY = 6f,
+            scale = 1.0f,
+            orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
+            offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_OFFSET_BELOW_CUTOUT_DP
+        )
+        if (::preferences.isInitialized) {
+            preferences.saveGeometry(safeDefaults)
+        }
+        OverlayRuntimeBus.update { current ->
+            current.copy(
+                mode = OverlayMode.COMPACT_DROPLET,
+                voiceState = VoiceSessionState.IDLE,
+                audioLevel = 0f,
+                audioSpectrum = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
+                isInputFocused = false,
+                isSuppressedByForegroundGemini = false,
+                geometry = safeDefaults
+            )
+        }
+        overlayView?.let { view ->
+            view.animate().cancel()
+            view.alpha = 1f
+            OverlayDiagnostics.recordRootAlpha(1f)
+            if (!view.isAttachedToWindow) {
+                detachOverlayWindows()
+                attachOverlayWindows()
+                return
+            }
+        } ?: run {
+            attachOverlayWindows()
+            return
+        }
+        syncWindowLayoutForCurrentState()
+    }
+
+    private fun observeForceResetRequests() {
+        serviceScope.launch {
+            OverlayRuntimeBus.forceResetEpoch
+                .drop(1)
+                .collect {
+                    performForceResetOrb()
+                }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -385,16 +523,9 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 }
             }
 
-            // 2. Keep a fresh clean pre-Gemini screen snapshot so we can seamlessly erase Google's
-            // lower Gemini bar and colored side borders when REPLACE_ASSISTANT_SHEET activates.
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                !busState.isGeminiIntelligenceActive &&
-                !busState.isHostAppForeground &&
-                pkg.isNotEmpty() &&
-                pkg != packageName
-            ) {
-                schedulePreGeminiBackdropCapture(minIntervalMs = 2800L)
-            }
+            // 2. Never run background 2.8s auto-takeScreenshot on window transitions (prevents One UI
+            // privacy-dot flicker and alpha=0f stalls). Backdrop is captured strictly on explicit user tap
+            // or optional active MediaProjection when Safe Glass Mode is disabled.
 
             // 3. Capture underlying app UI context when Gemini Intelligence is not covering the screen
             if (!busState.autoScreenContextEnabled || busState.isHostAppForeground) return
@@ -402,6 +533,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
             refreshScreenContextSnapshot(force = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
         }.onFailure { e ->
             Log.w(TAG, "Recovered from accessibility event exception", e)
+            OverlayDiagnostics.recordException("AccessibilityEvent", e)
         }
     }
 
@@ -412,7 +544,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
         isGeminiOverlaySheetActive = false
         isGeminiLiveSessionActive = false
         detectedGeminiLowerTopPx = -1
-        stopSiriOverlayPulse()
+        stopListeningAndRelease("Auto-hidden for Google Gemini")
         OverlayRuntimeBus.update { current ->
             current.copy(
                 mode = OverlayMode.COMPACT_DROPLET,
@@ -655,27 +787,22 @@ class LiquidGlassOverlayService : AccessibilityService() {
         geminiLiveSyncJob?.cancel()
         geminiLiveSyncJob = null
         awaitingGeminiReplyAtMs = 0L
-        stopSiriOverlayPulse()
+        stopListeningAndRelease("Accessibility onInterrupt")
         overlayView?.alpha = 1f
-        geminiLiveClient.stopSession()
-        if (::orbHapticEngine.isInitialized) {
-            orbHapticEngine.cancelAll()
-        }
+        OverlayDiagnostics.recordRootAlpha(1f)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        unregisterScreenOffReceiver()
         geminiLiveSyncJob?.cancel()
         geminiLiveSyncJob = null
-        stopSiriOverlayPulse()
-        if (::orbHapticEngine.isInitialized) {
-            orbHapticEngine.cancelAll()
-        }
+        stopListeningAndRelease("Service onDestroy")
         if (::ambientTracker.isInitialized) {
             ambientTracker.stop()
         }
         OverlayRuntimeBus.setServiceActive(false)
-        geminiLiveClient.stopSession()
+        OverlayDiagnostics.recordServiceHealth(OverlayServiceHealth.STOPPED, "onDestroy")
         detachOverlayWindows()
         mainHandler.removeCallbacksAndMessages(null)
         serviceScope.cancel()
@@ -683,10 +810,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
     private fun attachOverlayWindows() {
         val owner = OverlayComposeLifecycleOwner().also {
-            it.performRestore()
-            it.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-            it.handleLifecycleEvent(Lifecycle.Event.ON_START)
-            it.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            it.onCreate()
         }
         lifecycleOwner = owner
 
@@ -722,23 +846,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
-            setOnTouchListener { view, event ->
-                if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                    val localX = if (event.rawX != 0f || event.rawY != 0f) {
-                        val loc = IntArray(2)
-                        view.getLocationOnScreen(loc)
-                        event.rawX - loc[0]
-                    } else {
-                        event.x
-                    }
-                    val localY = if (event.rawX != 0f || event.rawY != 0f) {
-                        val loc = IntArray(2)
-                        view.getLocationOnScreen(loc)
-                        event.rawY - loc[1]
-                    } else {
-                        event.y
-                    }
-                    overlayRippleController.trigger(localX, localY)
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_DOWN) {
+                    overlayRippleController.trigger(event.x, event.y)
+                } else if (event.action == MotionEvent.ACTION_OUTSIDE) {
                     if (OverlayRuntimeBus.state.value.mode != OverlayMode.COMPACT_DROPLET) {
                         collapseToCompactDroplet()
                     }
@@ -855,10 +966,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
                                 }
                             )
                         }
-                    } else {
+                    } else if (uiState.mode == OverlayMode.COMPACT_DROPLET) {
                         Box(
-                            modifier = Modifier.wrapContentSize(),
-                            contentAlignment = Alignment.TopCenter
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
                         ) {
                             LiquidGlassOverlayUI(
                                 state = uiState,
@@ -886,6 +997,61 @@ class LiquidGlassOverlayService : AccessibilityService() {
                                 captureLocalTaps = true
                             )
                         }
+                    } else {
+                        // Expanded Ask Bar & Card live inside a stable MATCH_PARENT window with a
+                        // transparent clickable backdrop so outside taps cleanly collapse back to Orb
+                        // without any per-frame WindowManager WRAP_CONTENT relayout.
+                        val topClearanceDp = (resolveCutoutSafeTopDp() + uiState.geometry.offsetBelowCutoutDp.coerceIn(4f, 64f)).dp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    collapseToCompactDroplet()
+                                },
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = topClearanceDp)
+                                    .wrapContentSize()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        // Consume taps inside the glass panel so outside-tap dismiss does not fire
+                                    },
+                                contentAlignment = Alignment.TopCenter
+                            ) {
+                                LiquidGlassOverlayUI(
+                                    state = uiState,
+                                    onTapToggle = { handleTapToggle() },
+                                    onLongPressVoice = { handleLongPressVoice() },
+                                    onSwipeDownCapture = { handleSwipeDownCapture() },
+                                    onPullDownHalf = { handlePullDownToHalf() },
+                                    onPullDownExpand = { handlePullDownExpand() },
+                                    onSearchQueryChange = { q ->
+                                        OverlayRuntimeBus.update { it.copy(searchQuery = q) }
+                                    },
+                                    onSubmitQuery = { query ->
+                                        handleTextSubmit(query)
+                                    },
+                                    onInputFocusChanged = { focused ->
+                                        OverlayRuntimeBus.update { it.copy(isInputFocused = focused) }
+                                        syncWindowLayoutForCurrentState()
+                                    },
+                                    onWidgetAction = { action ->
+                                        handleWidgetAction(action)
+                                    },
+                                    applyGeometryOffsets = false,
+                                    animateClock = !uiState.isHostAppForeground,
+                                    rippleController = overlayRippleController,
+                                    captureLocalTaps = true
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -901,20 +1067,33 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
         overlayView = composeView
         overlayLayoutParams = params
-        composeView.visibility = if (shouldShowSystemOverlay(initialState)) View.VISIBLE else View.GONE
+        val initiallyVisible = shouldShowSystemOverlay(initialState)
+        composeView.visibility = if (initiallyVisible) View.VISIBLE else View.GONE
+        composeView.alpha = 1f
+        if (initiallyVisible) {
+            owner.onShow()
+        } else {
+            owner.onHide()
+        }
 
         try {
             windowManager.addView(composeView, params)
+            recordCurrentWindowTelemetry(initialState.mode, params, composeView.alpha)
         } catch (e: Exception) {
             Log.e(TAG, "Failed adding TYPE_ACCESSIBILITY_OVERLAY window", e)
+            OverlayDiagnostics.recordException("addView", e)
+            OverlayDiagnostics.recordServiceHealth(OverlayServiceHealth.CRASHED, "addView failed")
         }
     }
 
     private fun detachOverlayWindows() {
         overlayView?.let { view ->
             try {
-                windowManager.removeView(view)
-            } catch (_: Exception) {
+                if (view.isAttachedToWindow) {
+                    windowManager.removeView(view)
+                }
+            } catch (e: Exception) {
+                OverlayDiagnostics.recordException("removeView", e)
             }
         }
         overlayView = null
@@ -923,7 +1102,9 @@ class LiquidGlassOverlayService : AccessibilityService() {
         geminiMaskView?.let { mask ->
             mask.clearBackdrop()
             try {
-                windowManager.removeView(mask)
+                if (mask.isAttachedToWindow) {
+                    windowManager.removeView(mask)
+                }
             } catch (_: Exception) {
             }
         }
@@ -931,12 +1112,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
         geminiMaskLayoutParams = null
         replaceCleanPreGeminiBitmap(null)
 
-        lifecycleOwner?.let { owner ->
-            owner.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-            owner.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-            owner.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-            owner.clearViewModelStore()
-        }
+        lifecycleOwner?.onDestroy()
         lifecycleOwner = null
     }
 
@@ -944,6 +1120,9 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val mode: OverlayMode,
         val offsetX: Float,
         val offsetY: Float,
+        val orbSizeDp: Float,
+        val offsetBelowCutoutDp: Float,
+        val safeGlassMode: Boolean,
         val isInputFocused: Boolean,
         val showQuickOrb: Boolean,
         val isHostAppForeground: Boolean,
@@ -972,6 +1151,9 @@ class LiquidGlassOverlayService : AccessibilityService() {
                         mode = it.mode,
                         offsetX = it.geometry.offsetX,
                         offsetY = it.geometry.offsetY,
+                        orbSizeDp = it.geometry.orbSizeDp,
+                        offsetBelowCutoutDp = it.geometry.offsetBelowCutoutDp,
+                        safeGlassMode = it.safeGlassMode,
                         isInputFocused = it.isInputFocused,
                         showQuickOrb = it.geometry.showQuickOrb,
                         isHostAppForeground = it.isHostAppForeground,
@@ -984,7 +1166,15 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 }
                 .distinctUntilChanged()
                 .collect { key ->
+                    OverlayDiagnostics.recordBackdropBackend(
+                        when {
+                            key.safeGlassMode -> "Safe Glass Fallback"
+                            ScreenCaptureRuntimeBus.state.value.isCapturing -> "MediaProjection Active"
+                            else -> "Safe Glass Fallback"
+                        }
+                    )
                     if (key.isOverlaySummoned &&
+                        !key.safeGlassMode &&
                         !key.isHostAppForeground &&
                         !key.isSuppressedByForegroundGemini &&
                         key.mode != OverlayMode.COMPACT_DROPLET &&
@@ -1057,9 +1247,15 @@ class LiquidGlassOverlayService : AccessibilityService() {
     }
 
     private fun acquireVisualFrameAndThen(onCaptured: (Bitmap?, ByteArray?) -> Unit) {
+        if (OverlayRuntimeBus.state.value.safeGlassMode) {
+            OverlayDiagnostics.recordBackdropBackend("Safe Glass Fallback")
+            onCaptured(null, null)
+            return
+        }
         val captureState = ScreenCaptureRuntimeBus.state.value
         val projectedJpeg = captureState.latestJpegBytes
         if (captureState.isCapturing && projectedJpeg != null && projectedJpeg.isNotEmpty()) {
+            OverlayDiagnostics.recordBackdropBackend("MediaProjection Active")
             ScreenContextCaptureService.requestImmediateCapture(this)
             val preview = captureState.latestPreviewBitmap
             OverlayRuntimeBus.update {
@@ -1071,35 +1267,41 @@ class LiquidGlassOverlayService : AccessibilityService() {
             onCaptured(preview, projectedJpeg)
             return
         }
+        OverlayDiagnostics.recordBackdropBackend("Safe Glass Fallback")
         captureSilentBackdropAndThen(onCaptured)
     }
 
-    private fun resolveStatusBarTopInsetPx(isCompact: Boolean = false): Int {
+    private fun resolveCutoutSafeInsetTopPx(): Int {
         return runCatching {
             val metrics = windowManager.currentWindowMetrics
             val windowInsets = metrics.windowInsets
-            if (isCompact) {
-                val topCutout = windowInsets.displayCutout
-                    ?.boundingRects
-                    ?.firstOrNull { it.top <= dpToPx(64f) && it.height() > 0 }
-                if (topCutout != null) {
-                    // Anchor compact 80x70dp Orb snugly over Samsung S21 FE top punch-hole cutout
-                    return (topCutout.top - dpToPx(2f)).coerceAtLeast(0)
-                }
-                return dpToPx(8f)
-            }
-            val insets = windowInsets.getInsetsIgnoringVisibility(
+            val cutoutTop = windowInsets.displayCutout?.safeInsetTop ?: 0
+            val statusTop = windowInsets.getInsetsIgnoringVisibility(
                 android.view.WindowInsets.Type.statusBars() or
                     android.view.WindowInsets.Type.displayCutout()
-            )
-            if (insets.top > 0) {
-                insets.top + dpToPx(2f)
-            } else {
-                val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
-                if (resId > 0) resources.getDimensionPixelSize(resId) + dpToPx(2f) else dpToPx(28f)
-            }
-        }.getOrElse { dpToPx(28f) }
+            ).top
+            maxOf(cutoutTop, statusTop)
+        }.getOrDefault(0)
     }
+
+    private fun resolveCutoutSafeTopDp(): Float {
+        val px = maxOf(
+            resolveCutoutSafeInsetTopPx(),
+            dpToPx(OverlayDiagnostics.FALLBACK_CUTOUT_TOP_INSET_DP)
+        )
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        return px / density
+    }
+
+    private fun computeSettledOrbSpec(geometry: OverlayGeometryConfig) =
+        OverlayDiagnostics.computeOrbWindowSpec(
+            orbSizeDp = geometry.orbSizeDp,
+            offsetXdp = geometry.offsetX,
+            offsetBelowCutoutDp = geometry.offsetBelowCutoutDp,
+            safeInsetTopPx = resolveCutoutSafeInsetTopPx(),
+            density = resources.displayMetrics.density,
+            displayMetrics = resources.displayMetrics
+        )
 
     private fun createOverlayLayoutParams(
         mode: OverlayMode,
@@ -1107,34 +1309,89 @@ class LiquidGlassOverlayService : AccessibilityService() {
         geometry: OverlayGeometryConfig
     ): WindowManager.LayoutParams {
         val isCompact = mode == OverlayMode.COMPACT_DROPLET
-        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        if (!isCompact) {
-            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        }
+        val orbSpec = computeSettledOrbSpec(geometry)
+        var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         if (!allowKeyboardFocus) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
+        val width = if (isCompact) orbSpec.windowWidthPx else WindowManager.LayoutParams.MATCH_PARENT
+        val height = if (isCompact) orbSpec.windowHeightPx else WindowManager.LayoutParams.MATCH_PARENT
 
         return WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            width,
+            height,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             flags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            // Never use SHORT_EDGES for the Orb window so One UI 8.0 never swallows or clips it in the punch-hole.
             layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            x = if (isCompact) dpToPx(geometry.offsetX) else 0
-            y = resolveStatusBarTopInsetPx(isCompact = isCompact) + dpToPx(geometry.offsetY)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            x = if (isCompact) orbSpec.xOffsetPx else 0
+            y = if (isCompact) orbSpec.yOffsetPx else 0
+            softInputMode = if (isCompact) {
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            }
             DisplayRefreshHelper.applyUltraSmoothOverlayParams(
                 this,
                 DisplayRefreshHelper.resolveDefaultDisplay(this@LiquidGlassOverlayService)
             )
         }
+    }
+
+    private fun safeUpdateViewLayout(
+        view: View,
+        params: WindowManager.LayoutParams,
+        mode: OverlayMode
+    ) {
+        if (!view.isAttachedToWindow) {
+            OverlayDiagnostics.recordEvent("Skipped updateViewLayout: view detached")
+            return
+        }
+        try {
+            windowManager.updateViewLayout(view, params)
+            recordCurrentWindowTelemetry(mode, params, view.alpha)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Ignored updateViewLayout on detached window", e)
+            OverlayDiagnostics.recordException("updateViewLayout", e)
+        } catch (e: Exception) {
+            Log.e(TAG, "Unexpected updateViewLayout failure", e)
+            OverlayDiagnostics.recordException("updateViewLayout", e)
+        }
+    }
+
+    private fun recordCurrentWindowTelemetry(
+        mode: OverlayMode,
+        params: WindowManager.LayoutParams,
+        alpha: Float
+    ) {
+        val displayBounds = runCatching { windowManager.currentWindowMetrics.bounds }.getOrNull()
+        val resolvedW = if (params.width == WindowManager.LayoutParams.MATCH_PARENT) {
+            displayBounds?.width() ?: resources.displayMetrics.widthPixels
+        } else {
+            params.width
+        }
+        val resolvedH = if (params.height == WindowManager.LayoutParams.MATCH_PARENT) {
+            displayBounds?.height() ?: resources.displayMetrics.heightPixels
+        } else {
+            params.height
+        }
+        OverlayDiagnostics.recordWindowState(
+            mode = mode,
+            widthPx = resolvedW,
+            heightPx = resolvedH,
+            density = resources.displayMetrics.density,
+            x = params.x,
+            y = params.y,
+            gravity = params.gravity,
+            flags = params.flags,
+            rootAlpha = alpha
+        )
     }
 
     private fun syncWindowLayoutForCurrentState() {
@@ -1145,10 +1402,25 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val targetVisibility = if (visible) View.VISIBLE else View.GONE
         if (view.visibility != targetVisibility) {
             view.visibility = targetVisibility
+            if (visible) {
+                lifecycleOwner?.onShow()
+            } else {
+                lifecycleOwner?.onHide()
+                if (geminiLiveClient.isActive()) {
+                    stopListeningAndRelease("Overlay hidden")
+                }
+            }
+        }
+        // Fail-safe guard: never leave overlay stuck invisible when no screenshot capture is running.
+        if (visible && !isCapturingScreenshot.get() && !isCapturingPreGeminiSnapshot.get() && view.alpha < 0.99f) {
+            view.animate().cancel()
+            view.alpha = 1f
+            OverlayDiagnostics.recordRootAlpha(1f)
         }
 
         geminiMaskView?.let { mask ->
             val shouldMaskGemini = state.isGeminiIntelligenceActive &&
+                !state.safeGlassMode &&
                 !state.isSuppressedByForegroundGemini &&
                 state.geminiCoexistenceMode == GeminiCoexistenceMode.REPLACE_ASSISTANT_SHEET &&
                 !state.isHostAppForeground &&
@@ -1186,38 +1458,25 @@ class LiquidGlassOverlayService : AccessibilityService() {
 
         val isCompact = state.mode == OverlayMode.COMPACT_DROPLET
         val isSheetOverlay = state.mode == OverlayMode.HALF_SHEET || state.mode == OverlayMode.FULL_PAGE
-        val allowKeyboardFocus = visible && (state.mode == OverlayMode.ASK_BAR || isSheetOverlay)
+        val allowKeyboardFocus = visible && (state.isInputFocused || state.mode == OverlayMode.ASK_BAR || isSheetOverlay)
+        val orbSpec = computeSettledOrbSpec(state.geometry)
 
-        val targetWidth = if (isSheetOverlay) {
-            WindowManager.LayoutParams.MATCH_PARENT
-        } else {
-            WindowManager.LayoutParams.WRAP_CONTENT
-        }
-        val targetHeight = if (isSheetOverlay) {
-            WindowManager.LayoutParams.MATCH_PARENT
-        } else {
-            WindowManager.LayoutParams.WRAP_CONTENT
-        }
-        val targetX = when {
-            isSheetOverlay -> 0
-            isCompact -> dpToPx(state.geometry.offsetX)
-            else -> 0
-        }
-        val targetY = if (isSheetOverlay) 0 else resolveStatusBarTopInsetPx(isCompact = isCompact) + dpToPx(state.geometry.offsetY)
-        var targetFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        if (!isCompact && !isSheetOverlay) {
-            targetFlags = targetFlags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        }
+        val targetWidth = if (isCompact) orbSpec.windowWidthPx else WindowManager.LayoutParams.MATCH_PARENT
+        val targetHeight = if (isCompact) orbSpec.windowHeightPx else WindowManager.LayoutParams.MATCH_PARENT
+        val targetX = if (isCompact) orbSpec.xOffsetPx else 0
+        val targetY = if (isCompact) orbSpec.yOffsetPx else 0
+
+        // NEVER set FLAG_NOT_TOUCHABLE on the interactive overlay window.
+        var targetFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         if (!allowKeyboardFocus) {
             targetFlags = targetFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
-        val targetSoftInput = if (isSheetOverlay) {
+        val targetSoftInput = if (isCompact) {
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        } else {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        } else {
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
 
         if (params.width != targetWidth ||
@@ -1225,7 +1484,8 @@ class LiquidGlassOverlayService : AccessibilityService() {
             params.x != targetX ||
             params.y != targetY ||
             params.flags != targetFlags ||
-            params.softInputMode != targetSoftInput
+            params.softInputMode != targetSoftInput ||
+            params.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
         ) {
             params.width = targetWidth
             params.height = targetHeight
@@ -1233,10 +1493,11 @@ class LiquidGlassOverlayService : AccessibilityService() {
             params.y = targetY
             params.flags = targetFlags
             params.softInputMode = targetSoftInput
-            try {
-                windowManager.updateViewLayout(view, params)
-            } catch (_: Exception) {
-            }
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            safeUpdateViewLayout(view, params, state.mode)
+        } else {
+            recordCurrentWindowTelemetry(state.mode, params, view.alpha)
         }
     }
 
@@ -1245,14 +1506,21 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val current = OverlayRuntimeBus.state.value
         val wasCompact = current.mode == OverlayMode.COMPACT_DROPLET
         val shouldHideAfterCollapse = current.onlyShowOnGeminiActivation && !current.isGeminiIntelligenceActive
-        val keepBackdrop = if (current.isGeminiIntelligenceActive) {
+        val keepBackdrop = if (current.isGeminiIntelligenceActive && !current.safeGlassMode) {
             cleanPreGeminiBitmap?.takeIf { !it.isRecycled } ?: current.backdropBitmap
         } else {
             null
         }
+        // Always release microphone when collapsing back to idle Orb so the green privacy dot turns off.
+        if (geminiLiveClient.isActive() || current.voiceState != VoiceSessionState.IDLE) {
+            stopListeningAndRelease("Collapsed to Orb")
+        }
         OverlayRuntimeBus.update {
             it.copy(
                 mode = OverlayMode.COMPACT_DROPLET,
+                voiceState = VoiceSessionState.IDLE,
+                audioLevel = 0f,
+                audioSpectrum = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
                 isInputFocused = false,
                 isOverlaySummoned = if (shouldHideAfterCollapse) false else it.isOverlaySummoned,
                 activeThreadId = null,
@@ -1853,140 +2121,124 @@ class LiquidGlassOverlayService : AccessibilityService() {
     }
 
     /**
-     * Hides both our interactive overlay and the edge mask, then waits for two compositor
-     * frames plus a brief settle so SurfaceFlinger commits the transparent frame before
-     * `takeScreenshot` runs (prevents ghosted text/droplet/prism waves inside the backdrop).
+     * Bounded, deadlock-proof screenshot capture:
+     * Temporarily lowers overlay alpha inside a coroutine `try / withTimeoutOrNull(250L) / finally`
+     * so `alpha = 1f` is ALWAYS restored on `Dispatchers.Main.immediate`, even if SurfaceFlinger
+     * stalls or `takeScreenshot` throws/times out.
      */
-    private fun hideOverlaysAndWaitForCleanFrame(
-        restoreMaskVisibility: Boolean,
-        onReady: (restore: () -> Unit) -> Unit
-    ) {
+    private suspend fun takeScreenshotWithSafeAlphaGuard(
+        hideMaskToo: Boolean
+    ): Pair<android.hardware.HardwareBuffer, android.graphics.ColorSpace>? {
         val view = overlayView
         val mask = geminiMaskView
-        val maskWasVisible = mask != null && mask.visibility == View.VISIBLE
-        view?.animate()?.cancel()
-        view?.alpha = 0f
-        if (restoreMaskVisibility && maskWasVisible) {
-            mask.animate().cancel()
-            mask.alpha = 0f
-        }
-        view?.invalidate()
-        val restored = AtomicBoolean(false)
-        val restore: () -> Unit = {
-            if (restored.compareAndSet(false, true)) {
+        val maskWasVisible = hideMaskToo && mask != null && mask.visibility == View.VISIBLE
+        return try {
+            withContext(Dispatchers.Main.immediate) {
+                view?.animate()?.cancel()
+                view?.alpha = 0f
+                OverlayDiagnostics.recordRootAlpha(0f)
+                if (maskWasVisible) {
+                    mask?.animate()?.cancel()
+                    mask?.alpha = 0f
+                }
+            }
+            delay(36L)
+            withTimeoutOrNull(250L) {
+                suspendCancellableCoroutine { cont ->
+                    try {
+                        takeScreenshot(
+                            Display.DEFAULT_DISPLAY,
+                            mainExecutor,
+                            object : TakeScreenshotCallback {
+                                override fun onSuccess(screenshot: ScreenshotResult) {
+                                    if (cont.isActive) {
+                                        cont.resume(screenshot.hardwareBuffer to screenshot.colorSpace)
+                                    } else {
+                                        runCatching { screenshot.hardwareBuffer.close() }
+                                    }
+                                }
+
+                                override fun onFailure(errorCode: Int) {
+                                    Log.w(TAG, "takeScreenshot failed with errorCode=$errorCode")
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            }
+                        )
+                    } catch (e: Exception) {
+                        Log.e(TAG, "takeScreenshot exception", e)
+                        OverlayDiagnostics.recordException("takeScreenshot", e)
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+        } finally {
+            withContext(Dispatchers.Main.immediate) {
+                view?.animate()?.cancel()
                 view?.alpha = 1f
-                if (restoreMaskVisibility && maskWasVisible && mask.visibility == View.VISIBLE) {
+                OverlayDiagnostics.recordRootAlpha(1f)
+                if (maskWasVisible && mask?.visibility == View.VISIBLE) {
                     mask.alpha = 1f
                 }
             }
         }
-        val anchor = view ?: mask
-        if (anchor != null) {
-            anchor.postOnAnimation {
-                anchor.postOnAnimation {
-                    mainHandler.postDelayed({ onReady(restore) }, 24L)
-                }
-            }
-        } else {
-            mainHandler.postDelayed({ onReady(restore) }, 48L)
-        }
     }
 
     private fun captureSilentBackdropAndThen(onCaptured: (Bitmap?, ByteArray?) -> Unit) {
+        if (OverlayRuntimeBus.state.value.safeGlassMode) {
+            onCaptured(null, null)
+            return
+        }
         if (!isCapturingScreenshot.compareAndSet(false, true)) {
             onCaptured(OverlayRuntimeBus.state.value.backdropBitmap, null)
             return
         }
-        val completed = AtomicBoolean(false)
-        var restoreOverlay: (() -> Unit)? = null
-        val watchdogRunnable = Runnable {
-            if (completed.compareAndSet(false, true)) {
-                Log.w(TAG, "takeScreenshot timed out; restoring overlay visibility")
-                isCapturingScreenshot.set(false)
-                restoreOverlay?.invoke() ?: run {
-                    overlayView?.alpha = 1f
-                    geminiMaskView?.takeIf { it.visibility == View.VISIBLE }?.alpha = 1f
-                }
-                onCaptured(null, null)
-            }
-        }
-        mainHandler.postDelayed(watchdogRunnable, 1500L)
-
-        hideOverlaysAndWaitForCleanFrame(restoreMaskVisibility = true) { restore ->
-            restoreOverlay = restore
-            if (completed.get()) {
-                restore()
-                return@hideOverlaysAndWaitForCleanFrame
-            }
+        serviceScope.launch {
             try {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    mainExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            restore()
-                            val hwBuffer = screenshot.hardwareBuffer
-                            val colorSpace = screenshot.colorSpace
-                            if (!completed.compareAndSet(false, true)) {
-                                try {
-                                    hwBuffer.close()
-                                } catch (_: Exception) {
-                                }
-                                return
-                            }
-                            mainHandler.removeCallbacks(watchdogRunnable)
-                            serviceScope.launch(Dispatchers.Default) {
-                                val softBitmap = copyHardwareScreenshotSafely(hwBuffer, colorSpace)
-                                if (softBitmap != null) {
-                                    val palette = AmbientWallpaperTracker.extractFromBitmap(softBitmap)
-                                    val jpeg = compressForGemini(softBitmap)
-                                    // Downscale to ~0.25x & pre-blur into a fresh immutable ARGB_8888 backdrop
-                                    // so sharp app icons never bleed through glass text and Mali-G78 bandwidth stays low.
-                                    val blurredBackdrop = BackdropBlurProcessor.prepareGlassBackdrop(softBitmap)
-                                    isCapturingScreenshot.set(false)
-                                    mainHandler.post {
-                                        val cleanRef = blurredPreGeminiBitmap?.takeIf { !it.isRecycled }
-                                        val displayBackdrop = if (OverlayRuntimeBus.state.value.isGeminiIntelligenceActive && cleanRef != null) {
-                                            cleanRef
-                                        } else {
-                                            blurredBackdrop
-                                        }
-                                        OverlayRuntimeBus.update {
-                                            it.copy(
-                                                backdropBitmap = displayBackdrop,
-                                                ambientPrimaryArgb = palette.primaryArgb,
-                                                ambientAccentArgb = palette.accentArgb,
-                                                lastCaptureTimestamp = System.currentTimeMillis()
-                                            )
-                                        }
-                                        onCaptured(softBitmap, jpeg)
-                                    }
-                                } else {
-                                    isCapturingScreenshot.set(false)
-                                    mainHandler.post { onCaptured(null, null) }
-                                }
-                            }
-                        }
-
-                        override fun onFailure(errorCode: Int) {
-                            Log.w(TAG, "takeScreenshot failed with errorCode=$errorCode")
-                            restore()
-                            if (completed.compareAndSet(false, true)) {
-                                mainHandler.removeCallbacks(watchdogRunnable)
-                                isCapturingScreenshot.set(false)
-                                onCaptured(null, null)
-                            }
-                        }
+                val rawResult = takeScreenshotWithSafeAlphaGuard(hideMaskToo = true)
+                if (rawResult == null) {
+                    onCaptured(null, null)
+                    return@launch
+                }
+                val (hwBuffer, colorSpace) = rawResult
+                val processed = withContext(Dispatchers.Default) {
+                    val softBitmap = copyHardwareScreenshotSafely(hwBuffer, colorSpace)
+                    if (softBitmap != null) {
+                        val palette = AmbientWallpaperTracker.extractFromBitmap(softBitmap)
+                        val jpeg = compressForGemini(softBitmap)
+                        val blurredBackdrop = BackdropBlurProcessor.prepareGlassBackdrop(softBitmap)
+                        Triple(softBitmap, jpeg, Pair(blurredBackdrop, palette))
+                    } else {
+                        null
                     }
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "takeScreenshot exception", e)
-                restore()
-                if (completed.compareAndSet(false, true)) {
-                    mainHandler.removeCallbacks(watchdogRunnable)
-                    isCapturingScreenshot.set(false)
+                }
+                if (processed != null) {
+                    val (softBitmap, jpeg, backdropAndPalette) = processed
+                    val (blurredBackdrop, palette) = backdropAndPalette
+                    val cleanRef = blurredPreGeminiBitmap?.takeIf { !it.isRecycled }
+                    val displayBackdrop = if (OverlayRuntimeBus.state.value.isGeminiIntelligenceActive && cleanRef != null) {
+                        cleanRef
+                    } else {
+                        blurredBackdrop
+                    }
+                    OverlayRuntimeBus.update {
+                        it.copy(
+                            backdropBitmap = displayBackdrop,
+                            ambientPrimaryArgb = palette.primaryArgb,
+                            ambientAccentArgb = palette.accentArgb,
+                            lastCaptureTimestamp = System.currentTimeMillis()
+                        )
+                    }
+                    onCaptured(softBitmap, jpeg)
+                } else {
                     onCaptured(null, null)
                 }
+            } catch (e: Exception) {
+                OverlayDiagnostics.recordException("captureSilentBackdrop", e)
+                onCaptured(null, null)
+            } finally {
+                isCapturingScreenshot.set(false)
+                overlayView?.alpha = 1f
+                OverlayDiagnostics.recordRootAlpha(1f)
             }
         }
     }
@@ -2027,21 +2279,11 @@ class LiquidGlassOverlayService : AccessibilityService() {
         }
     }
 
-    private fun schedulePreGeminiBackdropCapture(minIntervalMs: Long) {
-        val now = System.currentTimeMillis()
-        if ((now - lastPreGeminiCaptureMs) < minIntervalMs) return
-        val captureState = ScreenCaptureRuntimeBus.state.value
-        val projected = captureState.latestPreviewBitmap?.takeIf { !it.isRecycled }
-        if (captureState.isCapturing && projected != null) {
-            lastPreGeminiCaptureMs = now
-            // projected is already 0.25x pre-blurred by ScreenContextCaptureService
-            replaceCleanPreGeminiBitmap(projected, projected)
+    private fun capturePreGeminiSnapshotBeforeLaunch(onReady: () -> Unit) {
+        if (OverlayRuntimeBus.state.value.safeGlassMode) {
+            onReady()
             return
         }
-        captureSilentPreGeminiFrame(timeoutMs = 700L, onDone = null)
-    }
-
-    private fun capturePreGeminiSnapshotBeforeLaunch(onReady: () -> Unit) {
         val now = System.currentTimeMillis()
         val existing = cleanPreGeminiBitmap?.takeIf { !it.isRecycled }
         if (existing != null && (now - lastPreGeminiCaptureMs) < 2200L) {
@@ -2052,16 +2294,17 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val projected = captureState.latestPreviewBitmap?.takeIf { !it.isRecycled }
         if (captureState.isCapturing && projected != null) {
             lastPreGeminiCaptureMs = now
-            replaceCleanPreGeminiBitmap(projected)
+            replaceCleanPreGeminiBitmap(projected, projected)
             onReady()
             return
         }
-        captureSilentPreGeminiFrame(timeoutMs = 360L, onDone = onReady)
+        captureSilentPreGeminiFrame(onDone = onReady)
     }
 
-    private fun captureSilentPreGeminiFrame(timeoutMs: Long, onDone: (() -> Unit)?) {
+    private fun captureSilentPreGeminiFrame(onDone: (() -> Unit)?) {
         val busState = OverlayRuntimeBus.state.value
-        if (busState.isGeminiIntelligenceActive ||
+        if (busState.safeGlassMode ||
+            busState.isGeminiIntelligenceActive ||
             busState.isHostAppForeground ||
             geminiMaskView?.visibility == View.VISIBLE
         ) {
@@ -2073,71 +2316,28 @@ class LiquidGlassOverlayService : AccessibilityService() {
             return
         }
         lastPreGeminiCaptureMs = System.currentTimeMillis()
-
-        val completed = AtomicBoolean(false)
-        var restoreOverlay: (() -> Unit)? = null
-        val watchdog = Runnable {
-            if (completed.compareAndSet(false, true)) {
-                isCapturingPreGeminiSnapshot.set(false)
-                restoreOverlay?.invoke() ?: run { overlayView?.alpha = 1f }
-                onDone?.invoke()
-            }
-        }
-        mainHandler.postDelayed(watchdog, timeoutMs)
-
-        hideOverlaysAndWaitForCleanFrame(restoreMaskVisibility = false) { restore ->
-            restoreOverlay = restore
-            if (completed.get()) {
-                restore()
-                return@hideOverlaysAndWaitForCleanFrame
-            }
+        serviceScope.launch {
             try {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    mainExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            restore()
-                            val hwBuffer = screenshot.hardwareBuffer
-                            val colorSpace = screenshot.colorSpace
-                            if (!completed.compareAndSet(false, true)) {
-                                try {
-                                    hwBuffer.close()
-                                } catch (_: Exception) {
-                                }
-                                return
-                            }
-                            mainHandler.removeCallbacks(watchdog)
-                            serviceScope.launch(Dispatchers.Default) {
-                                val softBitmap = copyHardwareScreenshotSafely(hwBuffer, colorSpace)
-                                val blurredCopy = softBitmap?.let { BackdropBlurProcessor.prepareGlassBackdrop(it) }
-                                mainHandler.post {
-                                    isCapturingPreGeminiSnapshot.set(false)
-                                    if (softBitmap != null && !OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
-                                        replaceCleanPreGeminiBitmap(softBitmap, blurredCopy)
-                                    }
-                                    onDone?.invoke()
-                                }
-                            }
-                        }
-
-                        override fun onFailure(errorCode: Int) {
-                            restore()
-                            if (completed.compareAndSet(false, true)) {
-                                mainHandler.removeCallbacks(watchdog)
-                                isCapturingPreGeminiSnapshot.set(false)
-                                onDone?.invoke()
-                            }
-                        }
+                val rawResult = takeScreenshotWithSafeAlphaGuard(hideMaskToo = false)
+                if (rawResult != null) {
+                    val (hwBuffer, colorSpace) = rawResult
+                    val pair = withContext(Dispatchers.Default) {
+                        val softBitmap = copyHardwareScreenshotSafely(hwBuffer, colorSpace)
+                        val blurredCopy = softBitmap?.let { BackdropBlurProcessor.prepareGlassBackdrop(it) }
+                        softBitmap to blurredCopy
                     }
-                )
-            } catch (_: Exception) {
-                restore()
-                if (completed.compareAndSet(false, true)) {
-                    mainHandler.removeCallbacks(watchdog)
-                    isCapturingPreGeminiSnapshot.set(false)
-                    onDone?.invoke()
+                    val (softBitmap, blurredCopy) = pair
+                    if (softBitmap != null && !OverlayRuntimeBus.state.value.isGeminiIntelligenceActive) {
+                        replaceCleanPreGeminiBitmap(softBitmap, blurredCopy)
+                    }
                 }
+            } catch (e: Exception) {
+                OverlayDiagnostics.recordException("capturePreGeminiFrame", e)
+            } finally {
+                isCapturingPreGeminiSnapshot.set(false)
+                overlayView?.alpha = 1f
+                OverlayDiagnostics.recordRootAlpha(1f)
+                onDone?.invoke()
             }
         }
     }
@@ -2167,7 +2367,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
     }
 
     private fun dpToPx(dp: Float): Int =
-        (dp * resources.displayMetrics.density).toInt()
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics).roundToInt()
 
     companion object {
         private const val TAG = "LiquidGlassService"
@@ -2182,6 +2382,8 @@ private class OverlayComposeLifecycleOwner :
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
     private val store = ViewModelStore()
+    private var isCreated = false
+    private var isDestroyed = false
 
     override val lifecycle: Lifecycle
         get() = lifecycleRegistry
@@ -2192,15 +2394,50 @@ private class OverlayComposeLifecycleOwner :
     override val viewModelStore: ViewModelStore
         get() = store
 
-    fun performRestore() {
+    fun onCreate() {
+        if (isCreated || isDestroyed) return
+        savedStateRegistryController.performAttach()
         savedStateRegistryController.performRestore(null)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        isCreated = true
     }
 
-    fun handleLifecycleEvent(event: Lifecycle.Event) {
-        lifecycleRegistry.handleLifecycleEvent(event)
+    fun onShow() {
+        if (isDestroyed) return
+        if (!isCreated) onCreate()
+        when (lifecycleRegistry.currentState) {
+            Lifecycle.State.CREATED -> {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
+            Lifecycle.State.STARTED -> {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
+            else -> Unit
+        }
     }
 
-    fun clearViewModelStore() {
+    fun onHide() {
+        if (isDestroyed || !isCreated) return
+        when (lifecycleRegistry.currentState) {
+            Lifecycle.State.RESUMED -> {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            }
+            Lifecycle.State.STARTED -> {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            }
+            else -> Unit
+        }
+    }
+
+    fun onDestroy() {
+        if (isDestroyed) return
+        if (isCreated) {
+            onHide()
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
         store.clear()
+        isDestroyed = true
     }
 }

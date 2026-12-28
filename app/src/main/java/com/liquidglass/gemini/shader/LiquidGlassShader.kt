@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import com.example.R
+import com.liquidglass.gemini.system.OverlayDiagnostics
 import com.liquidglass.gemini.system.RenderPerfProfile
 
 /**
@@ -1693,12 +1694,43 @@ object LiquidGlassShader {
             } else {
                 AGSL_SOURCE
             }
-            runCatching { RuntimeShader(primarySource) }
-                .onFailure { Log.e("LiquidGlassShader", "Primary AGSL compile failed (lightweight=$useLightweight)", it) }
+            var compileError: Throwable? = null
+            val primary = runCatching { RuntimeShader(primarySource) }
+                .onFailure {
+                    compileError = it
+                    Log.e("LiquidGlassShader", "Primary AGSL compile failed (lightweight=$useLightweight)", it)
+                    OverlayDiagnostics.recordException("AGSL.Primary", it)
+                }
                 .getOrNull()
-                ?: runCatching { RuntimeShader(AGSL_LIGHTWEIGHT_SOURCE) }
-                    .onFailure { Log.e("LiquidGlassShader", "Lightweight AGSL fallback compile failed", it) }
+            if (primary != null) {
+                OverlayDiagnostics.recordShaderStatus(
+                    status = if (useLightweight) "AGSL Lightweight OK" else "AGSL Compiled OK",
+                    isFallback = false
+                )
+                primary
+            } else {
+                val fallback = runCatching { RuntimeShader(AGSL_LIGHTWEIGHT_SOURCE) }
+                    .onFailure {
+                        compileError = it
+                        Log.e("LiquidGlassShader", "Lightweight AGSL fallback compile failed", it)
+                        OverlayDiagnostics.recordException("AGSL.Fallback", it)
+                    }
                     .getOrNull()
+                if (fallback != null) {
+                    OverlayDiagnostics.recordShaderStatus(
+                        status = "AGSL Lightweight Fallback OK",
+                        isFallback = false
+                    )
+                    fallback
+                } else {
+                    val reason = compileError?.message?.take(64) ?: "compile failed"
+                    OverlayDiagnostics.recordShaderStatus(
+                        status = "Safe Compose Fallback ($reason)",
+                        isFallback = true
+                    )
+                    null
+                }
+            }
         }
 
         private val fallbackBitmap: Bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {

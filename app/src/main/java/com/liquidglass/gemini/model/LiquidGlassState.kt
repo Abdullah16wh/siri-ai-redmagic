@@ -168,7 +168,9 @@ data class OverlayGeometryConfig(
     val audioRefractionMultiplier: Float = 1.00f, // voice-activity AGSL refraction & wave multiplier (0.00..2.50)
     val waveFrequency: Float = 0.042f,    // spatial frequency of liquid surface waves (0.00..0.25)
     val waveSpeed: Float = 1.65f,         // temporal wave propagation speed (0.00..8.00)
-    val waveAmplitude: Float = 0.032f     // normal ripple amplitude (0.00..0.25)
+    val waveAmplitude: Float = 0.032f,    // normal ripple amplitude (0.00..0.25)
+    val orbSizeDp: Float = 60f,           // fail-safe visible Orb diameter in dp (52..64)
+    val offsetBelowCutoutDp: Float = 8f   // vertical clearance below display cutout in dp (4..64)
 )
 
 enum class GeminiWidgetType {
@@ -327,7 +329,8 @@ data class OverlayUiState(
     val isGeminiLiveSession: Boolean = false,
     val isOverlaySummoned: Boolean = false,
     val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE,
-    val isSuppressedByForegroundGemini: Boolean = false
+    val isSuppressedByForegroundGemini: Boolean = false,
+    val safeGlassMode: Boolean = false
 )
 
 object DemoWidgets {
@@ -597,8 +600,42 @@ object OverlayRuntimeBus {
     private val _state = MutableStateFlow(OverlayUiState())
     val state: StateFlow<OverlayUiState> = _state.asStateFlow()
 
+    private val _forceResetEpoch = MutableStateFlow(0L)
+    val forceResetEpoch: StateFlow<Long> = _forceResetEpoch.asStateFlow()
+
     fun update(transform: (OverlayUiState) -> OverlayUiState) {
         _state.update(transform)
+    }
+
+    fun setSafeGlassMode(enabled: Boolean) {
+        _state.update { current ->
+            current.copy(
+                safeGlassMode = enabled,
+                backdropBitmap = if (enabled) null else current.backdropBitmap
+            )
+        }
+    }
+
+    fun requestForceResetOrb() {
+        _state.update { current ->
+            current.copy(
+                mode = OverlayMode.COMPACT_DROPLET,
+                voiceState = VoiceSessionState.IDLE,
+                audioLevel = 0f,
+                audioSpectrum = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
+                isInputFocused = false,
+                isSuppressedByForegroundGemini = false,
+                isOverlaySummoned = false,
+                geometry = current.geometry.copy(
+                    offsetX = 0f,
+                    offsetY = 6f,
+                    scale = 1.0f,
+                    orbSizeDp = 60f,
+                    offsetBelowCutoutDp = 8f
+                )
+            )
+        }
+        _forceResetEpoch.update { it + 1L }
     }
 
     fun setServiceActive(active: Boolean) {
@@ -821,7 +858,9 @@ class OverlayPreferences(context: Context) {
         audioRefractionMultiplier = prefs.getFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, 1.00f).coerceIn(0f, 2.5f),
         waveFrequency = prefs.getFloat(KEY_WAVE_FREQUENCY, 0.042f).coerceIn(0f, 0.25f),
         waveSpeed = prefs.getFloat(KEY_WAVE_SPEED, 1.65f).coerceIn(0f, 8.0f),
-        waveAmplitude = prefs.getFloat(KEY_WAVE_AMPLITUDE, 0.032f).coerceIn(0f, 0.25f)
+        waveAmplitude = prefs.getFloat(KEY_WAVE_AMPLITUDE, 0.032f).coerceIn(0f, 0.25f),
+        orbSizeDp = prefs.getFloat(KEY_ORB_SIZE_DP, 60f).coerceIn(52f, 64f),
+        offsetBelowCutoutDp = prefs.getFloat(KEY_OFFSET_BELOW_CUTOUT_DP, 8f).coerceIn(4f, 64f)
     )
 
     fun saveGeometry(config: OverlayGeometryConfig) {
@@ -842,7 +881,15 @@ class OverlayPreferences(context: Context) {
             .putFloat(KEY_WAVE_FREQUENCY, config.waveFrequency)
             .putFloat(KEY_WAVE_SPEED, config.waveSpeed)
             .putFloat(KEY_WAVE_AMPLITUDE, config.waveAmplitude)
+            .putFloat(KEY_ORB_SIZE_DP, config.orbSizeDp.coerceIn(52f, 64f))
+            .putFloat(KEY_OFFSET_BELOW_CUTOUT_DP, config.offsetBelowCutoutDp.coerceIn(4f, 64f))
             .apply()
+    }
+
+    fun isSafeGlassMode(): Boolean = prefs.getBoolean(KEY_SAFE_GLASS_MODE, false)
+
+    fun saveSafeGlassMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SAFE_GLASS_MODE, enabled).apply()
     }
 
     fun getGraphicsQualityTier(): com.liquidglass.gemini.system.GraphicsQualityTier {
@@ -905,5 +952,8 @@ class OverlayPreferences(context: Context) {
         private const val KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION = "only_show_on_gemini_activation"
         private const val KEY_GRAPHICS_QUALITY_TIER = "adaptive_graphics_quality_tier"
         private const val KEY_GEMINI_COEXISTENCE_MODE = "gemini_coexistence_mode"
+        private const val KEY_ORB_SIZE_DP = "orb_size_dp"
+        private const val KEY_OFFSET_BELOW_CUTOUT_DP = "offset_below_cutout_dp"
+        private const val KEY_SAFE_GLASS_MODE = "safe_glass_mode"
     }
 }

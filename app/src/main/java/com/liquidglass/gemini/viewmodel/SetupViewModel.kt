@@ -5,6 +5,8 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
@@ -51,6 +53,8 @@ import com.liquidglass.gemini.system.GeminiCoexistencePolicy
 import com.liquidglass.gemini.system.GoogleIntelligenceLauncher
 import com.liquidglass.gemini.system.GraphicsQualityTier
 import com.liquidglass.gemini.system.OrbHapticEngine
+import com.liquidglass.gemini.system.OverlayDiagnostics
+import com.liquidglass.gemini.system.OverlayDiagnosticsSnapshot
 import com.liquidglass.gemini.system.RenderPerfProfile
 import com.liquidglass.gemini.system.ScreenCaptureMode
 import com.liquidglass.gemini.system.ScreenCaptureRuntimeBus
@@ -124,7 +128,12 @@ data class SetupUiState(
     val onlyShowOnGeminiActivation: Boolean = false,
     val isGeminiIntelligenceActive: Boolean = false,
     val graphicsQualityTier: GraphicsQualityTier = GraphicsQualityTier.AUTO,
-    val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE
+    val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE,
+    val safeGlassMode: Boolean = false,
+    val canDrawOverlays: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
+    val isBatteryUnrestricted: Boolean = false,
+    val diagnostics: OverlayDiagnosticsSnapshot = OverlayDiagnosticsSnapshot()
 )
 
 class SetupViewModel(application: Application) : AndroidViewModel(application) {
@@ -237,6 +246,13 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            OverlayDiagnostics.snapshot.collect { diag ->
+                _uiState.update { state ->
+                    state.copy(diagnostics = diag)
+                }
+            }
+        }
+        viewModelScope.launch {
             while (isActive) {
                 delay(1000L)
                 val currentWidget = _uiState.value.demoOverlayState.richWidget
@@ -289,9 +305,11 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         }
         RenderPerfProfile.setUserGraphicsQuality(graphicsQualityTier)
         val initialStats = photoIndexer.stats.value
+        val safeGlassMode = preferences.isSafeGlassMode()
         OverlayRuntimeBus.updateGeometry(geometry)
         OverlayRuntimeBus.updateEngineMode(engineMode)
         OverlayRuntimeBus.updateVoiceConfig(voiceConfig)
+        OverlayRuntimeBus.setSafeGlassMode(safeGlassMode)
         OverlayRuntimeBus.setOnlyShowOnGeminiActivation(onlyOnGeminiActivation)
         OverlayRuntimeBus.setGeminiCoexistenceMode(coexistenceMode)
         OverlayRuntimeBus.setAutoScreenContextEnabled(autoContextEnabled)
@@ -310,6 +328,11 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             isGeminiIntelligenceActive = OverlayRuntimeBus.state.value.isGeminiIntelligenceActive,
             graphicsQualityTier = graphicsQualityTier,
             geminiCoexistenceMode = coexistenceMode,
+            safeGlassMode = safeGlassMode,
+            canDrawOverlays = checkCanDrawOverlays(),
+            hasNotificationPermission = checkNotificationPermission(),
+            isBatteryUnrestricted = checkBatteryUnrestricted(),
+            diagnostics = OverlayDiagnostics.snapshot.value,
             photoEmbeddingStats = initialStats,
             permissions = readPermissionSnapshot(),
             isAccessibilityEnabled = checkAccessibilityServiceEnabled(),
@@ -334,9 +357,54 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
                 autoScreenContextEnabled = autoContextEnabled,
                 photoCrossRefEnabled = photoCrossRefEnabled,
                 indexedPhotoCount = initialStats.indexedCount,
-                onlyShowOnGeminiActivation = onlyOnGeminiActivation
+                onlyShowOnGeminiActivation = onlyOnGeminiActivation,
+                safeGlassMode = safeGlassMode
             )
         )
+    }
+
+    fun setSafeGlassMode(enabled: Boolean) {
+        preferences.saveSafeGlassMode(enabled)
+        OverlayRuntimeBus.setSafeGlassMode(enabled)
+        OverlayDiagnostics.recordBackdropBackend(
+            if (enabled) "Safe Glass Fallback"
+            else if (ScreenCaptureRuntimeBus.state.value.isCapturing) "MediaProjection Active"
+            else "Safe Glass Fallback"
+        )
+        if (enabled && ScreenCaptureRuntimeBus.state.value.isCapturing) {
+            stopScreenContextCapture()
+        }
+        _uiState.update { state ->
+            state.copy(
+                safeGlassMode = enabled,
+                demoOverlayState = state.demoOverlayState.copy(safeGlassMode = enabled)
+            )
+        }
+    }
+
+    fun forceResetOrbToSafeDefaults() {
+        stopLiveVoiceSession()
+        val safeDefaults = OverlayGeometryConfig(
+            offsetX = 0f,
+            offsetY = 6f,
+            scale = 1.0f,
+            orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
+            offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_OFFSET_BELOW_CUTOUT_DP
+        )
+        preferences.saveGeometry(safeDefaults)
+        OverlayDiagnostics.clearLastException()
+        OverlayRuntimeBus.requestForceResetOrb()
+        _uiState.update { state ->
+            state.copy(
+                geometry = safeDefaults,
+                demoOverlayState = state.demoOverlayState.copy(
+                    mode = OverlayMode.COMPACT_DROPLET,
+                    voiceState = VoiceSessionState.IDLE,
+                    audioLevel = 0f,
+                    geometry = safeDefaults
+                )
+            )
+        }
     }
 
     fun setOnlyShowOnGeminiActivation(enabled: Boolean) {
@@ -613,6 +681,9 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 permissions = readPermissionSnapshot(),
                 isAccessibilityEnabled = checkAccessibilityServiceEnabled(),
+                canDrawOverlays = checkCanDrawOverlays(),
+                hasNotificationPermission = checkNotificationPermission(),
+                isBatteryUnrestricted = checkBatteryUnrestricted(),
                 isGeminiAppInstalled = GoogleIntelligenceLauncher.isGeminiAppInstalled(ctx),
                 isPinShortcutSupported = GoogleIntelligenceLauncher.isPinShortcutSupported(ctx)
             )
@@ -1931,6 +2002,24 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             accessMediaLocation = granted(Manifest.permission.ACCESS_MEDIA_LOCATION),
             readCalendar = granted(Manifest.permission.READ_CALENDAR)
         )
+    }
+
+    private fun checkCanDrawOverlays(): Boolean {
+        val ctx = getApplication<Application>()
+        return runCatching { Settings.canDrawOverlays(ctx) }.getOrDefault(false)
+    }
+
+    private fun checkNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        val ctx = getApplication<Application>()
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun checkBatteryUnrestricted(): Boolean {
+        val ctx = getApplication<Application>()
+        val pm = ctx.getSystemService(PowerManager::class.java) ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(ctx.packageName) }.getOrDefault(false)
     }
 
     private fun checkAccessibilityServiceEnabled(): Boolean {

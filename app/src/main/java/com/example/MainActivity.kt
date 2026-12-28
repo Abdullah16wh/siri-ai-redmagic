@@ -169,6 +169,7 @@ import com.liquidglass.gemini.ui.LiquidGlassButton
 import com.liquidglass.gemini.ui.LiquidGlassOverlayUI
 import com.liquidglass.gemini.ui.LiquidGlassPanel
 import com.liquidglass.gemini.ui.LiquidMetalOrbIcon
+import com.liquidglass.gemini.ui.OverlayHealthRecoveryCard
 import com.liquidglass.gemini.ui.ScreenContextCaptureCard
 import com.liquidglass.gemini.ui.ThreadDetailOverlay
 import com.liquidglass.gemini.ui.liquidGlassSurface
@@ -268,7 +269,13 @@ private fun LiquidGlassConsole(
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
+        viewModel.refreshSystemStatus()
         launchScreenCaptureConsent()
+    }
+    val checklistNotifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshSystemStatus()
     }
     val requestStartScreenCapture: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -420,7 +427,44 @@ private fun LiquidGlassConsole(
                     onOpenFullScreen = { viewModel.openDemoStage() }
                 )
 
-                // 3. Primary 2-Pill Liquid Glass Action Bar
+                // 3. Health & Recovery Dashboard (live telemetry, Force Reset Orb, Safe Glass Mode, permissions)
+                OverlayHealthRecoveryCard(
+                    diagnostics = uiState.diagnostics,
+                    safeGlassMode = uiState.safeGlassMode,
+                    coexistenceMode = uiState.geminiCoexistenceMode,
+                    canDrawOverlays = uiState.canDrawOverlays,
+                    isAccessibilityEnabled = uiState.isAccessibilityEnabled,
+                    hasMicPermission = uiState.permissions.recordAudio,
+                    hasNotificationPermission = uiState.hasNotificationPermission,
+                    isBatteryUnrestricted = uiState.isBatteryUnrestricted,
+                    onForceResetOrb = viewModel::forceResetOrbToSafeDefaults,
+                    onToggleSafeGlassMode = viewModel::setSafeGlassMode,
+                    onToggleAutoHideGemini = { autoHide ->
+                        viewModel.setGeminiCoexistenceMode(
+                            if (autoHide) GeminiCoexistenceMode.AUTO_HIDE
+                            else GeminiCoexistenceMode.REPLACE_ASSISTANT_SHEET
+                        )
+                    },
+                    onRequestMicPermission = {
+                        recordAudioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !uiState.hasNotificationPermission
+                        ) {
+                            checklistNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        }
+                    },
+                    onOpenAssistSettings = viewModel::openDefaultAssistantSettings
+                )
+
+                // 4. Primary 2-Pill Liquid Glass Action Bar
                 PrimaryActionBar(
                     isAccessibilityEnabled = uiState.isAccessibilityEnabled,
                     onOpenAccessibility = {
@@ -434,7 +478,7 @@ private fun LiquidGlassConsole(
                     }
                 )
 
-                // 4. Clean 2-Tab Switcher (Gemini | Threads)
+                // 5. Clean 2-Tab Switcher (Gemini | Threads)
                 ConsoleTabSwitcher(
                     selectedTab = selectedTab.coerceIn(0, 1),
                     onSelectTab = { selectedTab = it }

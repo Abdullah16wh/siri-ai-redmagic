@@ -348,11 +348,14 @@ fun LiquidGlassOverlayUI(
     ) {
         val availableWidth = maxWidth
         val scale = state.geometry.scale.coerceIn(0.75f, 1.35f)
+        val clampedOrbDp = state.geometry.orbSizeDp.coerceIn(52f, 64f)
 
-        // Compact 80x70dp Orb hugs Samsung S21 FE's top punch-hole cutout cleanly without spilling over launcher icons
-        val compactWidth = (80.dp * scale).coerceAtMost(availableWidth - 16.dp)
-        val compactHeight = 70.dp * scale
-        val compactRadius = 35.dp * scale
+        // Fail-safe circular Orb (52-64dp, default 60dp) so it can never shrink to a speck on One UI
+        val compactDiameter = (clampedOrbDp * scale).coerceIn(52f, 68f).dp
+            .coerceAtMost((availableWidth - 16.dp).coerceAtLeast(52.dp))
+        val compactWidth = compactDiameter
+        val compactHeight = compactDiameter
+        val compactRadius = compactDiameter * 0.5f
 
         val askBarWidth = 378.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
         val askBarHeight = 82.dp
@@ -408,10 +411,10 @@ fun LiquidGlassOverlayUI(
             label = "card_radius"
         )
 
-        val sideHalo = 20.dp
-        val topHalo = 6.dp
-        val bottomHalo = 34.dp
         val isCompact = state.mode == OverlayMode.COMPACT_DROPLET
+        val sideHalo = 20.dp
+        val topHalo = if (isCompact) 20.dp else 6.dp
+        val bottomHalo = if (isCompact) 20.dp else 34.dp
         val offsetX = if (applyGeometryOffsets && isCompact) state.geometry.offsetX.dp else 0.dp
         val offsetY = if (applyGeometryOffsets) state.geometry.offsetY.dp else 0.dp
 
@@ -549,8 +552,9 @@ fun LiquidGlassOverlayUI(
                 },
             contentAlignment = Alignment.TopCenter
         ) {
-            // AGSL Spectral Dispersion & Optical Liquid Glass Layer
+            // AGSL Spectral Dispersion & Optical Liquid Glass Layer (with fail-safe Compose Safe Glass fallback)
             Canvas(modifier = Modifier.fillMaxSize()) {
+                if (size.width <= 1f || size.height <= 1f) return@Canvas
                 val sidePx = with(density) { sideHalo.toPx() }
                 val topPx = with(density) { topHalo.toPx() }
                 val cardW = (size.width - sidePx * 2f).coerceAtLeast(4f)
@@ -574,7 +578,8 @@ fun LiquidGlassOverlayUI(
                     originOffset = rippleOriginOffset
                 )
 
-                if (shaderBrush != null) {
+                val useAgslShader = shaderBrush != null && !state.safeGlassMode
+                if (useAgslShader) {
                     val bmp = state.backdropBitmap
                     val autoScaleBackdrop = backdropScale == 1f &&
                         backdropOriginOverride == null &&
@@ -634,14 +639,32 @@ fun LiquidGlassOverlayUI(
                     )
                     drawRect(brush = shaderBrush)
                 } else {
+                    // Fail-safe Native Compose Safe Glass: guaranteed 100% visible dark smoked glass,
+                    // specular Fresnel rim, and subtle Orb-only lower caustic glow (zero MediaProjection required).
                     val corner = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx)
                     val topLeft = Offset(sidePx, topPx)
                     val rectSize = androidx.compose.ui.geometry.Size(cardW, cardH)
+                    // Soft ambient outer shadow so the Orb stands out over both bright and OLED dark wallpapers
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            0f to Color.Black.copy(alpha = 0.42f),
+                            0.72f to Color.Black.copy(alpha = 0.16f),
+                            1f to Color.Transparent,
+                            center = Offset(size.width * 0.5f, topPx + cardH * 0.56f),
+                            radius = (maxOf(cardW, cardH) * 0.68f).coerceAtLeast(8f)
+                        ),
+                        topLeft = Offset((sidePx - 10f).coerceAtLeast(0f), (topPx - 4f).coerceAtLeast(0f)),
+                        size = androidx.compose.ui.geometry.Size(
+                            (cardW + 20f).coerceAtMost(size.width),
+                            (cardH + 18f).coerceAtMost(size.height)
+                        ),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radiusPx + 8f, radiusPx + 8f)
+                    )
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            0f to Color(0x6E2A3854),
-                            0.55f to Color(0x5A1C263B),
-                            1f to Color(0x66161F31),
+                            0f to Color(0xEB070910),
+                            0.55f to Color(0xDC0E1320),
+                            1f to Color(0xCC182034),
                             startY = topPx,
                             endY = topPx + cardH
                         ),
@@ -649,18 +672,37 @@ fun LiquidGlassOverlayUI(
                         size = rectSize,
                         cornerRadius = corner
                     )
+                    // Subtle Orb-only inner lower caustic crescent (never crosses card text)
+                    if (stageProgress < 0.25f) {
+                        val orbGlowAlpha = (1f - stageProgress * 4f).coerceIn(0f, 1f) * (0.48f + voiceEnergy * 0.35f)
+                        drawRoundRect(
+                            brush = Brush.radialGradient(
+                                0f to Color(0xFF42C8FF).copy(alpha = orbGlowAlpha * 0.72f),
+                                0.45f to Color(0xFF8A5CF6).copy(alpha = orbGlowAlpha * 0.42f),
+                                0.78f to Color(0xFFF28B3C).copy(alpha = orbGlowAlpha * 0.22f),
+                                1f to Color.Transparent,
+                                center = Offset(size.width * 0.5f, topPx + cardH * 0.72f),
+                                radius = (cardW * 0.58f).coerceAtLeast(8f)
+                            ),
+                            topLeft = topLeft,
+                            size = rectSize,
+                            cornerRadius = corner
+                        )
+                    }
+                    // Curved glass Fresnel specular rim
                     drawRoundRect(
                         brush = Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = 0.42f),
-                            0.45f to Color.White.copy(alpha = 0.08f),
-                            1.0f to smoothAmbAccent.copy(alpha = 0.28f),
+                            0.0f to Color.White.copy(alpha = 0.26f),
+                            0.35f to Color.White.copy(alpha = 0.10f),
+                            0.72f to Color(0xFF7AD7FF).copy(alpha = 0.46f),
+                            1.0f to Color.White.copy(alpha = 0.62f),
                             start = topLeft,
                             end = Offset(topLeft.x + cardW, topLeft.y + cardH)
                         ),
                         topLeft = topLeft,
                         size = rectSize,
                         cornerRadius = corner,
-                        style = Stroke(width = 1.15f * density.density)
+                        style = Stroke(width = 1.35f * density.density)
                     )
                 }
             }
@@ -688,6 +730,23 @@ fun LiquidGlassOverlayUI(
                                 scaleX = s
                                 scaleY = s
                             }
+                    )
+                }
+
+                // Clear active microphone dot strictly while voiceState == LISTENING
+                if (state.voiceState == VoiceSessionState.LISTENING && !state.isMicMuted) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(
+                                top = if (isCompact) 9.dp else 10.dp,
+                                end = if (isCompact) 9.dp else 14.dp
+                            )
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF34D399))
+                            .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                            .testTag("overlay_mic_listening_dot")
                     )
                 }
 

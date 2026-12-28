@@ -17,6 +17,7 @@ import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.liquidglass.gemini.model.OverlayRuntimeBus
+import com.liquidglass.gemini.system.OverlayDiagnostics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -90,7 +91,8 @@ class BidirectionalAudioPipeline(
     private val onAudioFrame: (Float, List<Float>) -> Unit,
     private val onPlaybackTurnDrained: () -> Unit,
     private val onCaptureError: (String) -> Unit,
-    private val onMetricsChanged: (AudioStreamMetrics) -> Unit = {}
+    private val onMetricsChanged: (AudioStreamMetrics) -> Unit = {},
+    private val onSilenceTimeout: () -> Unit = {}
 ) {
     private sealed class PlaybackPacket {
         data class AudioChunk(val pcm24kMono: ByteArray) : PlaybackPacket()
@@ -238,6 +240,7 @@ class BidirectionalAudioPipeline(
         releaseAudioEffects()
         releaseAudioHardware()
         releaseVoiceAudioFocus()
+        OverlayDiagnostics.recordMicStatus(active = false, detail = "Stopped")
 
         aecActive = false
         nsActive = false
@@ -329,14 +332,17 @@ class BidirectionalAudioPipeline(
             emitMetrics()
 
             val pcmBuffer = ByteArray(chunkBytes)
+            var lastSpeechDetectedMs = System.currentTimeMillis()
             try {
                 recorder.startRecording()
+                OverlayDiagnostics.recordMicStatus(active = true, detail = "AudioRecord 16kHz")
                 while (isActive && this@BidirectionalAudioPipeline.isActive.get()) {
                     val read = recorder.read(pcmBuffer, 0, pcmBuffer.size, AudioRecord.READ_BLOCKING)
                     if (read <= 0) continue
 
                     val mutedNow = isMuted.get() || isFocusPaused.get()
                     if (mutedNow) {
+                        lastSpeechDetectedMs = System.currentTimeMillis()
                         val playbackRecentlyActive = (System.currentTimeMillis() - lastPlaybackFrameMs) < 260L
                         if (!playbackRecentlyActive) {
                             onAudioFrame(0f, AudioSpectrumAnalyzer.EMPTY_SPECTRUM)
@@ -345,7 +351,18 @@ class BidirectionalAudioPipeline(
                     }
 
                     val analysis = micSpectrumAnalyzer.analyzePcm16(pcmBuffer, read, sampleRate)
-                    val playbackRecentlyActive = (System.currentTimeMillis() - lastPlaybackFrameMs) < 240L
+                    val nowMs = System.currentTimeMillis()
+                    val playbackRecentlyActive = (nowMs - lastPlaybackFrameMs) < 240L
+                    if (playbackRecentlyActive || analysis.rmsLevel >= SILENCE_RMS_THRESHOLD) {
+                        lastSpeechDetectedMs = nowMs
+                    } else if ((nowMs - lastSpeechDetectedMs) >= SILENCE_TIMEOUT_MS) {
+                        Log.i(TAG, "12s silence timeout reached — releasing AudioRecord automatically")
+                        OverlayDiagnostics.recordEvent("Mic auto-stopped after 12s silence")
+                        onAudioStreamPaused()
+                        onSilenceTimeout()
+                        break
+                    }
+
                     if (!playbackRecentlyActive || analysis.rmsLevel > BARGE_IN_UI_THRESHOLD) {
                         onAudioFrame(analysis.rmsLevel, analysis.bands)
                     }
@@ -358,6 +375,16 @@ class BidirectionalAudioPipeline(
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "AudioRecord capture loop ended", e)
+            } finally {
+                runCatching {
+                    recorder.stop()
+                    recorder.release()
+                }
+                if (audioRecord === recorder) {
+                    audioRecord = null
+                }
+                OverlayDiagnostics.recordMicStatus(active = false, detail = "Released")
+                emitMetrics()
             }
         }
     }
@@ -526,5 +553,7 @@ class BidirectionalAudioPipeline(
         private const val TAG = "BidiAudioPipeline"
         private const val AUDIO_UI_THROTTLE_MS = 28L
         private const val BARGE_IN_UI_THRESHOLD = 0.34f
+        const val SILENCE_TIMEOUT_MS = 12_000L
+        private const val SILENCE_RMS_THRESHOLD = 0.035f
     }
 }
