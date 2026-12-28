@@ -322,7 +322,7 @@ fun OverlayHealthRecoveryCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Reset Orb Defaults (112×116dp @ y=0)",
+                        text = "Reset Orb Defaults (112×118dp @ y=0)",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold

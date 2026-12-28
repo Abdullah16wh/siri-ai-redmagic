@@ -282,14 +282,13 @@ fun LiquidGlassOverlayUI(
     // Real-time kinetic ripple energy proportional to spring distance-to-target
     val morphEnergy = (abs(stageProgress - targetStage) * 2.6f).coerceIn(0f, 1f)
 
-    // Keep Siri Orb waves gently flowing at low power when idle, ramping up to 120fps
-    // during voice, morphing, or swipe gestures on Exynos 2100 / Mali-G78.
+    // Low-power static idle mode on Exynos 2100 / Mali-G78: stop the continuous animation clock
+    // when the Orb is at rest, waking immediately on voice, morphing, swipe, or touch ripples.
     val isOverlayActivelyAnimating = isLiveVoice ||
         state.audioLevel > 0.03f ||
         swipeAccumulator > 1f ||
         morphEnergy > 0.005f
-    val isCompactOrbVisible = state.mode == OverlayMode.COMPACT_DROPLET
-    val shouldRunWaveClock = animateClock && (isOverlayActivelyAnimating || isCompactOrbVisible)
+    val shouldRunWaveClock = animateClock && isOverlayActivelyAnimating
     LaunchedEffect(shouldRunWaveClock, isOverlayActivelyAnimating) {
         if (!shouldRunWaveClock) {
             return@LaunchedEffect
@@ -355,8 +354,8 @@ fun LiquidGlassOverlayUI(
         val clampedOrbDp = state.geometry.orbSizeDp.coerceIn(80f, 140f)
         val clampedCrownDp = state.geometry.orbCrownHeightDp.coerceIn(0f, 24f)
 
-        // Large bold camera-covering Liquid Glass Orb (default 112dp x 116dp, tunable 80..140dp)
-        // centered inside 156x156dp window buffer (22dp side, 4dp top, 36dp bottom caustic halo)
+        // Pill-crowned Liquid Glass Orb (default 112dp x 118dp, tunable 80..140dp)
+        // centered inside 156x156dp window buffer (22dp side, 4dp top, 34dp bottom caustic halo)
         val compactWidth = (clampedOrbDp * scale)
             .coerceIn(80f, 140f)
             .dp
@@ -430,7 +429,7 @@ fun LiquidGlassOverlayUI(
         val isCompact = state.mode == OverlayMode.COMPACT_DROPLET
         val sideHalo = if (isCompact) 22.dp else 16.dp
         val topHalo = if (isCompact) 4.dp else 4.dp
-        val bottomHalo = if (isCompact) 36.dp else 32.dp
+        val bottomHalo = if (isCompact) 34.dp else 32.dp
         val offsetX = if (applyGeometryOffsets && isCompact) state.geometry.offsetX.dp else 0.dp
         val offsetY = if (applyGeometryOffsets) {
             if (isCompact) (state.geometry.orbTopOffsetDp - 4f).dp
@@ -659,132 +658,217 @@ fun LiquidGlassOverlayUI(
                         stateMode = smoothStateMode,
                         causticPosition = state.geometry.causticPosition,
                         topMaskOpacity = state.geometry.topMaskOpacity,
-                        lowerScrimDarkness = state.geometry.lowerScrimDarkness
+                        lowerScrimDarkness = state.geometry.lowerScrimDarkness,
+                        density = density.density
                     )
                     drawRect(brush = shaderBrush)
                 } else {
-                    // Fail-safe Native Compose Safe Glass matching the Liquid Glass Siri Orb reference:
-                    // deep obsidian dome + animated silk orange/gold/white/cyan/violet waves +
-                    // translucent crystal lower lens pocket + soft ice-blue downward caustic halo.
+                    // Fail-safe Native Compose Safe Glass with exact pill-crowned glass droplet
+                    // silhouette (88x36dp jet-black pill fused into 112dp clear lower glass sphere)
+                    // + arched blue->white->amber caustic + bottom-only Fresnel rim.
                     val corner = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx)
                     val topLeft = Offset(sidePx, topPx)
                     val rectSize = androidx.compose.ui.geometry.Size(cardW, cardH)
                     val orbWeight = (1f - stageProgress * 2.8f).coerceIn(0f, 1f)
+                    val orbWeightSq = orbWeight * orbWeight
+                    val cx = size.width * 0.5f
+                    val s = (cardW / 112f).coerceAtLeast(0.5f)
                     val tNow = timeProvider()
-                    val waveDrive = 0.65f + voiceEnergy * 0.85f
+                    val voiceSwell = (voiceEnergy * 0.45f + smoothedAudioLevel * 0.55f).coerceIn(0f, 1f)
 
-                    // Soft ice-blue/white caustic halo pooling beneath the orb onto the wallpaper
-                    if (orbWeight > 0.02f) {
+                    if (orbWeight > 0.10f) {
+                        val dropletPath = Path().apply {
+                            moveTo(cx - 26f * s, topPx)
+                            lineTo(cx + 26f * s, topPx)
+                            cubicTo(
+                                cx + 36f * s, topPx,
+                                cx + 44f * s, topPx + 8f * s,
+                                cx + 44f * s, topPx + 18f * s
+                            )
+                            cubicTo(
+                                cx + 44f * s, topPx + 30f * s,
+                                cx + 56f * s, topPx + 38f * s,
+                                cx + 56f * s, topPx + 62f * s
+                            )
+                            arcTo(
+                                rect = androidx.compose.ui.geometry.Rect(
+                                    left = cx - 56f * s,
+                                    top = topPx + 6f * s,
+                                    right = cx + 56f * s,
+                                    bottom = topPx + 118f * s
+                                ),
+                                startAngleDegrees = 0f,
+                                sweepAngleDegrees = 180f,
+                                forceMoveTo = false
+                            )
+                            cubicTo(
+                                cx - 56f * s, topPx + 38f * s,
+                                cx - 44f * s, topPx + 30f * s,
+                                cx - 44f * s, topPx + 18f * s
+                            )
+                            cubicTo(
+                                cx - 44f * s, topPx + 8f * s,
+                                cx - 36f * s, topPx,
+                                cx - 26f * s, topPx
+                            )
+                            close()
+                        }
+
+                        // Soft ambient glow pooling just beneath the lower semicircular glass arc
                         drawCircle(
                             brush = Brush.radialGradient(
-                                0f to Color(0xFFD8F0FF).copy(alpha = 0.52f * orbWeight),
-                                0.45f to Color(0xFF7AD2FF).copy(alpha = 0.24f * orbWeight),
+                                0f to Color(0xFFDCEEFF).copy(alpha = 0.24f * orbWeightSq),
+                                0.50f to Color(0xFF8CD3FF).copy(alpha = 0.11f * orbWeightSq),
                                 1f to Color.Transparent,
-                                center = Offset(size.width * 0.5f, topPx + cardH * 0.94f),
-                                radius = (cardW * 0.64f).coerceAtLeast(12f)
+                                center = Offset(cx, topPx + 114f * s),
+                                radius = (58f * s).coerceAtLeast(12f)
                             ),
-                            center = Offset(size.width * 0.5f, topPx + cardH * 0.94f),
-                            radius = (cardW * 0.64f).coerceAtLeast(12f)
+                            center = Offset(cx, topPx + 114f * s),
+                            radius = (58f * s).coerceAtLeast(12f)
                         )
-                    }
 
-                    // Deep glossy obsidian top dome transitioning to crystal-clear translucent lower glass
-                    val clipRoundPath = Path().apply {
-                        addRoundRect(
-                            androidx.compose.ui.geometry.RoundRect(
-                                left = sidePx,
-                                top = topPx,
-                                right = sidePx + cardW,
-                                bottom = topPx + cardH,
+                        clipPath(dropletPath) {
+                            val topMaskAlpha = state.geometry.topMaskOpacity.coerceIn(0.95f, 1.0f)
+                            // Crystal-clear lower lens body (0.05..0.16 alpha) with soft smoked upper shoulders
+                            drawPath(
+                                path = dropletPath,
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color(0xFF000000).copy(alpha = topMaskAlpha),
+                                    0.28f to Color(0xFF05070B).copy(alpha = 0.72f),
+                                    0.42f to Color(0xFF0C1018).copy(alpha = 0.26f),
+                                    0.58f to Color(0xFF101824).copy(alpha = 0.11f),
+                                    1.00f to Color(0xFF182436).copy(alpha = 0.08f),
+                                    startY = topPx,
+                                    endY = topPx + 118f * s
+                                )
+                            )
+
+                            // Opaque jet-black inner pill mask (~86x36dp) absorbing S21 FE punch-hole camera
+                            val innerPillW = 86f * s
+                            val innerPillH = 36f * s
+                            drawRoundRect(
+                                color = Color.Black.copy(alpha = topMaskAlpha),
+                                topLeft = Offset(cx - innerPillW * 0.5f, topPx),
+                                size = androidx.compose.ui.geometry.Size(innerPillW, innerPillH),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(innerPillH * 0.5f, innerPillH * 0.5f)
+                            )
+
+                            // Arched horizon rainbow caustic band strictly below pill (cyan/blue -> white -> amber)
+                            val causticCenterY = topPx + (47f + state.geometry.causticPosition.coerceIn(-0.25f, 0.25f) * 28f) * s
+                            val arcHalfSpan = 34f * s
+                            val bandSpecs = listOf(
+                                Triple(Color(0xFF60B2FF).copy(alpha = (0.48f + voiceSwell * 0.18f) * orbWeightSq), -4.0f * s, 5.5f * s),
+                                Triple(Color(0xFFFAFDFF).copy(alpha = (0.86f + voiceSwell * 0.12f) * orbWeightSq), 0.0f, 3.8f * s),
+                                Triple(Color(0xFFFFAF54).copy(alpha = (0.56f + voiceSwell * 0.18f) * orbWeightSq), 4.0f * s, 5.5f * s)
+                            )
+                            val steps = 20
+                            bandSpecs.forEach { (bandColor, dyOffset, strokeW) ->
+                                val arcPath = Path()
+                                for (i in 0..steps) {
+                                    val u = i.toFloat() / steps.toFloat()
+                                    val xDp = (u * 2f - 1f) * 34f
+                                    val x = cx + xDp * s
+                                    val voiceRipple = if (voiceSwell > 0.01f) {
+                                        kotlin.math.sin((xDp * 0.16f - tNow * 2.2f).toDouble()).toFloat() * 1.8f * voiceSwell * s
+                                    } else {
+                                        0f
+                                    }
+                                    val y = causticCenterY + dyOffset + (xDp * xDp) * 0.0055f * s + voiceRipple
+                                    if (i == 0) arcPath.moveTo(x, y) else arcPath.lineTo(x, y)
+                                }
+                                drawPath(
+                                    path = arcPath,
+                                    brush = Brush.horizontalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.24f to bandColor,
+                                        0.50f to bandColor,
+                                        0.76f to bandColor,
+                                        1.0f to Color.Transparent,
+                                        startX = cx - arcHalfSpan,
+                                        endX = cx + arcHalfSpan
+                                    ),
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                )
+                            }
+
+                            // Faint compressed internal bottom-lip bevel reflection
+                            drawArc(
+                                brush = Brush.horizontalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.25f to Color.White.copy(alpha = 0.22f * orbWeightSq),
+                                    0.50f to Color(0xFFDCEFFF).copy(alpha = 0.34f * orbWeightSq),
+                                    0.75f to Color.White.copy(alpha = 0.22f * orbWeightSq),
+                                    1.0f to Color.Transparent,
+                                    startX = cx - 44f * s,
+                                    endX = cx + 44f * s
+                                ),
+                                startAngle = 22f,
+                                sweepAngle = 136f,
+                                useCenter = false,
+                                topLeft = Offset(cx - 50f * s, topPx + 12f * s),
+                                size = androidx.compose.ui.geometry.Size(100f * s, 100f * s),
+                                style = Stroke(width = 2.0f * s, cap = StrokeCap.Round)
+                            )
+                        }
+
+                        // Directional Fresnel hairline rim (~1.2dp) strictly on lower cheeks & bottom arc,
+                        // fading cleanly to 0.0 along the top black pill crown (p.y < 24dp).
+                        drawPath(
+                            path = dropletPath,
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Transparent,
+                                0.20f to Color.Transparent,
+                                0.42f to Color.White.copy(alpha = 0.34f),
+                                0.75f to Color(0xFFEAF3FF).copy(alpha = 0.72f),
+                                1.00f to Color.White.copy(alpha = 0.88f),
+                                startY = topPx,
+                                endY = topPx + 118f * s
+                            ),
+                            style = Stroke(width = 1.25f * density.density)
+                        )
+                    } else {
+                        // Expanded Ask / Card / Half Safe Glass container
+                        val clipRoundPath = Path().apply {
+                            addRoundRect(
+                                androidx.compose.ui.geometry.RoundRect(
+                                    left = sidePx,
+                                    top = topPx,
+                                    right = sidePx + cardW,
+                                    bottom = topPx + cardH,
+                                    cornerRadius = corner
+                                )
+                            )
+                        }
+                        clipPath(clipRoundPath) {
+                            val topObsidianAlpha = state.geometry.topMaskOpacity.coerceIn(0.84f, 0.96f)
+                            val lowerGlassAlpha = state.geometry.lowerScrimDarkness.coerceIn(0.32f, 0.78f)
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    0.00f to Color(0xFF04060B).copy(alpha = topObsidianAlpha),
+                                    0.58f to Color(0xFF090D16).copy(alpha = (topObsidianAlpha * 0.90f).coerceIn(0.72f, 0.94f)),
+                                    1.00f to Color(0xFF141B29).copy(alpha = lowerGlassAlpha + 0.16f),
+                                    startY = topPx,
+                                    endY = topPx + cardH
+                                ),
+                                topLeft = topLeft,
+                                size = rectSize,
                                 cornerRadius = corner
                             )
-                        )
-                    }
-                    clipPath(clipRoundPath) {
-                        val topObsidianAlpha = state.geometry.topMaskOpacity.coerceIn(0.75f, 1.0f)
-                        val lowerGlassAlpha = (state.geometry.lowerScrimDarkness * 0.72f).coerceIn(0.14f, 0.75f)
+                        }
                         drawRoundRect(
                             brush = Brush.verticalGradient(
-                                0.00f to Color(0xFF030509).copy(alpha = topObsidianAlpha),
-                                0.44f to Color(0xFF070B13).copy(alpha = (topObsidianAlpha * 0.94f).coerceIn(0.65f, 0.98f)),
-                                0.66f to Color(0xFF182236).copy(alpha = lowerGlassAlpha + 0.14f),
-                                1.00f to Color(0xFF2A3F64).copy(alpha = lowerGlassAlpha),
+                                0.00f to Color.White.copy(alpha = 0.16f),
+                                0.50f to Color.White.copy(alpha = 0.24f),
+                                1.00f to Color(0xFFE8F2FF).copy(alpha = 0.62f),
                                 startY = topPx,
                                 endY = topPx + cardH
                             ),
                             topLeft = topLeft,
                             size = rectSize,
-                            cornerRadius = corner
+                            cornerRadius = corner,
+                            style = Stroke(width = 1.25f * density.density)
                         )
-
-                        // Flowing silk Siri waves across lower hemisphere below the punch-hole camera line
-                        if (orbWeight > 0.02f) {
-                            val centerY = topPx + cardH * (0.54f + state.geometry.causticPosition.coerceIn(-0.25f, 0.25f) * 0.45f)
-                            val waveSpecs = listOf(
-                                Triple(Color(0xFFFF6D24).copy(alpha = 0.72f * orbWeight), -cardH * 0.055f, 1.00f),
-                                Triple(Color(0xFFFFC45C).copy(alpha = 0.68f * orbWeight), -cardH * 0.022f, -0.92f),
-                                Triple(Color(0xFFFDFEFF).copy(alpha = 0.90f * orbWeight), 0.0f, 1.12f),
-                                Triple(Color(0xFF38D4FF).copy(alpha = 0.76f * orbWeight), cardH * 0.036f, -1.04f),
-                                Triple(Color(0xFF7C5CFF).copy(alpha = 0.52f * orbWeight), cardH * 0.072f, 0.86f)
-                            )
-                            val steps = 28
-                            waveSpecs.forEachIndexed { idx, (color, baseYOffset, speedSign) ->
-                                val wavePath = Path()
-                                val amp = cardH * (0.048f + (idx % 2) * 0.014f) * waveDrive
-                                val strokeW = (cardH * if (idx == 2) 0.14f else 0.18f).coerceAtLeast(3f)
-                                for (s in 0..steps) {
-                                    val u = s.toFloat() / steps.toFloat()
-                                    val nx = u * 2f - 1f
-                                    val x = sidePx + u * cardW
-                                    val meniscusCurve = (nx * nx) * cardH * 0.10f
-                                    val phase = nx * (3.2f + idx * 0.45f) - tNow * (1.85f * speedSign) + idx * 0.9f
-                                    val y = centerY + baseYOffset + meniscusCurve +
-                                        kotlin.math.sin(phase.toDouble()).toFloat() * amp
-                                    if (s == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
-                                }
-                                drawPath(
-                                    path = wavePath,
-                                    color = color,
-                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                                )
-                            }
-
-                            // Iconic curved crystal lower lens refraction pocket
-                            val pocketW = cardW * 0.62f
-                            val pocketH = cardH * 0.28f
-                            val pocketLeft = sidePx + (cardW - pocketW) * 0.5f
-                            val pocketTop = topPx + cardH * 0.63f
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    0f to Color.White.copy(alpha = 0.46f * orbWeight),
-                                    0.5f to Color(0xFF7AD7FF).copy(alpha = 0.34f * orbWeight),
-                                    1f to Color(0xFFFFC994).copy(alpha = 0.42f * orbWeight),
-                                    start = Offset(pocketLeft, pocketTop),
-                                    end = Offset(pocketLeft + pocketW, pocketTop + pocketH)
-                                ),
-                                topLeft = Offset(pocketLeft, pocketTop),
-                                size = androidx.compose.ui.geometry.Size(pocketW, pocketH),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(pocketH * 0.5f, pocketH * 0.5f),
-                                style = Stroke(width = 1.1f * density.density)
-                            )
-                        }
                     }
-
-                    // Curved glass Fresnel specular outer rim
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = 0.24f),
-                            0.35f to Color.White.copy(alpha = 0.12f),
-                            0.72f to Color(0xFF8BE0FF).copy(alpha = 0.60f),
-                            1.0f to Color(0xFFFFDFC0).copy(alpha = 0.68f),
-                            start = topLeft,
-                            end = Offset(topLeft.x + cardW, topLeft.y + cardH)
-                        ),
-                        topLeft = topLeft,
-                        size = rectSize,
-                        cornerRadius = corner,
-                        style = Stroke(width = 1.45f * density.density)
-                    )
                 }
             }
 

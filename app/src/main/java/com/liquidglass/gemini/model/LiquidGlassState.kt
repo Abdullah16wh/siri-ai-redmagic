@@ -170,10 +170,10 @@ data class OverlayGeometryConfig(
     val waveSpeed: Float = 1.65f,         // temporal wave propagation speed (0.00..8.00)
     val waveAmplitude: Float = 0.032f,    // normal ripple amplitude (0.00..0.25)
     val orbSizeDp: Float = 112f,          // camera-covering Orb width in dp (80..140, default 112dp)
-    val orbCrownHeightDp: Float = 4f,     // top obsidian crown extension in dp (0..24 -> 112x116dp default)
+    val orbCrownHeightDp: Float = 6f,     // top pill crown extension in dp (0..24 -> 112x118dp default)
     val orbTopOffsetDp: Float = 0f,       // vertical Y offset from physical top edge (-24..48, default 0dp)
-    val causticPosition: Float = 0.06f,   // lower-hemisphere rainbow caustic vertical shift (-0.25..0.25)
-    val topMaskOpacity: Float = 0.96f,    // upper obsidian camera-cover darkness (0.75..1.00)
+    val causticPosition: Float = 0.0f,    // arched horizon caustic vertical shift (-0.25..0.25)
+    val topMaskOpacity: Float = 0.98f,    // jet-black inner pill mask opacity (0.75..1.00)
     val lowerScrimDarkness: Float = 0.36f,// lower translucent glass scrim darkness (0.12..0.78)
     val offsetBelowCutoutDp: Float = 0f   // legacy alias synced with orbTopOffsetDp
 )
@@ -650,11 +650,11 @@ object OverlayRuntimeBus {
                     offsetY = 0f,
                     scale = 1.0f,
                     orbSizeDp = 112f,
-                    orbCrownHeightDp = 4f,
+                    orbCrownHeightDp = 6f,
                     orbTopOffsetDp = 0f,
                     offsetBelowCutoutDp = 0f,
-                    causticPosition = 0.06f,
-                    topMaskOpacity = 0.96f,
+                    causticPosition = 0.0f,
+                    topMaskOpacity = 0.98f,
                     lowerScrimDarkness = 0.36f
                 )
             )
@@ -886,10 +886,10 @@ class OverlayPreferences(context: Context) {
             waveSpeed = prefs.getFloat(KEY_WAVE_SPEED, 1.65f).coerceIn(0f, 8.0f),
             waveAmplitude = prefs.getFloat(KEY_WAVE_AMPLITUDE, 0.032f).coerceIn(0f, 0.25f),
             orbSizeDp = prefs.getFloat(KEY_ORB_SIZE_DP, 112f).coerceIn(80f, 140f),
-            orbCrownHeightDp = prefs.getFloat(KEY_ORB_CROWN_HEIGHT_DP, 4f).coerceIn(0f, 24f),
+            orbCrownHeightDp = prefs.getFloat(KEY_ORB_CROWN_HEIGHT_DP, 6f).coerceIn(0f, 24f),
             orbTopOffsetDp = topOffset,
-            causticPosition = prefs.getFloat(KEY_CAUSTIC_POSITION, 0.06f).coerceIn(-0.25f, 0.25f),
-            topMaskOpacity = prefs.getFloat(KEY_TOP_MASK_OPACITY, 0.96f).coerceIn(0.75f, 1.00f),
+            causticPosition = prefs.getFloat(KEY_CAUSTIC_POSITION, 0.0f).coerceIn(-0.25f, 0.25f),
+            topMaskOpacity = prefs.getFloat(KEY_TOP_MASK_OPACITY, 0.98f).coerceIn(0.75f, 1.00f),
             lowerScrimDarkness = prefs.getFloat(KEY_LOWER_SCRIM_DARKNESS, 0.36f).coerceIn(0.12f, 0.78f),
             offsetBelowCutoutDp = topOffset
         )

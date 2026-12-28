@@ -107,11 +107,11 @@ object OverlayDiagnostics {
     const val DEFAULT_ORB_DIAMETER_DP = 112f
     const val MAX_ORB_DIAMETER_DP = 140f
     const val MIN_ORB_CROWN_HEIGHT_DP = 0f
-    const val DEFAULT_ORB_CROWN_HEIGHT_DP = 4f
+    const val DEFAULT_ORB_CROWN_HEIGHT_DP = 6f
     const val MAX_ORB_CROWN_HEIGHT_DP = 24f
     const val ORB_OUTER_GLOW_PADDING_DP = 22f
     const val ORB_TOP_HALO_DP = 4f
-    const val ORB_BOTTOM_HALO_DP = 36f
+    const val ORB_BOTTOM_HALO_DP = 34f
     const val FALLBACK_CUTOUT_TOP_INSET_DP = 36f
     const val MIN_ORB_TOP_OFFSET_DP = -24f
     const val DEFAULT_ORB_TOP_OFFSET_DP = 0f
@@ -142,8 +142,9 @@ object OverlayDiagnostics {
 
     /**
      * Computes camera-covering settled Orb window geometry for S21 FE / One UI 8.0:
-     * - Visible Orb defaults to 112dp width x 116dp height (112dp + 4dp top crown), tunable 80..140dp.
-     * - Window buffer defaults to 156dp x 156dp (22dp horizontal glow padding, 4dp top + 36dp bottom
+     * - Visible Orb defaults to 112dp width x 118dp height (88x36dp pill crown smoothly fused via
+     *   smin into a 112dp bulging clear glass sphere), tunable 80..140dp.
+     * - Window buffer defaults to 156dp x 156dp (22dp horizontal glow padding, 4dp top + 34dp bottom
      *   caustic halo buffer) so Fresnel rims and downward glow never clip.
      * - Anchored right at physical screen top (`y = orbTopOffsetPx - topHaloPx`, default 0dp) with
      *   `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` + `FLAG_LAYOUT_IN_SCREEN` + `FLAG_LAYOUT_NO_LIMITS`

@@ -62,6 +62,30 @@ class LiquidGlassShaderFixesTest {
     }
 
     @Test
+    fun `AGSL shaders define pill-crowned composite SDF uniforms and smooth-union droplet silhouette`() {
+        val full = LiquidGlassShader.AGSL_SOURCE
+        val lite = LiquidGlassShader.AGSL_LIGHTWEIGHT_SOURCE
+        val requiredUniforms = listOf(
+            "uniform float uDensity;",
+            "uniform float uPillWidth;",
+            "uniform float uPillHeight;",
+            "uniform float uCircleRadius;",
+            "uniform float uCircleCenterY;",
+            "uniform float uSmoothBlendK;"
+        )
+        for (uniform in requiredUniforms) {
+            assertTrue("Full shader must declare $uniform", full.contains(uniform))
+            assertTrue("Lightweight shader must declare $uniform", lite.contains(uniform))
+        }
+        assertTrue("Full shader must define smin smooth-union", full.contains("float smin("))
+        assertTrue("Lightweight shader must define sminFast smooth-union", lite.contains("float sminFast("))
+        assertTrue("Full shader must define sdCircle", full.contains("float sdCircle("))
+        assertTrue("Lightweight shader must define sdCircleFast", lite.contains("float sdCircleFast("))
+        assertTrue("Full shader must evaluate composite pill-orb SDF", full.contains("evalPillOrbSdfDp"))
+        assertTrue("Lightweight shader must evaluate composite pill-orb SDF", lite.contains("evalPillOrbSdfDpFast"))
+    }
+
+    @Test
     fun `AGSL shaders define luminous Siri waves and lower droplet lens pocket without duplicate declarations`() {
         val sources = listOf(
             "AGSL_SOURCE" to LiquidGlassShader.AGSL_SOURCE,

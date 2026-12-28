@@ -424,8 +424,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             orbCrownHeightDp = OverlayDiagnostics.DEFAULT_ORB_CROWN_HEIGHT_DP,
             orbTopOffsetDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
-            causticPosition = 0.06f,
-            topMaskOpacity = 0.96f,
+            causticPosition = 0.0f,
+            topMaskOpacity = 0.98f,
             lowerScrimDarkness = 0.36f
         )
         preferences.saveGeometry(safeDefaults)
@@ -918,8 +918,8 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             waveFrequency = 0.042f,
             waveSpeed = 1.65f,
             waveAmplitude = 0.032f,
-            causticPosition = 0.06f,
-            topMaskOpacity = 0.96f,
+            causticPosition = 0.0f,
+            topMaskOpacity = 0.98f,
             lowerScrimDarkness = 0.36f
         )
     }

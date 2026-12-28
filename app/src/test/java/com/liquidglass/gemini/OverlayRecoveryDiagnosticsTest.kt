@@ -14,11 +14,11 @@ import org.junit.Test
 class OverlayRecoveryDiagnosticsTest {
 
     @Test
-    fun `computeOrbWindowSpec enforces S21 FE 112x116dp camera-covering orb inside 156x156dp window`() {
+    fun `computeOrbWindowSpec enforces S21 FE 112x118dp camera-covering orb inside 156x156dp window`() {
         // Samsung Galaxy S21 FE 5G: density ~3.0, punch-hole camera sits in top ~36dp (108px)
         val spec = OverlayDiagnostics.computeOrbWindowSpec(
             orbSizeDp = 112f,
-            orbCrownHeightDp = 4f,
+            orbCrownHeightDp = 6f,
             offsetXdp = 0f,
             orbTopOffsetDp = 0f,
             safeInsetTopPx = 0, // fallback 36dp
@@ -26,7 +26,7 @@ class OverlayRecoveryDiagnosticsTest {
         )
 
         assertEquals(112f, spec.orbWidthDp, 0.01f)
-        assertEquals(116f, spec.orbHeightDp, 0.01f)
+        assertEquals(118f, spec.orbHeightDp, 0.01f)
         assertEquals(112f, spec.orbDiameterDp, 0.01f)
         assertEquals(22f, spec.glowPaddingDp, 0.01f)
         assertEquals(156f, spec.windowWidthDp, 0.01f)
@@ -91,7 +91,7 @@ class OverlayRecoveryDiagnosticsTest {
     }
 
     @Test
-    fun `OverlayRuntimeBus forceResetOrb restores 112x116dp at y=0 and bumps epoch`() {
+    fun `OverlayRuntimeBus forceResetOrb restores 112x118dp at y=0 and bumps epoch`() {
         val epochBefore = OverlayRuntimeBus.forceResetEpoch.value
         OverlayRuntimeBus.update {
             it.copy(
@@ -118,8 +118,10 @@ class OverlayRecoveryDiagnosticsTest {
         assertTrue(after.overlayMasterEnabled)
         assertEquals(0f, after.geometry.offsetX, 0.01f)
         assertEquals(112f, after.geometry.orbSizeDp, 0.01f)
-        assertEquals(4f, after.geometry.orbCrownHeightDp, 0.01f)
+        assertEquals(6f, after.geometry.orbCrownHeightDp, 0.01f)
         assertEquals(0f, after.geometry.orbTopOffsetDp, 0.01f)
+        assertEquals(0.0f, after.geometry.causticPosition, 0.01f)
+        assertEquals(0.98f, after.geometry.topMaskOpacity, 0.01f)
     }
 
     @Test
