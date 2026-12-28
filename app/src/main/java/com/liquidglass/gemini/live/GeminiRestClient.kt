@@ -2,6 +2,7 @@ package com.liquidglass.gemini.live
 
 import android.content.Context
 import android.util.Base64
+import com.liquidglass.gemini.model.OverlayPreferences
 import com.liquidglass.gemini.model.RichWidgetData
 import com.liquidglass.gemini.photos.MatchedPhotoVisual
 import com.liquidglass.gemini.tools.PersonalContextTools
@@ -49,7 +50,8 @@ class GeminiRestClient(private val context: Context) {
                     .put("parts", JSONArray().put(JSONObject().put("text", "Reply with OK")))
             )
         )
-        for (model in MODEL_CANDIDATES) {
+        val candidates = resolveModelCandidates()
+        for (model in candidates) {
             val res = postGenerateContent(cleanKey, model, body)
             if (res.isSuccess) {
                 return@withContext Result.success("Verified · $model")
@@ -126,11 +128,12 @@ class GeminiRestClient(private val context: Context) {
             JSONObject().put("function_declarations", PersonalContextTools.buildToolDeclarationsJson())
         )
 
-        var selectedModel = MODEL_CANDIDATES.first()
+        val candidates = resolveModelCandidates()
+        var selectedModel = candidates.first()
         var firstResponse: JSONObject? = null
         var lastError = "Connection failed"
 
-        for (model in MODEL_CANDIDATES) {
+        for (model in candidates) {
             val payload = JSONObject()
                 .put("system_instruction", systemInstruction)
                 .put("contents", contents)
@@ -289,9 +292,24 @@ class GeminiRestClient(private val context: Context) {
         }
     }
 
+    private fun resolveModelCandidates(): List<String> {
+        val preferred = runCatching { OverlayPreferences(context).getSelectedGeminiModel() }
+            .getOrDefault("gemini-2.5-flash")
+            .trim()
+            .ifBlank { "gemini-2.5-flash" }
+        return (listOf(preferred) + MODEL_CANDIDATES).distinct()
+    }
+
     companion object {
+        val SUPPORTED_MODELS = listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            "gemini-2.0-flash"
+        )
+
         private val MODEL_CANDIDATES = listOf(
             "gemini-2.5-flash",
+            "gemini-2.5-pro",
             "gemini-2.0-flash"
         )
 

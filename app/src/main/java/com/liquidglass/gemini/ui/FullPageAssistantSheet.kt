@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -40,7 +41,9 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -64,13 +67,16 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -325,6 +331,28 @@ fun FullPageAssistantSheet(
     val context = LocalContext.current
     val isHalfSheet = state.mode == OverlayMode.HALF_SHEET
     BackHandler(onBack = onCollapse)
+
+    var isTtsSpeaking by remember { mutableStateOf(false) }
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(context) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                runCatching {
+                    engine?.language = java.util.Locale.getDefault()
+                }
+            }
+        }
+        ttsEngine = engine
+        onDispose {
+            runCatching {
+                engine?.stop()
+                engine?.shutdown()
+            }
+            ttsEngine = null
+            isTtsSpeaking = false
+        }
+    }
 
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
@@ -589,7 +617,7 @@ fun FullPageAssistantSheet(
             Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .imePadding()
         }
@@ -617,7 +645,7 @@ fun FullPageAssistantSheet(
                         if (fullProgress < 0.995f) {
                             Modifier
                                 .fillMaxSize()
-                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
                                 .imePadding()
                         } else {
                             Modifier
@@ -646,7 +674,46 @@ fun FullPageAssistantSheet(
                             )
                         }
                 ) {
-                    if (!isHalfSheet) {
+                    if (isHalfSheet) {
+                        val badgeLabel = when {
+                            isTtsSpeaking || state.voiceState == VoiceSessionState.SPEAKING -> "Speaking"
+                            state.voiceState == VoiceSessionState.LISTENING -> "Listening"
+                            state.voiceState == VoiceSessionState.THINKING ||
+                                state.voiceState == VoiceSessionState.CONNECTING -> "Thinking"
+                            else -> "Gemini"
+                        }
+                        val badgeColor = when (badgeLabel) {
+                            "Speaking" -> Color(0xFFFFB454)
+                            "Listening" -> PrismCyan
+                            "Thinking" -> Color(0xFF9E7BFF)
+                            else -> EmeraldLive
+                        }
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .border(0.85.dp, badgeColor.copy(alpha = 0.45f), CircleShape)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("half_sheet_status_pill"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeColor)
+                            )
+                            Text(
+                                text = badgeLabel,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -925,8 +992,87 @@ fun FullPageAssistantSheet(
                     )
                 }
 
-                // Bottom edge grabber handle on Upper Half-Sheet: velocity-tracked pull down to Full Page, swipe up to collapse
+                // Cleanly padded 4-button action capsule (Replay, Mic/Stop, Expand, Collapse) + drag handle on Half sheet
                 if (isHalfSheet) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .border(0.85.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 2.dp)
+                                .testTag("half_sheet_action_capsule"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val spoken = effectiveResponse.replace("**", "").trim()
+                                    val tts = ttsEngine
+                                    if (tts != null && spoken.isNotEmpty()) {
+                                        if (isTtsSpeaking) {
+                                            runCatching { tts.stop() }
+                                            isTtsSpeaking = false
+                                        } else {
+                                            isTtsSpeaking = true
+                                            runCatching {
+                                                tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "lg_replay")
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("half_action_replay")
+                            ) {
+                                Icon(
+                                    imageVector = if (isTtsSpeaking) Icons.Rounded.Stop else Icons.Rounded.Replay,
+                                    contentDescription = "Replay response aloud",
+                                    tint = if (isTtsSpeaking) Color(0xFFFFB454) else Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (isLiveVoice) onStopLiveVoice() else onMicClick()
+                                },
+                                modifier = Modifier.testTag("half_action_mic_stop")
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiveVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                    contentDescription = if (isLiveVoice) "Stop listening" else "Start voice follow-up",
+                                    tint = if (isLiveVoice) PrismCyan else Color.White.copy(alpha = 0.92f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onExpandToFull,
+                                modifier = Modifier.testTag("half_action_expand")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenInFull,
+                                    contentDescription = "Expand to full reader",
+                                    tint = Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismissSheet,
+                                modifier = Modifier.testTag("half_action_collapse")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = "Collapse to Orb",
+                                    tint = Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1058,6 +1204,9 @@ private fun HalfSheetWarmSmokedBackdrop(
                 parallaxDepth = state.geometry.parallaxDepth,
                 refractionIntensity = state.geometry.refractionIntensity,
                 audioRefractionMultiplier = state.geometry.audioRefractionMultiplier,
+                causticPosition = state.geometry.causticPosition,
+                topMaskOpacity = state.geometry.topMaskOpacity,
+                lowerScrimDarkness = state.geometry.lowerScrimDarkness,
                 stateMode = if (isTypingInSheet) 0f else state.voiceState.toOrbStateMode()
             )
             drawRect(brush = shaderBrush)

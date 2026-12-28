@@ -130,6 +130,9 @@ data class SetupUiState(
     val graphicsQualityTier: GraphicsQualityTier = GraphicsQualityTier.AUTO,
     val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE,
     val safeGlassMode: Boolean = false,
+    val overlayMasterEnabled: Boolean = true,
+    val selectedGeminiModel: String = "gemini-2.5-flash",
+    val demoModeEnabled: Boolean = false,
     val canDrawOverlays: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val isBatteryUnrestricted: Boolean = false,
@@ -306,10 +309,14 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         RenderPerfProfile.setUserGraphicsQuality(graphicsQualityTier)
         val initialStats = photoIndexer.stats.value
         val safeGlassMode = preferences.isSafeGlassMode()
+        val overlayMasterEnabled = preferences.isOverlayMasterEnabled()
+        val selectedGeminiModel = preferences.getSelectedGeminiModel()
+        val demoModeEnabled = preferences.isDemoModeEnabled()
         OverlayRuntimeBus.updateGeometry(geometry)
         OverlayRuntimeBus.updateEngineMode(engineMode)
         OverlayRuntimeBus.updateVoiceConfig(voiceConfig)
         OverlayRuntimeBus.setSafeGlassMode(safeGlassMode)
+        OverlayRuntimeBus.setOverlayMasterEnabled(overlayMasterEnabled)
         OverlayRuntimeBus.setOnlyShowOnGeminiActivation(onlyOnGeminiActivation)
         OverlayRuntimeBus.setGeminiCoexistenceMode(coexistenceMode)
         OverlayRuntimeBus.setAutoScreenContextEnabled(autoContextEnabled)
@@ -329,6 +336,9 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             graphicsQualityTier = graphicsQualityTier,
             geminiCoexistenceMode = coexistenceMode,
             safeGlassMode = safeGlassMode,
+            overlayMasterEnabled = overlayMasterEnabled,
+            selectedGeminiModel = selectedGeminiModel,
+            demoModeEnabled = demoModeEnabled,
             canDrawOverlays = checkCanDrawOverlays(),
             hasNotificationPermission = checkNotificationPermission(),
             isBatteryUnrestricted = checkBatteryUnrestricted(),
@@ -382,25 +392,55 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setOverlayMasterEnabled(enabled: Boolean) {
+        preferences.saveOverlayMasterEnabled(enabled)
+        OverlayRuntimeBus.setOverlayMasterEnabled(enabled)
+        _uiState.update { state ->
+            state.copy(
+                overlayMasterEnabled = enabled,
+                demoOverlayState = state.demoOverlayState.copy(overlayMasterEnabled = enabled)
+            )
+        }
+    }
+
+    fun setSelectedGeminiModel(model: String) {
+        val clean = model.trim().ifBlank { "gemini-2.5-flash" }
+        preferences.saveSelectedGeminiModel(clean)
+        _uiState.update { it.copy(selectedGeminiModel = clean) }
+    }
+
+    fun setDemoModeEnabled(enabled: Boolean) {
+        preferences.saveDemoModeEnabled(enabled)
+        _uiState.update { it.copy(demoModeEnabled = enabled) }
+    }
+
     fun forceResetOrbToSafeDefaults() {
         stopLiveVoiceSession()
         val safeDefaults = OverlayGeometryConfig(
             offsetX = 0f,
-            offsetY = 6f,
+            offsetY = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             scale = 1.0f,
             orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
-            offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_OFFSET_BELOW_CUTOUT_DP
+            orbCrownHeightDp = OverlayDiagnostics.DEFAULT_ORB_CROWN_HEIGHT_DP,
+            orbTopOffsetDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
+            offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
+            causticPosition = 0.06f,
+            topMaskOpacity = 0.96f,
+            lowerScrimDarkness = 0.36f
         )
         preferences.saveGeometry(safeDefaults)
+        preferences.saveOverlayMasterEnabled(true)
         OverlayDiagnostics.clearLastException()
         OverlayRuntimeBus.requestForceResetOrb()
         _uiState.update { state ->
             state.copy(
+                overlayMasterEnabled = true,
                 geometry = safeDefaults,
                 demoOverlayState = state.demoOverlayState.copy(
                     mode = OverlayMode.COMPACT_DROPLET,
                     voiceState = VoiceSessionState.IDLE,
                     audioLevel = 0f,
+                    overlayMasterEnabled = true,
                     geometry = safeDefaults
                 )
             )
@@ -746,9 +786,60 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateOffsetX(value: Float) = updateGeometry { it.copy(offsetX = value) }
+    fun updateOffsetX(value: Float) =
+        updateGeometry {
+            it.copy(
+                offsetX = value.coerceIn(
+                    OverlayDiagnostics.MIN_ORB_OFFSET_X_DP,
+                    OverlayDiagnostics.MAX_ORB_OFFSET_X_DP
+                )
+            )
+        }
 
-    fun updateOffsetY(value: Float) = updateGeometry { it.copy(offsetY = value) }
+    fun updateOffsetY(value: Float) = updateOrbTopOffsetDp(value)
+
+    fun updateOrbSizeDp(value: Float) =
+        updateGeometry {
+            it.copy(
+                orbSizeDp = value.coerceIn(
+                    OverlayDiagnostics.MIN_ORB_DIAMETER_DP,
+                    OverlayDiagnostics.MAX_ORB_DIAMETER_DP
+                )
+            )
+        }
+
+    fun updateOrbCrownHeightDp(value: Float) =
+        updateGeometry {
+            it.copy(
+                orbCrownHeightDp = value.coerceIn(
+                    OverlayDiagnostics.MIN_ORB_CROWN_HEIGHT_DP,
+                    OverlayDiagnostics.MAX_ORB_CROWN_HEIGHT_DP
+                )
+            )
+        }
+
+    fun updateOrbTopOffsetDp(value: Float) {
+        val clamped = value.coerceIn(
+            OverlayDiagnostics.MIN_ORB_TOP_OFFSET_DP,
+            OverlayDiagnostics.MAX_ORB_TOP_OFFSET_DP
+        )
+        updateGeometry {
+            it.copy(
+                orbTopOffsetDp = clamped,
+                offsetY = clamped,
+                offsetBelowCutoutDp = clamped
+            )
+        }
+    }
+
+    fun updateCausticPosition(value: Float) =
+        updateGeometry { it.copy(causticPosition = value.coerceIn(-0.25f, 0.25f)) }
+
+    fun updateTopMaskOpacity(value: Float) =
+        updateGeometry { it.copy(topMaskOpacity = value.coerceIn(0.75f, 1.00f)) }
+
+    fun updateLowerScrimDarkness(value: Float) =
+        updateGeometry { it.copy(lowerScrimDarkness = value.coerceIn(0.12f, 0.78f)) }
 
     fun updateScale(value: Float) = updateGeometry { it.copy(scale = value) }
 
@@ -809,6 +900,12 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetOptics() = updateGeometry {
         it.copy(
+            offsetX = 0f,
+            offsetY = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
+            orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
+            orbCrownHeightDp = OverlayDiagnostics.DEFAULT_ORB_CROWN_HEIGHT_DP,
+            orbTopOffsetDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
+            offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
             refractionIndex = 1.46f,
             dispersionIntensity = 1.0f,
             frostBlurIntensity = 0.36f,
@@ -820,7 +917,10 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             audioRefractionMultiplier = 1.00f,
             waveFrequency = 0.042f,
             waveSpeed = 1.65f,
-            waveAmplitude = 0.032f
+            waveAmplitude = 0.032f,
+            causticPosition = 0.06f,
+            topMaskOpacity = 0.96f,
+            lowerScrimDarkness = 0.36f
         )
     }
 
@@ -1019,7 +1119,7 @@ class SetupViewModel(application: Application) : AndroidViewModel(application) {
             else -> OverlayMode.EXPANDED_CARD
         }
 
-        if (currentEngine == AiEngineMode.GEMINI_INTELLIGENCE) {
+        if (currentEngine == AiEngineMode.GEMINI_INTELLIGENCE || _uiState.value.demoModeEnabled) {
             startVoicePulseSimulation()
             val lower = trimmed.lowercase()
             val reply = when {

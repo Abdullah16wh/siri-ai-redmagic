@@ -352,27 +352,40 @@ fun LiquidGlassOverlayUI(
     ) {
         val availableWidth = maxWidth
         val scale = state.geometry.scale.coerceIn(0.75f, 1.35f)
-        val clampedOrbDp = state.geometry.orbSizeDp.coerceIn(52f, 64f)
+        val clampedOrbDp = state.geometry.orbSizeDp.coerceIn(80f, 140f)
+        val clampedCrownDp = state.geometry.orbCrownHeightDp.coerceIn(0f, 24f)
 
-        // Fail-safe organic water-droplet Siri Orb (52-64dp height, slightly wider silhouette like reference)
-        val compactHeight = (clampedOrbDp * scale).coerceIn(52f, 66f).dp
-        val compactWidth = (compactHeight * 1.18f)
-            .coerceAtMost((availableWidth - 16.dp).coerceAtLeast(52.dp))
-        val compactRadius = compactHeight * 0.5f
+        // Large bold camera-covering Liquid Glass Orb (default 112dp x 116dp, tunable 80..140dp)
+        // centered inside 156x156dp window buffer (22dp side, 4dp top, 36dp bottom caustic halo)
+        val compactWidth = (clampedOrbDp * scale)
+            .coerceIn(80f, 140f)
+            .dp
+            .coerceAtMost((availableWidth - 12.dp).coerceAtLeast(80.dp))
+        val compactHeight = ((clampedOrbDp + clampedCrownDp) * scale)
+            .coerceIn(80f, 164f)
+            .dp
+        val compactRadius = compactWidth * 0.5f
+
+        val isPreviewStage = stageOriginInRoot != Offset.Zero
+        val contentCutoutTopPad = if (isPreviewStage) {
+            26.dp
+        } else {
+            (state.cutoutBottomDp.coerceIn(28f, 64f) + 8f).dp
+        }
 
         val askBarWidth = 378.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
-        val askBarHeight = 82.dp
-        val askBarRadius = 41.dp
+        val askBarHeight = contentCutoutTopPad + 64.dp
+        val askBarRadius = 38.dp
 
         val expandedWidth = 382.dp.coerceAtMost((availableWidth - 12.dp).coerceAtLeast(280.dp))
         val hasRichWidget = state.richWidget != null
-        val expandedHeight = remember(state.transcriptText, hasRichWidget) {
-            computeExpandedCardHeightDp(
+        val expandedHeight = remember(state.transcriptText, hasRichWidget, contentCutoutTopPad) {
+            (computeExpandedCardHeightDp(
                 transcriptText = state.transcriptText,
                 hasRichWidget = hasRichWidget
-            ).dp
+            ) + (contentCutoutTopPad.value - 14f).coerceAtLeast(0f).toInt()).dp
         }
-        val expandedRadius = (expandedHeight * 0.25f).coerceIn(40.dp, 48.dp)
+        val expandedRadius = (expandedHeight * 0.22f).coerceIn(38.dp, 46.dp)
 
         val targetWidth = when (state.mode) {
             OverlayMode.COMPACT_DROPLET -> compactWidth
@@ -415,11 +428,16 @@ fun LiquidGlassOverlayUI(
         )
 
         val isCompact = state.mode == OverlayMode.COMPACT_DROPLET
-        val sideHalo = if (isCompact) 14.dp else 20.dp
-        val topHalo = if (isCompact) 20.dp else 6.dp
-        val bottomHalo = if (isCompact) 20.dp else 34.dp
+        val sideHalo = if (isCompact) 22.dp else 16.dp
+        val topHalo = if (isCompact) 4.dp else 4.dp
+        val bottomHalo = if (isCompact) 36.dp else 32.dp
         val offsetX = if (applyGeometryOffsets && isCompact) state.geometry.offsetX.dp else 0.dp
-        val offsetY = if (applyGeometryOffsets) state.geometry.offsetY.dp else 0.dp
+        val offsetY = if (applyGeometryOffsets) {
+            if (isCompact) (state.geometry.orbTopOffsetDp - 4f).dp
+            else state.geometry.orbTopOffsetDp.coerceAtLeast(0f).dp
+        } else {
+            0.dp
+        }
 
         // Continuous crossfade weights so UI elements flow in/out gracefully with the liquid morph
         val askAlpha = (1f - abs(stageProgress - 0.5f) / 0.30f).coerceIn(0f, 1f)
@@ -638,7 +656,10 @@ fun LiquidGlassOverlayUI(
                         ripple0 = ripple0,
                         ripple1 = ripple1,
                         spectrumBands = effectiveSpectrum,
-                        stateMode = smoothStateMode
+                        stateMode = smoothStateMode,
+                        causticPosition = state.geometry.causticPosition,
+                        topMaskOpacity = state.geometry.topMaskOpacity,
+                        lowerScrimDarkness = state.geometry.lowerScrimDarkness
                     )
                     drawRect(brush = shaderBrush)
                 } else {
@@ -680,12 +701,14 @@ fun LiquidGlassOverlayUI(
                         )
                     }
                     clipPath(clipRoundPath) {
+                        val topObsidianAlpha = state.geometry.topMaskOpacity.coerceIn(0.75f, 1.0f)
+                        val lowerGlassAlpha = (state.geometry.lowerScrimDarkness * 0.72f).coerceIn(0.14f, 0.75f)
                         drawRoundRect(
                             brush = Brush.verticalGradient(
-                                0.00f to Color(0xF504060B),
-                                0.42f to Color(0xEB080C14),
-                                0.64f to Color(0x6E182236),
-                                1.00f to Color(0x382A3F64),
+                                0.00f to Color(0xFF030509).copy(alpha = topObsidianAlpha),
+                                0.44f to Color(0xFF070B13).copy(alpha = (topObsidianAlpha * 0.94f).coerceIn(0.65f, 0.98f)),
+                                0.66f to Color(0xFF182236).copy(alpha = lowerGlassAlpha + 0.14f),
+                                1.00f to Color(0xFF2A3F64).copy(alpha = lowerGlassAlpha),
                                 startY = topPx,
                                 endY = topPx + cardH
                             ),
@@ -694,9 +717,9 @@ fun LiquidGlassOverlayUI(
                             cornerRadius = corner
                         )
 
-                        // Flowing silk Siri waves across the orb equator (strictly inside Orb)
+                        // Flowing silk Siri waves across lower hemisphere below the punch-hole camera line
                         if (orbWeight > 0.02f) {
-                            val centerY = topPx + cardH * 0.51f
+                            val centerY = topPx + cardH * (0.54f + state.geometry.causticPosition.coerceIn(-0.25f, 0.25f) * 0.45f)
                             val waveSpecs = listOf(
                                 Triple(Color(0xFFFF6D24).copy(alpha = 0.72f * orbWeight), -cardH * 0.055f, 1.00f),
                                 Triple(Color(0xFFFFC45C).copy(alpha = 0.68f * orbWeight), -cardH * 0.022f, -0.92f),
@@ -831,6 +854,7 @@ fun LiquidGlassOverlayUI(
                             animateClock = animateClock,
                             ambientPrimary = smoothAmbPrimary,
                             ambientAccent = smoothAmbAccent,
+                            cutoutTopPadding = contentCutoutTopPad,
                             onQueryChange = { q ->
                                 if (q.isNotBlank()) lastInputWasTyped = true
                                 onSearchQueryChange(q)
@@ -873,6 +897,7 @@ fun LiquidGlassOverlayUI(
                             animateClock = animateClock,
                             ambientPrimary = smoothAmbPrimary,
                             ambientAccent = smoothAmbAccent,
+                            cutoutTopPadding = contentCutoutTopPad,
                             onToggleVoice = {
                                 localInputFocused = false
                                 lastInputWasTyped = false
@@ -936,6 +961,7 @@ private fun SearchOrAskBarContent(
     animateClock: Boolean,
     ambientPrimary: Color,
     ambientAccent: Color,
+    cutoutTopPadding: androidx.compose.ui.unit.Dp = 28.dp,
     onQueryChange: (String) -> Unit,
     onSubmitQuery: (String) -> Unit,
     onFocusChanged: (Boolean) -> Unit,
@@ -956,7 +982,12 @@ private fun SearchOrAskBarContent(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = if (isLive && !isTypingSuppressed) 14.dp else 22.dp, end = 12.dp),
+            .padding(
+                start = if (isLive && !isTypingSuppressed) 14.dp else 22.dp,
+                end = 12.dp,
+                top = cutoutTopPadding,
+                bottom = 8.dp
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1352,6 +1383,7 @@ private fun ExpandedGlassCardContent(
     animateClock: Boolean,
     ambientPrimary: Color,
     ambientAccent: Color,
+    cutoutTopPadding: androidx.compose.ui.unit.Dp = 28.dp,
     onToggleVoice: () -> Unit,
     onRefreshCapture: () -> Unit,
     onExpandFullPage: () -> Unit,
@@ -1390,7 +1422,7 @@ private fun ExpandedGlassCardContent(
             .padding(
                 start = 22.dp,
                 end = 22.dp,
-                top = 18.dp,
+                top = cutoutTopPadding,
                 bottom = 14.dp
             ),
         verticalArrangement = Arrangement.SpaceBetween

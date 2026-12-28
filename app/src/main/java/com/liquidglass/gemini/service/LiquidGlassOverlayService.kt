@@ -206,13 +206,15 @@ class LiquidGlassOverlayService : AccessibilityService() {
         OverlayRuntimeBus.updateVoiceConfig(preferences.getVoiceConfig())
         val safeGlassMode = preferences.isSafeGlassMode()
         OverlayRuntimeBus.setSafeGlassMode(safeGlassMode)
+        OverlayRuntimeBus.setOverlayMasterEnabled(preferences.isOverlayMasterEnabled())
+        OverlayRuntimeBus.setCutoutBottomDp(resolveCutoutSafeTopDp())
         OverlayDiagnostics.recordBackdropBackend(
             if (safeGlassMode) {
-                "Safe Glass Fallback"
+                "Safe Glass (blurBehind)"
             } else if (ScreenCaptureRuntimeBus.state.value.isCapturing) {
                 "MediaProjection Active"
             } else {
-                "Safe Glass Fallback"
+                "Safe Glass (blurBehind)"
             }
         )
         val savedOnlyOnGemini = preferences.isOnlyShowOnGeminiActivation()
@@ -414,13 +416,19 @@ class LiquidGlassOverlayService : AccessibilityService() {
         OverlayDiagnostics.clearLastException()
         val safeDefaults = OverlayGeometryConfig(
             offsetX = 0f,
-            offsetY = 6f,
+            offsetY = 0f,
             scale = 1.0f,
             orbSizeDp = OverlayDiagnostics.DEFAULT_ORB_DIAMETER_DP,
-            offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_OFFSET_BELOW_CUTOUT_DP
+            orbCrownHeightDp = OverlayDiagnostics.DEFAULT_ORB_CROWN_HEIGHT_DP,
+            orbTopOffsetDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
+            offsetBelowCutoutDp = OverlayDiagnostics.DEFAULT_ORB_TOP_OFFSET_DP,
+            causticPosition = 0.06f,
+            topMaskOpacity = 0.96f,
+            lowerScrimDarkness = 0.36f
         )
         if (::preferences.isInitialized) {
             preferences.saveGeometry(safeDefaults)
+            preferences.saveOverlayMasterEnabled(true)
         }
         OverlayRuntimeBus.update { current ->
             current.copy(
@@ -430,6 +438,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 audioSpectrum = AudioSpectrumAnalyzer.EMPTY_SPECTRUM,
                 isInputFocused = false,
                 isSuppressedByForegroundGemini = false,
+                overlayMasterEnabled = true,
                 geometry = safeDefaults
             )
         }
@@ -969,7 +978,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                     } else if (uiState.mode == OverlayMode.COMPACT_DROPLET) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                            contentAlignment = Alignment.TopCenter
                         ) {
                             LiquidGlassOverlayUI(
                                 state = uiState,
@@ -998,10 +1007,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
                             )
                         }
                     } else {
-                        // Expanded Ask Bar & Card live inside a stable MATCH_PARENT window with a
-                        // transparent clickable backdrop so outside taps cleanly collapse back to Orb
-                        // without any per-frame WindowManager WRAP_CONTENT relayout.
-                        val topClearanceDp = (resolveCutoutSafeTopDp() + uiState.geometry.offsetBelowCutoutDp.coerceIn(4f, 64f)).dp
+                        // Ask & Card anchor from physical top edge (y=0) so their dark obsidian upper
+                        // backing continues covering the punch-hole camera cutout seamlessly while
+                        // inner text/controls pad cleanly beneath cutoutBottomDp + 8dp.
+                        val topAnchorOffset = uiState.geometry.orbTopOffsetDp.coerceAtLeast(0f).dp
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1015,7 +1024,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .padding(top = topClearanceDp)
+                                    .padding(top = topAnchorOffset)
                                     .wrapContentSize()
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
@@ -1121,8 +1130,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val offsetX: Float,
         val offsetY: Float,
         val orbSizeDp: Float,
-        val offsetBelowCutoutDp: Float,
+        val orbCrownHeightDp: Float,
+        val orbTopOffsetDp: Float,
         val safeGlassMode: Boolean,
+        val overlayMasterEnabled: Boolean,
         val isInputFocused: Boolean,
         val showQuickOrb: Boolean,
         val isHostAppForeground: Boolean,
@@ -1134,6 +1145,7 @@ class LiquidGlassOverlayService : AccessibilityService() {
     )
 
     private fun shouldShowSystemOverlay(state: com.liquidglass.gemini.model.OverlayUiState): Boolean {
+        if (!state.overlayMasterEnabled) return false
         if (state.isHostAppForeground) return false
         if (state.isSuppressedByForegroundGemini) return false
         if (!state.onlyShowOnGeminiActivation) return true
@@ -1152,8 +1164,10 @@ class LiquidGlassOverlayService : AccessibilityService() {
                         offsetX = it.geometry.offsetX,
                         offsetY = it.geometry.offsetY,
                         orbSizeDp = it.geometry.orbSizeDp,
-                        offsetBelowCutoutDp = it.geometry.offsetBelowCutoutDp,
+                        orbCrownHeightDp = it.geometry.orbCrownHeightDp,
+                        orbTopOffsetDp = it.geometry.orbTopOffsetDp,
                         safeGlassMode = it.safeGlassMode,
+                        overlayMasterEnabled = it.overlayMasterEnabled,
                         isInputFocused = it.isInputFocused,
                         showQuickOrb = it.geometry.showQuickOrb,
                         isHostAppForeground = it.isHostAppForeground,
@@ -1168,9 +1182,9 @@ class LiquidGlassOverlayService : AccessibilityService() {
                 .collect { key ->
                     OverlayDiagnostics.recordBackdropBackend(
                         when {
-                            key.safeGlassMode -> "Safe Glass Fallback"
+                            key.safeGlassMode -> "Safe Glass (blurBehind)"
                             ScreenCaptureRuntimeBus.state.value.isCapturing -> "MediaProjection Active"
-                            else -> "Safe Glass Fallback"
+                            else -> "Safe Glass (blurBehind)"
                         }
                     )
                     if (key.isOverlaySummoned &&
@@ -1275,12 +1289,22 @@ class LiquidGlassOverlayService : AccessibilityService() {
         return runCatching {
             val metrics = windowManager.currentWindowMetrics
             val windowInsets = metrics.windowInsets
-            val cutoutTop = windowInsets.displayCutout?.safeInsetTop ?: 0
+            val displayCutout = windowInsets.displayCutout
+            val topRect = displayCutout?.boundingRects?.firstOrNull { !it.isEmpty }
+            if (topRect != null) {
+                OverlayDiagnostics.recordDetectedCutoutRect(
+                    "[${topRect.left}, ${topRect.top} - ${topRect.right}, ${topRect.bottom}] (${topRect.width()}x${topRect.height()} px)"
+                )
+            } else {
+                OverlayDiagnostics.recordDetectedCutoutRect("None (fallback ${OverlayDiagnostics.FALLBACK_CUTOUT_TOP_INSET_DP.toInt()}dp)")
+            }
+            val cutoutBottom = displayCutout?.boundingRects?.maxOfOrNull { it.bottom } ?: 0
+            val cutoutTop = displayCutout?.safeInsetTop ?: 0
             val statusTop = windowInsets.getInsetsIgnoringVisibility(
                 android.view.WindowInsets.Type.statusBars() or
                     android.view.WindowInsets.Type.displayCutout()
             ).top
-            maxOf(cutoutTop, statusTop)
+            maxOf(cutoutBottom, cutoutTop, statusTop)
         }.getOrDefault(0)
     }
 
@@ -1296,8 +1320,9 @@ class LiquidGlassOverlayService : AccessibilityService() {
     private fun computeSettledOrbSpec(geometry: OverlayGeometryConfig) =
         OverlayDiagnostics.computeOrbWindowSpec(
             orbSizeDp = geometry.orbSizeDp,
+            orbCrownHeightDp = geometry.orbCrownHeightDp,
             offsetXdp = geometry.offsetX,
-            offsetBelowCutoutDp = geometry.offsetBelowCutoutDp,
+            orbTopOffsetDp = geometry.orbTopOffsetDp,
             safeInsetTopPx = resolveCutoutSafeInsetTopPx(),
             density = resources.displayMetrics.density,
             displayMetrics = resources.displayMetrics
@@ -1310,8 +1335,17 @@ class LiquidGlassOverlayService : AccessibilityService() {
     ): WindowManager.LayoutParams {
         val isCompact = mode == OverlayMode.COMPACT_DROPLET
         val orbSpec = computeSettledOrbSpec(geometry)
+        val useSafeBlurBehind = OverlayRuntimeBus.state.value.safeGlassMode ||
+            OverlayRuntimeBus.state.value.backdropBitmap == null
         var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        if (isCompact) {
+            flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+        if (useSafeBlurBehind) {
+            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        }
         if (!allowKeyboardFocus) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
@@ -1326,11 +1360,17 @@ class LiquidGlassOverlayService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            // Never use SHORT_EDGES for the Orb window so One UI 8.0 never swallows or clips it in the punch-hole.
+            // LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS lets the obsidian top crown start at y = 0px
+            // and seamlessly cover the physical punch-hole camera lens on S21 FE / One UI 8.0.
             layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             x = if (isCompact) orbSpec.xOffsetPx else 0
             y = if (isCompact) orbSpec.yOffsetPx else 0
+            blurBehindRadius = if (useSafeBlurBehind) {
+                (geometry.frostBlurIntensity * 34f + 10f).roundToInt().coerceIn(0, 48)
+            } else {
+                0
+            }
             softInputMode = if (isCompact) {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             } else {
@@ -1460,15 +1500,29 @@ class LiquidGlassOverlayService : AccessibilityService() {
         val isSheetOverlay = state.mode == OverlayMode.HALF_SHEET || state.mode == OverlayMode.FULL_PAGE
         val allowKeyboardFocus = visible && (state.isInputFocused || state.mode == OverlayMode.ASK_BAR || isSheetOverlay)
         val orbSpec = computeSettledOrbSpec(state.geometry)
+        OverlayRuntimeBus.setCutoutBottomDp(resolveCutoutSafeTopDp())
 
         val targetWidth = if (isCompact) orbSpec.windowWidthPx else WindowManager.LayoutParams.MATCH_PARENT
         val targetHeight = if (isCompact) orbSpec.windowHeightPx else WindowManager.LayoutParams.MATCH_PARENT
         val targetX = if (isCompact) orbSpec.xOffsetPx else 0
         val targetY = if (isCompact) orbSpec.yOffsetPx else 0
+        val useSafeBlurBehind = state.safeGlassMode || state.backdropBitmap == null
+        val targetBlurRadius = if (useSafeBlurBehind) {
+            (state.geometry.frostBlurIntensity * 34f + 10f).roundToInt().coerceIn(0, 48)
+        } else {
+            0
+        }
 
         // NEVER set FLAG_NOT_TOUCHABLE on the interactive overlay window.
         var targetFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        if (isCompact) {
+            targetFlags = targetFlags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+        if (useSafeBlurBehind) {
+            targetFlags = targetFlags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        }
         if (!allowKeyboardFocus) {
             targetFlags = targetFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
@@ -1484,17 +1538,19 @@ class LiquidGlassOverlayService : AccessibilityService() {
             params.x != targetX ||
             params.y != targetY ||
             params.flags != targetFlags ||
+            params.blurBehindRadius != targetBlurRadius ||
             params.softInputMode != targetSoftInput ||
-            params.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            params.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         ) {
             params.width = targetWidth
             params.height = targetHeight
             params.x = targetX
             params.y = targetY
             params.flags = targetFlags
+            params.blurBehindRadius = targetBlurRadius
             params.softInputMode = targetSoftInput
             params.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             safeUpdateViewLayout(view, params, state.mode)
         } else {
             recordCurrentWindowTelemetry(state.mode, params, view.alpha)

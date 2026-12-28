@@ -153,8 +153,8 @@ data class VoiceCustomizationConfig(
 
 @Immutable
 data class OverlayGeometryConfig(
-    val offsetX: Float = 0f,              // dp offset from top-center (-90..90)
-    val offsetY: Float = 6f,              // dp offset from top edge (0..72)
+    val offsetX: Float = 0f,              // dp horizontal offset from top-center (-24..24)
+    val offsetY: Float = 0f,              // dp vertical offset from physical screen top (-24..48)
     val scale: Float = 1.0f,              // droplet scale factor (0.75..1.35)
     val showQuickOrb: Boolean = false,
     val refractionIndex: Float = 1.46f,   // optical IOR (1.00..2.20)
@@ -169,8 +169,13 @@ data class OverlayGeometryConfig(
     val waveFrequency: Float = 0.042f,    // spatial frequency of liquid surface waves (0.00..0.25)
     val waveSpeed: Float = 1.65f,         // temporal wave propagation speed (0.00..8.00)
     val waveAmplitude: Float = 0.032f,    // normal ripple amplitude (0.00..0.25)
-    val orbSizeDp: Float = 60f,           // fail-safe visible Orb diameter in dp (52..64)
-    val offsetBelowCutoutDp: Float = 8f   // vertical clearance below display cutout in dp (4..64)
+    val orbSizeDp: Float = 112f,          // camera-covering Orb width in dp (80..140, default 112dp)
+    val orbCrownHeightDp: Float = 4f,     // top obsidian crown extension in dp (0..24 -> 112x116dp default)
+    val orbTopOffsetDp: Float = 0f,       // vertical Y offset from physical top edge (-24..48, default 0dp)
+    val causticPosition: Float = 0.06f,   // lower-hemisphere rainbow caustic vertical shift (-0.25..0.25)
+    val topMaskOpacity: Float = 0.96f,    // upper obsidian camera-cover darkness (0.75..1.00)
+    val lowerScrimDarkness: Float = 0.36f,// lower translucent glass scrim darkness (0.12..0.78)
+    val offsetBelowCutoutDp: Float = 0f   // legacy alias synced with orbTopOffsetDp
 )
 
 enum class GeminiWidgetType {
@@ -330,7 +335,9 @@ data class OverlayUiState(
     val isOverlaySummoned: Boolean = false,
     val geminiCoexistenceMode: GeminiCoexistenceMode = GeminiCoexistenceMode.AUTO_HIDE,
     val isSuppressedByForegroundGemini: Boolean = false,
-    val safeGlassMode: Boolean = false
+    val safeGlassMode: Boolean = false,
+    val overlayMasterEnabled: Boolean = true,
+    val cutoutBottomDp: Float = 36f
 )
 
 object DemoWidgets {
@@ -616,6 +623,17 @@ object OverlayRuntimeBus {
         }
     }
 
+    fun setOverlayMasterEnabled(enabled: Boolean) {
+        _state.update { it.copy(overlayMasterEnabled = enabled) }
+    }
+
+    fun setCutoutBottomDp(cutoutBottomDp: Float) {
+        _state.update { current ->
+            if (current.cutoutBottomDp == cutoutBottomDp) current
+            else current.copy(cutoutBottomDp = cutoutBottomDp.coerceIn(0f, 96f))
+        }
+    }
+
     fun requestForceResetOrb() {
         _state.update { current ->
             current.copy(
@@ -626,12 +644,18 @@ object OverlayRuntimeBus {
                 isInputFocused = false,
                 isSuppressedByForegroundGemini = false,
                 isOverlaySummoned = false,
+                overlayMasterEnabled = true,
                 geometry = current.geometry.copy(
                     offsetX = 0f,
-                    offsetY = 6f,
+                    offsetY = 0f,
                     scale = 1.0f,
-                    orbSizeDp = 60f,
-                    offsetBelowCutoutDp = 8f
+                    orbSizeDp = 112f,
+                    orbCrownHeightDp = 4f,
+                    orbTopOffsetDp = 0f,
+                    offsetBelowCutoutDp = 0f,
+                    causticPosition = 0.06f,
+                    topMaskOpacity = 0.96f,
+                    lowerScrimDarkness = 0.36f
                 )
             )
         }
@@ -842,31 +866,40 @@ class OverlayPreferences(context: Context) {
             .apply()
     }
 
-    fun getGeometry(): OverlayGeometryConfig = OverlayGeometryConfig(
-        offsetX = prefs.getFloat(KEY_OFFSET_X, 0f),
-        offsetY = prefs.getFloat(KEY_OFFSET_Y, 6f),
-        scale = prefs.getFloat(KEY_SCALE, 1.0f),
-        showQuickOrb = prefs.getBoolean(KEY_SHOW_QUICK_ORB, false),
-        refractionIndex = prefs.getFloat(KEY_REFRACTION_INDEX, 1.46f).coerceIn(1.0f, 2.2f),
-        dispersionIntensity = prefs.getFloat(KEY_DISPERSION_INTENSITY, 1.0f).coerceIn(0f, 3.0f),
-        frostBlurIntensity = prefs.getFloat(KEY_FROST_BLUR_INTENSITY, 0.36f).coerceIn(0f, 1.0f),
-        gaussianScatter = prefs.getFloat(KEY_GAUSSIAN_SCATTER, 4.5f).coerceIn(0f, 18.0f),
-        specularIntensity = prefs.getFloat(KEY_SPECULAR_INTENSITY, 1.05f).coerceIn(0f, 2.0f),
-        envReflectionIntensity = prefs.getFloat(KEY_ENV_REFLECTION_INTENSITY, 0.90f).coerceIn(0f, 2.0f),
-        parallaxDepth = prefs.getFloat(KEY_PARALLAX_DEPTH, 1.00f).coerceIn(0f, 2.0f),
-        refractionIntensity = prefs.getFloat(KEY_REFRACTION_INTENSITY, 1.00f).coerceIn(0f, 2.5f),
-        audioRefractionMultiplier = prefs.getFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, 1.00f).coerceIn(0f, 2.5f),
-        waveFrequency = prefs.getFloat(KEY_WAVE_FREQUENCY, 0.042f).coerceIn(0f, 0.25f),
-        waveSpeed = prefs.getFloat(KEY_WAVE_SPEED, 1.65f).coerceIn(0f, 8.0f),
-        waveAmplitude = prefs.getFloat(KEY_WAVE_AMPLITUDE, 0.032f).coerceIn(0f, 0.25f),
-        orbSizeDp = prefs.getFloat(KEY_ORB_SIZE_DP, 60f).coerceIn(52f, 64f),
-        offsetBelowCutoutDp = prefs.getFloat(KEY_OFFSET_BELOW_CUTOUT_DP, 8f).coerceIn(4f, 64f)
-    )
+    fun getGeometry(): OverlayGeometryConfig {
+        val topOffset = prefs.getFloat(KEY_ORB_TOP_OFFSET_DP, 0f).coerceIn(-24f, 48f)
+        return OverlayGeometryConfig(
+            offsetX = prefs.getFloat(KEY_OFFSET_X, 0f).coerceIn(-24f, 24f),
+            offsetY = prefs.getFloat(KEY_OFFSET_Y, 0f).coerceIn(-24f, 48f),
+            scale = prefs.getFloat(KEY_SCALE, 1.0f),
+            showQuickOrb = prefs.getBoolean(KEY_SHOW_QUICK_ORB, false),
+            refractionIndex = prefs.getFloat(KEY_REFRACTION_INDEX, 1.46f).coerceIn(1.0f, 2.2f),
+            dispersionIntensity = prefs.getFloat(KEY_DISPERSION_INTENSITY, 1.0f).coerceIn(0f, 3.0f),
+            frostBlurIntensity = prefs.getFloat(KEY_FROST_BLUR_INTENSITY, 0.36f).coerceIn(0f, 1.0f),
+            gaussianScatter = prefs.getFloat(KEY_GAUSSIAN_SCATTER, 4.5f).coerceIn(0f, 18.0f),
+            specularIntensity = prefs.getFloat(KEY_SPECULAR_INTENSITY, 1.05f).coerceIn(0f, 2.0f),
+            envReflectionIntensity = prefs.getFloat(KEY_ENV_REFLECTION_INTENSITY, 0.90f).coerceIn(0f, 2.0f),
+            parallaxDepth = prefs.getFloat(KEY_PARALLAX_DEPTH, 1.00f).coerceIn(0f, 2.0f),
+            refractionIntensity = prefs.getFloat(KEY_REFRACTION_INTENSITY, 1.00f).coerceIn(0f, 2.5f),
+            audioRefractionMultiplier = prefs.getFloat(KEY_AUDIO_REFRACTION_MULTIPLIER, 1.00f).coerceIn(0f, 2.5f),
+            waveFrequency = prefs.getFloat(KEY_WAVE_FREQUENCY, 0.042f).coerceIn(0f, 0.25f),
+            waveSpeed = prefs.getFloat(KEY_WAVE_SPEED, 1.65f).coerceIn(0f, 8.0f),
+            waveAmplitude = prefs.getFloat(KEY_WAVE_AMPLITUDE, 0.032f).coerceIn(0f, 0.25f),
+            orbSizeDp = prefs.getFloat(KEY_ORB_SIZE_DP, 112f).coerceIn(80f, 140f),
+            orbCrownHeightDp = prefs.getFloat(KEY_ORB_CROWN_HEIGHT_DP, 4f).coerceIn(0f, 24f),
+            orbTopOffsetDp = topOffset,
+            causticPosition = prefs.getFloat(KEY_CAUSTIC_POSITION, 0.06f).coerceIn(-0.25f, 0.25f),
+            topMaskOpacity = prefs.getFloat(KEY_TOP_MASK_OPACITY, 0.96f).coerceIn(0.75f, 1.00f),
+            lowerScrimDarkness = prefs.getFloat(KEY_LOWER_SCRIM_DARKNESS, 0.36f).coerceIn(0.12f, 0.78f),
+            offsetBelowCutoutDp = topOffset
+        )
+    }
 
     fun saveGeometry(config: OverlayGeometryConfig) {
+        val clampedTop = config.orbTopOffsetDp.coerceIn(-24f, 48f)
         prefs.edit()
-            .putFloat(KEY_OFFSET_X, config.offsetX)
-            .putFloat(KEY_OFFSET_Y, config.offsetY)
+            .putFloat(KEY_OFFSET_X, config.offsetX.coerceIn(-24f, 24f))
+            .putFloat(KEY_OFFSET_Y, clampedTop)
             .putFloat(KEY_SCALE, config.scale)
             .putBoolean(KEY_SHOW_QUICK_ORB, config.showQuickOrb)
             .putFloat(KEY_REFRACTION_INDEX, config.refractionIndex)
@@ -881,8 +914,13 @@ class OverlayPreferences(context: Context) {
             .putFloat(KEY_WAVE_FREQUENCY, config.waveFrequency)
             .putFloat(KEY_WAVE_SPEED, config.waveSpeed)
             .putFloat(KEY_WAVE_AMPLITUDE, config.waveAmplitude)
-            .putFloat(KEY_ORB_SIZE_DP, config.orbSizeDp.coerceIn(52f, 64f))
-            .putFloat(KEY_OFFSET_BELOW_CUTOUT_DP, config.offsetBelowCutoutDp.coerceIn(4f, 64f))
+            .putFloat(KEY_ORB_SIZE_DP, config.orbSizeDp.coerceIn(80f, 140f))
+            .putFloat(KEY_ORB_CROWN_HEIGHT_DP, config.orbCrownHeightDp.coerceIn(0f, 24f))
+            .putFloat(KEY_ORB_TOP_OFFSET_DP, clampedTop)
+            .putFloat(KEY_CAUSTIC_POSITION, config.causticPosition.coerceIn(-0.25f, 0.25f))
+            .putFloat(KEY_TOP_MASK_OPACITY, config.topMaskOpacity.coerceIn(0.75f, 1.00f))
+            .putFloat(KEY_LOWER_SCRIM_DARKNESS, config.lowerScrimDarkness.coerceIn(0.12f, 0.78f))
+            .putFloat(KEY_OFFSET_BELOW_CUTOUT_DP, clampedTop)
             .apply()
     }
 
@@ -890,6 +928,25 @@ class OverlayPreferences(context: Context) {
 
     fun saveSafeGlassMode(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SAFE_GLASS_MODE, enabled).apply()
+    }
+
+    fun isOverlayMasterEnabled(): Boolean = prefs.getBoolean(KEY_OVERLAY_MASTER_ENABLED, true)
+
+    fun saveOverlayMasterEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OVERLAY_MASTER_ENABLED, enabled).apply()
+    }
+
+    fun getSelectedGeminiModel(): String =
+        prefs.getString(KEY_SELECTED_GEMINI_MODEL, "gemini-2.5-flash") ?: "gemini-2.5-flash"
+
+    fun saveSelectedGeminiModel(model: String) {
+        prefs.edit().putString(KEY_SELECTED_GEMINI_MODEL, model).apply()
+    }
+
+    fun isDemoModeEnabled(): Boolean = prefs.getBoolean(KEY_DEMO_MODE_ENABLED, false)
+
+    fun saveDemoModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DEMO_MODE_ENABLED, enabled).apply()
     }
 
     fun getGraphicsQualityTier(): com.liquidglass.gemini.system.GraphicsQualityTier {
@@ -952,8 +1009,16 @@ class OverlayPreferences(context: Context) {
         private const val KEY_ONLY_SHOW_ON_GEMINI_ACTIVATION = "only_show_on_gemini_activation"
         private const val KEY_GRAPHICS_QUALITY_TIER = "adaptive_graphics_quality_tier"
         private const val KEY_GEMINI_COEXISTENCE_MODE = "gemini_coexistence_mode"
-        private const val KEY_ORB_SIZE_DP = "orb_size_dp"
+        private const val KEY_ORB_SIZE_DP = "orb_size_dp_v2"
+        private const val KEY_ORB_CROWN_HEIGHT_DP = "orb_crown_height_dp"
+        private const val KEY_ORB_TOP_OFFSET_DP = "orb_top_offset_dp"
+        private const val KEY_CAUSTIC_POSITION = "optical_caustic_position"
+        private const val KEY_TOP_MASK_OPACITY = "optical_top_mask_opacity"
+        private const val KEY_LOWER_SCRIM_DARKNESS = "optical_lower_scrim_darkness"
         private const val KEY_OFFSET_BELOW_CUTOUT_DP = "offset_below_cutout_dp"
         private const val KEY_SAFE_GLASS_MODE = "safe_glass_mode"
+        private const val KEY_OVERLAY_MASTER_ENABLED = "overlay_master_enabled"
+        private const val KEY_SELECTED_GEMINI_MODEL = "selected_gemini_model"
+        private const val KEY_DEMO_MODE_ENABLED = "demo_mode_enabled"
     }
 }

@@ -69,6 +69,7 @@ import java.util.Locale
 @Composable
 fun OverlayHealthRecoveryCard(
     diagnostics: OverlayDiagnosticsSnapshot,
+    overlayMasterEnabled: Boolean,
     safeGlassMode: Boolean,
     coexistenceMode: GeminiCoexistenceMode,
     canDrawOverlays: Boolean,
@@ -76,6 +77,7 @@ fun OverlayHealthRecoveryCard(
     hasMicPermission: Boolean,
     hasNotificationPermission: Boolean,
     isBatteryUnrestricted: Boolean,
+    onToggleOverlayMaster: (Boolean) -> Unit,
     onForceResetOrb: () -> Unit,
     onToggleSafeGlassMode: (Boolean) -> Unit,
     onToggleAutoHideGemini: (Boolean) -> Unit,
@@ -193,6 +195,11 @@ fun OverlayHealthRecoveryCard(
                     label = "Gravity / Offset",
                     value = "${diagnostics.gravityLabel} (${diagnostics.windowX}, ${diagnostics.windowY})",
                     valueColor = ChromeSilver
+                )
+                TelemetryRow(
+                    label = "Cutout Rect",
+                    value = diagnostics.detectedCutoutRect,
+                    valueColor = PrismCyan
                 )
                 TelemetryRow(
                     label = "Root Alpha",
@@ -315,12 +322,47 @@ fun OverlayHealthRecoveryCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Force Reset Orb (Safe Defaults)",
+                        text = "Reset Orb Defaults (112×116dp @ y=0)",
                         color = Color.White,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+
+            // Master Overlay Active toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Overlay Active",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Master switch for the floating Liquid Glass system overlay",
+                        color = ChromeMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
+                    )
+                }
+                Switch(
+                    checked = overlayMasterEnabled,
+                    onCheckedChange = onToggleOverlayMaster,
+                    modifier = Modifier.testTag("overlay_master_switch"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = EmeraldLive
+                    )
+                )
             }
 
             // Safe Glass Mode toggle

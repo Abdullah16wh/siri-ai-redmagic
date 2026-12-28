@@ -24,17 +24,22 @@ enum class OverlayServiceHealth(val label: String) {
 
 @Immutable
 data class OrbWindowSpec(
-    val orbDiameterDp: Float,
+    val orbWidthDp: Float,
+    val orbHeightDp: Float,
+    val orbCrownHeightDp: Float,
     val glowPaddingDp: Float,
     val windowWidthDp: Float,
     val windowHeightDp: Float,
     val windowWidthPx: Int,
     val windowHeightPx: Int,
     val safeInsetTopPx: Int,
-    val offsetBelowCutoutDp: Float,
+    val orbTopOffsetDp: Float,
     val xOffsetPx: Int,
     val yOffsetPx: Int
-)
+) {
+    /** Alias preserved for callers reading nominal orb diameter. */
+    val orbDiameterDp: Float get() = orbWidthDp
+}
 
 @Immutable
 data class OverlayDiagnosticsSnapshot(
@@ -46,6 +51,7 @@ data class OverlayDiagnosticsSnapshot(
     val windowHeightDp: Float = 0f,
     val windowX: Int = 0,
     val windowY: Int = 0,
+    val detectedCutoutRect: String = "Not detected",
     val gravityLabel: String = "TOP | CENTER_H",
     val rootAlpha: Float = 1f,
     val windowFlags: Int = 0,
@@ -73,6 +79,7 @@ data class OverlayDiagnosticsSnapshot(
                 windowHeightDp
             )
         )
+        sb.appendLine("Cutout Rect: $detectedCutoutRect")
         sb.appendLine("Gravity / Offset: $gravityLabel @ x=$windowX, y=$windowY")
         sb.appendLine(String.format(Locale.US, "Root Alpha: %.2f", rootAlpha))
         sb.appendLine("Window Flags: $decodedFlags (0x${windowFlags.toString(16)})")
@@ -96,12 +103,21 @@ data class OverlayDiagnosticsSnapshot(
  * Health & Recovery Dashboard.
  */
 object OverlayDiagnostics {
-    const val MIN_ORB_DIAMETER_DP = 52f
-    const val DEFAULT_ORB_DIAMETER_DP = 60f
-    const val MAX_ORB_DIAMETER_DP = 64f
-    const val ORB_OUTER_GLOW_PADDING_DP = 20f
+    const val MIN_ORB_DIAMETER_DP = 80f
+    const val DEFAULT_ORB_DIAMETER_DP = 112f
+    const val MAX_ORB_DIAMETER_DP = 140f
+    const val MIN_ORB_CROWN_HEIGHT_DP = 0f
+    const val DEFAULT_ORB_CROWN_HEIGHT_DP = 4f
+    const val MAX_ORB_CROWN_HEIGHT_DP = 24f
+    const val ORB_OUTER_GLOW_PADDING_DP = 22f
+    const val ORB_TOP_HALO_DP = 4f
+    const val ORB_BOTTOM_HALO_DP = 36f
     const val FALLBACK_CUTOUT_TOP_INSET_DP = 36f
-    const val DEFAULT_OFFSET_BELOW_CUTOUT_DP = 8f
+    const val MIN_ORB_TOP_OFFSET_DP = -24f
+    const val DEFAULT_ORB_TOP_OFFSET_DP = 0f
+    const val MAX_ORB_TOP_OFFSET_DP = 48f
+    const val MIN_ORB_OFFSET_X_DP = -24f
+    const val MAX_ORB_OFFSET_X_DP = 24f
     private const val MAX_LOG_ENTRIES = 36
 
     private val _snapshot = MutableStateFlow(OverlayDiagnosticsSnapshot())
@@ -125,16 +141,19 @@ object OverlayDiagnostics {
     }
 
     /**
-     * Computes fail-safe settled Orb window geometry:
-     * - Orb diameter clamped strictly to [52dp..64dp] (default 60dp) so it can never shrink to a speck.
-     * - Explicit window size = (orbDiameter + 40dp) x (orbDiameter + 40dp) = 100dp x 100dp default
-     *   with 20dp outer glow padding on every side.
-     * - Vertical placement strictly BELOW display cutout (`max(safeInsetTop, 36dp) + offsetBelowCutoutDp`).
+     * Computes camera-covering settled Orb window geometry for S21 FE / One UI 8.0:
+     * - Visible Orb defaults to 112dp width x 116dp height (112dp + 4dp top crown), tunable 80..140dp.
+     * - Window buffer defaults to 156dp x 156dp (22dp horizontal glow padding, 4dp top + 36dp bottom
+     *   caustic halo buffer) so Fresnel rims and downward glow never clip.
+     * - Anchored right at physical screen top (`y = orbTopOffsetPx - topHaloPx`, default 0dp) with
+     *   `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` + `FLAG_LAYOUT_IN_SCREEN` + `FLAG_LAYOUT_NO_LIMITS`
+     *   so the dark obsidian top dome seamlessly covers the physical punch-hole camera lens.
      */
     fun computeOrbWindowSpec(
         orbSizeDp: Float = DEFAULT_ORB_DIAMETER_DP,
+        orbCrownHeightDp: Float = DEFAULT_ORB_CROWN_HEIGHT_DP,
         offsetXdp: Float = 0f,
-        offsetBelowCutoutDp: Float = DEFAULT_OFFSET_BELOW_CUTOUT_DP,
+        orbTopOffsetDp: Float = DEFAULT_ORB_TOP_OFFSET_DP,
         safeInsetTopPx: Int = 0,
         density: Float = 3.0f,
         displayMetrics: DisplayMetrics? = null
@@ -143,24 +162,31 @@ object OverlayDiagnostics {
             if (displayMetrics != null) dpToPx(dp, displayMetrics) else dpToPx(dp, density)
         }
         val clampedOrbDp = orbSizeDp.coerceIn(MIN_ORB_DIAMETER_DP, MAX_ORB_DIAMETER_DP)
+        val clampedCrownDp = orbCrownHeightDp.coerceIn(MIN_ORB_CROWN_HEIGHT_DP, MAX_ORB_CROWN_HEIGHT_DP)
+        val orbHeightDp = clampedOrbDp + clampedCrownDp
         val glowPadDp = ORB_OUTER_GLOW_PADDING_DP
-        val windowDp = clampedOrbDp + glowPadDp * 2f
-        val windowPx = toPx(windowDp).coerceAtLeast(toPx(MIN_ORB_DIAMETER_DP + glowPadDp * 2f))
-        val clampedBelowCutoutDp = offsetBelowCutoutDp.coerceIn(4f, 64f)
+        val windowWidthDp = clampedOrbDp + glowPadDp * 2f
+        val windowHeightDp = orbHeightDp + ORB_TOP_HALO_DP + ORB_BOTTOM_HALO_DP
+        val windowWidthPx = toPx(windowWidthDp).coerceAtLeast(toPx(MIN_ORB_DIAMETER_DP + glowPadDp * 2f))
+        val windowHeightPx = toPx(windowHeightDp).coerceAtLeast(toPx(MIN_ORB_DIAMETER_DP + ORB_TOP_HALO_DP + ORB_BOTTOM_HALO_DP))
+        val clampedTopOffsetDp = orbTopOffsetDp.coerceIn(MIN_ORB_TOP_OFFSET_DP, MAX_ORB_TOP_OFFSET_DP)
         val fallbackTopPx = toPx(FALLBACK_CUTOUT_TOP_INSET_DP)
         val effectiveSafeTopPx = max(safeInsetTopPx.coerceAtLeast(0), fallbackTopPx)
-        val yOffsetPx = effectiveSafeTopPx + toPx(clampedBelowCutoutDp)
-        val xOffsetPx = toPx(offsetXdp.coerceIn(-96f, 96f))
+        // Shift window up by ORB_TOP_HALO_DP so at orbTopOffsetDp = 0dp the Orb's dark crown sits flush at y = 0px
+        val yOffsetPx = toPx(clampedTopOffsetDp - ORB_TOP_HALO_DP)
+        val xOffsetPx = toPx(offsetXdp.coerceIn(MIN_ORB_OFFSET_X_DP, MAX_ORB_OFFSET_X_DP))
 
         return OrbWindowSpec(
-            orbDiameterDp = clampedOrbDp,
+            orbWidthDp = clampedOrbDp,
+            orbHeightDp = orbHeightDp,
+            orbCrownHeightDp = clampedCrownDp,
             glowPaddingDp = glowPadDp,
-            windowWidthDp = windowDp,
-            windowHeightDp = windowDp,
-            windowWidthPx = windowPx,
-            windowHeightPx = windowPx,
+            windowWidthDp = windowWidthDp,
+            windowHeightDp = windowHeightDp,
+            windowWidthPx = windowWidthPx,
+            windowHeightPx = windowHeightPx,
             safeInsetTopPx = effectiveSafeTopPx,
-            offsetBelowCutoutDp = clampedBelowCutoutDp,
+            orbTopOffsetDp = clampedTopOffsetDp,
             xOffsetPx = xOffsetPx,
             yOffsetPx = yOffsetPx
         )
@@ -173,8 +199,10 @@ object OverlayDiagnostics {
             if ((flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) add("NOT_TOUCHABLE")
             if ((flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) != 0) add("WATCH_OUTSIDE")
             if ((flags and WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) != 0) add("LAYOUT_IN_SCREEN")
+            if ((flags and WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS) != 0) add("NO_LIMITS")
+            if ((flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0) add("BLUR_BEHIND")
             if ((flags and WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED) != 0) add("HW_ACCEL")
-            if ((flags and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM) != 0) add("ALT_FOCUS_IM")
+            if ((flags and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM) != 0) add("ALT_FOCUSABLE_IM")
         }
         return if (names.isEmpty()) "NONE" else names.joinToString(" | ")
     }
@@ -196,6 +224,13 @@ object OverlayDiagnostics {
                 serviceHealth = health,
                 eventLog = appendLog(current.eventLog, "Service -> ${health.label}${note?.let { " ($it)" }.orEmpty()}")
             )
+        }
+    }
+
+    fun recordDetectedCutoutRect(rectDescription: String) {
+        _snapshot.update { current ->
+            if (current.detectedCutoutRect == rectDescription) current
+            else current.copy(detectedCutoutRect = rectDescription)
         }
     }
 

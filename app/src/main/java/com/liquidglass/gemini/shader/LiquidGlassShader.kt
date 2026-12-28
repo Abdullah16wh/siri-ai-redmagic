@@ -63,6 +63,9 @@ object LiquidGlassShader {
         uniform float4 spec1;
         uniform float4 spec2;
         uniform float4 spec3;
+        uniform float causticPosition;
+        uniform float topMaskOpacity;
+        uniform float lowerScrimDarkness;
 
         float2 safeNormalize2(float2 v) {
             return v / max(length(v), 1e-4);
@@ -495,27 +498,28 @@ object LiquidGlassShader {
             float tiltZ = sqrt(max(1.0 - dot(tiltXY, tiltXY), 0.12));
             float3 glassNormal = safeNormalize3(float3(tiltXY.x, tiltXY.y, tiltZ));
 
-            // Deep glossy obsidian top dome -> crystal-clear lower magnifying droplet window (Orb only)
-            // while preserving high-contrast smoked scrims for Ask/Card/Half legibility
+            // Deep glossy obsidian top dome (masks punch-hole camera cleanly) -> crystal-clear lower magnifying lens
+            float topMask = clamp(topMaskOpacity, 0.75, 1.00);
+            float lowerScrim = clamp(lowerScrimDarkness, 0.12, 0.78);
             float horizonCurve = -0.02 + 0.16 * (normP.x * normP.x);
             float pocketY0 = (normP.y - 0.56) / 0.30;
             float pocketX0 = normP.x / 0.64;
             float pocketDist0 = length(float2(pocketX0, pocketY0));
             float pocketClear0 = smoothstep(1.02, 0.70, pocketDist0) * smoothstep(0.22, 0.40, normP.y);
             float dropletDark = clamp(
-                smoothstep(0.30, -0.22, normP.y - horizonCurve) * 0.86 + 0.08 - pocketClear0 * 0.05,
+                smoothstep(0.32, -0.18, normP.y - horizonCurve) * topMask + (lowerScrim * 0.22) - pocketClear0 * 0.06,
                 0.04,
-                0.96
+                0.98
             );
-            float askBarDark = mix(0.87, 0.36, smoothstep(0.18, 0.92, normP.y));
-            float expandedDark = mix(0.88, 0.83, smoothstep(-0.35, 0.85, normP.y));
+            float askBarDark = mix(min(topMask, 0.96), lowerScrim, smoothstep(0.18, 0.92, normP.y));
+            float expandedDark = mix(min(topMask, 0.95), max(lowerScrim + 0.46, 0.78), smoothstep(-0.35, 0.85, normP.y));
 
             float darkMask = clamp(
                 dropletWeight * dropletDark +
                 askBarWeight * askBarDark +
                 expandedWeight * expandedDark,
                 0.0,
-                0.96
+                0.98
             );
 
             // Procedural Siri prism dome + crystal glass lens (no clipped static photo rectangles)
@@ -685,10 +689,10 @@ object LiquidGlassShader {
 
             float waveEnergy = clamp(0.56 + activeEnergy * 1.05 + avgSpecEnergy * 0.80 + morphGlow * 0.40, 0.56, 1.75);
             float2 waveP = normP - safeTilt * float2(0.06, -0.04) * parallaxScale;
-            // Placed strictly in lower hemisphere of Orb below the #06070A obsidian dome
+            // Placed strictly in lower hemisphere of Orb below the camera punch-hole obsidian dome
             // Equator-sweeping luminous Siri silk waves (orange -> gold -> pearlescent white -> ice cyan -> violet)
             // Strictly gated by orbWeightSq so Ask/Card/Half text stays 100% razor-crisp.
-            float arcBaseY = 0.02 + 0.15 * (waveP.x * waveP.x);
+            float arcBaseY = 0.04 + clamp(causticPosition, -0.25, 0.25) + 0.14 * (waveP.x * waveP.x);
             float dyWave = waveP.y - arcBaseY;
             float xTaper = smoothstep(0.99, 0.16, abs(normP.x));
             float xTaperSoft = xTaper * (0.45 + 0.55 * xTaper);
@@ -1401,6 +1405,9 @@ object LiquidGlassShader {
         uniform float4 spec1;
         uniform float4 spec2;
         uniform float4 spec3;
+        uniform float causticPosition;
+        uniform float topMaskOpacity;
+        uniform float lowerScrimDarkness;
 
         float2 safeNorm2Fast(float2 v) {
             return v / max(length(v), 1e-4);
@@ -1571,20 +1578,22 @@ object LiquidGlassShader {
             float ndv = clamp(surfNormal.z, 0.03, 1.0);
             float fresnel = schlickFresnelFast(ndv, baseIor);
 
-            // Deep glossy obsidian top dome -> crystal-clear lower magnifying droplet window (Orb only)
+            // Deep glossy obsidian top dome (masks punch-hole camera cleanly) -> crystal-clear lower magnifying lens
+            float topMask = clamp(topMaskOpacity, 0.75, 1.00);
+            float lowerScrim = clamp(lowerScrimDarkness, 0.12, 0.78);
             float horizonCurve = -0.02 + 0.16 * (normP.x * normP.x);
             float pocketY0 = (normP.y - 0.56) / 0.30;
             float pocketX0 = normP.x / 0.64;
             float pocketDist0 = length(float2(pocketX0, pocketY0));
             float pocketClear0 = smoothstep(1.02, 0.70, pocketDist0) * smoothstep(0.22, 0.40, normP.y);
             float dropletDark = clamp(
-                smoothstep(0.30, -0.22, normP.y - horizonCurve) * 0.86 + 0.08 - pocketClear0 * 0.05,
+                smoothstep(0.32, -0.18, normP.y - horizonCurve) * topMask + (lowerScrim * 0.22) - pocketClear0 * 0.06,
                 0.04,
-                0.96
+                0.98
             );
-            float askDark = mix(0.87, 0.36, smoothstep(0.18, 0.92, normP.y));
-            float expDark = mix(0.88, 0.83, smoothstep(-0.35, 0.85, normP.y));
-            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.96);
+            float askDark = mix(min(topMask, 0.96), lowerScrim, smoothstep(0.18, 0.92, normP.y));
+            float expDark = mix(min(topMask, 0.95), max(lowerScrim + 0.46, 0.78), smoothstep(-0.35, 0.85, normP.y));
+            float darkMask = clamp(dropletWeight * dropletDark + askWeight * askDark + expWeight * expDark, 0.0, 0.98);
             float ambStr = clamp(ambientStrength, 0.0, 1.0);
             float3 obsidianBlack = float3(0.0235, 0.0275, 0.0392);
             float3 colLin = mix(toLinearFast(bg), toLinearFast(obsidianBlack), darkMask);
@@ -1611,7 +1620,7 @@ object LiquidGlassShader {
 
             float waveEnergy = clamp(0.56 + activeEnergy * 1.05 + avgSpec * 0.80 + morphGlow * 0.40, 0.56, 1.75);
             float2 waveP = normP - tiltClamped * float2(0.06, -0.04) * clamp(parallaxDepth, 0.0, 1.5);
-            float arcBaseY = 0.02 + 0.15 * (waveP.x * waveP.x);
+            float arcBaseY = 0.04 + clamp(causticPosition, -0.25, 0.25) + 0.14 * (waveP.x * waveP.x);
             float dyWave = waveP.y - arcBaseY;
             float xTaper = smoothstep(0.99, 0.16, abs(normP.x));
             float xTaperSoft = xTaper * (0.45 + 0.55 * xTaper);
@@ -1816,6 +1825,9 @@ object LiquidGlassShader {
                     shader.setFloatUniform("spec1", 0f, 0f, 0f, 0f)
                     shader.setFloatUniform("spec2", 0f, 0f, 0f, 0f)
                     shader.setFloatUniform("spec3", 0f, 0f, 0f, 0f)
+                    shader.setFloatUniform("causticPosition", 0.06f)
+                    shader.setFloatUniform("topMaskOpacity", 0.96f)
+                    shader.setFloatUniform("lowerScrimDarkness", 0.36f)
                 }
             }
         }
@@ -1881,7 +1893,10 @@ object LiquidGlassShader {
             ripple0: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
             ripple1: ActiveRippleUniform = ActiveRippleUniform.INACTIVE,
             spectrumBands: FloatArray = ZERO_SPECTRUM,
-            stateMode: Float = 0f
+            stateMode: Float = 0f,
+            causticPosition: Float = 0.06f,
+            topMaskOpacity: Float = 0.96f,
+            lowerScrimDarkness: Float = 0.36f
         ) {
             val shader = runtimeShader ?: return
             runCatching {
@@ -1945,6 +1960,9 @@ object LiquidGlassShader {
                 shader.setFloatUniform("audioRefractionMultiplier", audioRefractionMultiplier.coerceIn(0f, 2.5f))
                 shader.setFloatUniform("ripple0", ripple0.x, ripple0.y, ripple0.progress, ripple0.strength)
                 shader.setFloatUniform("ripple1", ripple1.x, ripple1.y, ripple1.progress, ripple1.strength)
+                shader.setFloatUniform("causticPosition", causticPosition.coerceIn(-0.25f, 0.25f))
+                shader.setFloatUniform("topMaskOpacity", topMaskOpacity.coerceIn(0.75f, 1.00f))
+                shader.setFloatUniform("lowerScrimDarkness", lowerScrimDarkness.coerceIn(0.12f, 0.78f))
                 setSpectrumUniforms(shader, spectrumBands)
             }
         }

@@ -16,6 +16,12 @@ class LiquidGlassShaderFixesTest {
 
         assertTrue("Full shader must declare orbFactor uniform", full.contains("uniform float orbFactor;"))
         assertTrue("Lightweight shader must declare orbFactor uniform", lite.contains("uniform float orbFactor;"))
+        assertTrue("Full shader must declare causticPosition uniform", full.contains("uniform float causticPosition;"))
+        assertTrue("Lightweight shader must declare causticPosition uniform", lite.contains("uniform float causticPosition;"))
+        assertTrue("Full shader must declare topMaskOpacity uniform", full.contains("uniform float topMaskOpacity;"))
+        assertTrue("Lightweight shader must declare topMaskOpacity uniform", lite.contains("uniform float topMaskOpacity;"))
+        assertTrue("Full shader must declare lowerScrimDarkness uniform", full.contains("uniform float lowerScrimDarkness;"))
+        assertTrue("Lightweight shader must declare lowerScrimDarkness uniform", lite.contains("uniform float lowerScrimDarkness;"))
 
         assertTrue("Full shader must gate rainbow wave by orbWeightSq", full.contains("orbWeightSq"))
         assertTrue("Lightweight shader must gate rainbow wave by orbWeightSq", lite.contains("orbWeightSq"))

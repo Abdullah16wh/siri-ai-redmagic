@@ -277,15 +277,33 @@ fun DemoStageOverlay(
             }
         }
 
-        // Live AGSL Morphing Liquid Glass Overlay sitting right over "Wed Apr 1" & "9:41"
+        // Live AGSL Morphing Liquid Glass Overlay sitting right over the simulated S21 FE punch-hole camera
         if (overlayState.mode != OverlayMode.HALF_SHEET && overlayState.mode != OverlayMode.FULL_PAGE) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 4.dp),
+                    .windowInsetsPadding(WindowInsets.statusBars),
                 contentAlignment = Alignment.TopCenter
             ) {
+                // Simulated physical punch-hole camera lens underneath the dark crown of the Orb/Ask/Card
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
+                        .size(18.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(Color(0xFF04060A))
+                        .border(1.dp, Color(0xFF2B3A54).copy(alpha = 0.65f), androidx.compose.foundation.shape.CircleShape)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(7.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(Color(0xFF15294A))
+                    )
+                }
+
                 LiquidGlassOverlayUI(
                     state = stateWithBackdrop,
                     onTapToggle = onTapToggle,

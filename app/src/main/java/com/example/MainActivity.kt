@@ -427,9 +427,10 @@ private fun LiquidGlassConsole(
                     onOpenFullScreen = { viewModel.openDemoStage() }
                 )
 
-                // 3. Health & Recovery Dashboard (live telemetry, Force Reset Orb, Safe Glass Mode, permissions)
+                // 3. Health & Recovery Dashboard (live telemetry, Reset Orb Defaults, Overlay Active, Safe Glass Mode, permissions)
                 OverlayHealthRecoveryCard(
                     diagnostics = uiState.diagnostics,
+                    overlayMasterEnabled = uiState.overlayMasterEnabled,
                     safeGlassMode = uiState.safeGlassMode,
                     coexistenceMode = uiState.geminiCoexistenceMode,
                     canDrawOverlays = uiState.canDrawOverlays,
@@ -437,6 +438,7 @@ private fun LiquidGlassConsole(
                     hasMicPermission = uiState.permissions.recordAudio,
                     hasNotificationPermission = uiState.hasNotificationPermission,
                     isBatteryUnrestricted = uiState.isBatteryUnrestricted,
+                    onToggleOverlayMaster = viewModel::setOverlayMasterEnabled,
                     onForceResetOrb = viewModel::forceResetOrbToSafeDefaults,
                     onToggleSafeGlassMode = viewModel::setSafeGlassMode,
                     onToggleAutoHideGemini = { autoHide ->
@@ -500,6 +502,8 @@ private fun LiquidGlassConsole(
                                     geminiCoexistenceMode = uiState.geminiCoexistenceMode,
                                     geometry = uiState.geometry,
                                     apiKeyInput = uiState.apiKeyInput,
+                                    selectedGeminiModel = uiState.selectedGeminiModel,
+                                    demoModeEnabled = uiState.demoModeEnabled,
                                     isApiKeyConfigured = uiState.isApiKeyConfigured,
                                     isTestingGemini = uiState.isTestingGemini,
                                     isGeminiVerified = uiState.isGeminiVerified,
@@ -509,12 +513,20 @@ private fun LiquidGlassConsole(
                                     onSelectGraphicsQuality = viewModel::setGraphicsQualityTier,
                                     onSelectCoexistenceMode = viewModel::setGeminiCoexistenceMode,
                                     onPinAskShortcut = { viewModel.pinAskLiquidGlassShortcut() },
+                                    onOrbSizeChange = viewModel::updateOrbSizeDp,
+                                    onOrbCrownHeightChange = viewModel::updateOrbCrownHeightDp,
+                                    onOrbTopOffsetChange = viewModel::updateOrbTopOffsetDp,
+                                    onOffsetXChange = viewModel::updateOffsetX,
                                     onRefractionIndexChange = viewModel::updateRefractionIndex,
                                     onDispersionIntensityChange = viewModel::updateDispersionIntensity,
+                                    onCausticPositionChange = viewModel::updateCausticPosition,
                                     onFrostBlurIntensityChange = viewModel::updateFrostBlurIntensity,
-                                    onSpecularIntensityChange = viewModel::updateSpecularIntensity,
+                                    onTopMaskOpacityChange = viewModel::updateTopMaskOpacity,
+                                    onLowerScrimDarknessChange = viewModel::updateLowerScrimDarkness,
                                     onResetOptics = viewModel::resetOptics,
                                     onApiKeyChanged = viewModel::onApiKeyChanged,
+                                    onSelectGeminiModel = viewModel::setSelectedGeminiModel,
+                                    onToggleDemoMode = viewModel::setDemoModeEnabled,
                                     onSaveAndVerify = viewModel::saveAndVerifyApiKey,
                                     onOpenAssistSettings = viewModel::openDefaultAssistantSettings,
                                     onPreviewSiriOverlay = {
@@ -849,9 +861,9 @@ private fun LiveRefractionPreviewCard(
 
     val previewHeight by animateDpAsState(
         targetValue = when (overlayState.mode) {
-            OverlayMode.EXPANDED_CARD -> 426.dp
-            OverlayMode.COMPACT_DROPLET -> 262.dp
-            else -> 296.dp
+            OverlayMode.EXPANDED_CARD -> 446.dp
+            OverlayMode.COMPACT_DROPLET -> 296.dp
+            else -> 316.dp
         },
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 400f),
         label = "preview_card_height"
@@ -948,14 +960,11 @@ private fun LiveRefractionPreviewCard(
 
         val liveState = remember(overlayState, previewBackdrop) {
             overlayState.copy(
-                backdropBitmap = previewBackdrop,
-                geometry = overlayState.geometry.copy(
-                    offsetY = overlayState.geometry.offsetY.coerceIn(0f, 14f)
-                )
+                backdropBitmap = previewBackdrop
             )
         }
 
-        // Live Backdrop + Real AGSL Refraction Overlay across ALL 5 modes (Orb | Ask | Card | Half | Full)
+        // Live Backdrop + Simulated S21 FE Punch-Hole Camera + Real AGSL Refraction Overlay across ALL 5 modes
         Box(modifier = Modifier.fillMaxSize()) {
             previewBackdrop?.let { bmp ->
                 if (isBackdropRippleActive && backdropRippleBrush != null) {
@@ -987,11 +996,29 @@ private fun LiveRefractionPreviewCard(
                 }
             }
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = 6.dp),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
+                // Simulated S21 FE physical punch-hole camera cutout directly beneath the dark glass crown
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF04060A))
+                        .border(1.dp, Color(0xFF2B3A54).copy(alpha = 0.72f), CircleShape)
+                        .testTag("simulated_punch_hole_camera")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF15294A))
+                    )
+                }
+
                 LiquidGlassOverlayUI(
                     state = liveState,
                     onTapToggle = onTapToggle,
@@ -1317,6 +1344,8 @@ private fun GeminiEngineCard(
     geminiCoexistenceMode: GeminiCoexistenceMode,
     geometry: OverlayGeometryConfig,
     apiKeyInput: String,
+    selectedGeminiModel: String,
+    demoModeEnabled: Boolean,
     isApiKeyConfigured: Boolean,
     isTestingGemini: Boolean,
     isGeminiVerified: Boolean,
@@ -1326,17 +1355,25 @@ private fun GeminiEngineCard(
     onSelectGraphicsQuality: (GraphicsQualityTier) -> Unit,
     onSelectCoexistenceMode: (GeminiCoexistenceMode) -> Unit,
     onPinAskShortcut: () -> Unit,
+    onOrbSizeChange: (Float) -> Unit,
+    onOrbCrownHeightChange: (Float) -> Unit,
+    onOrbTopOffsetChange: (Float) -> Unit,
+    onOffsetXChange: (Float) -> Unit,
     onRefractionIndexChange: (Float) -> Unit,
     onDispersionIntensityChange: (Float) -> Unit,
+    onCausticPositionChange: (Float) -> Unit,
     onFrostBlurIntensityChange: (Float) -> Unit,
-    onSpecularIntensityChange: (Float) -> Unit,
+    onTopMaskOpacityChange: (Float) -> Unit,
+    onLowerScrimDarknessChange: (Float) -> Unit,
     onResetOptics: () -> Unit,
     onApiKeyChanged: (String) -> Unit,
+    onSelectGeminiModel: (String) -> Unit,
+    onToggleDemoMode: (Boolean) -> Unit,
     onSaveAndVerify: () -> Unit,
     onOpenAssistSettings: () -> Unit,
     onPreviewSiriOverlay: () -> Unit
 ) {
-    var showOpticsPanel by rememberSaveable { mutableStateOf(false) }
+    var showOpticsPanel by rememberSaveable { mutableStateOf(true) }
     var showApiKeyPanel by rememberSaveable { mutableStateOf(false) }
     var revealApiKey by remember { mutableStateOf(false) }
     val hwBadge = RenderPerfProfile.hardwareBadgeLabel
@@ -1734,8 +1771,54 @@ private fun GeminiEngineCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Text(
+                    text = "Orb Alignment & Camera Cutout Coverage",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PrismCyan
+                )
                 OpticalTuningSliderRow(
-                    label = "Refraction Index (IOR)",
+                    label = "Orb Size (80–140 dp)",
+                    value = geometry.orbSizeDp,
+                    valueRange = 80f..140f,
+                    valueText = "${geometry.orbSizeDp.toInt()} dp",
+                    onValueChange = onOrbSizeChange,
+                    testTag = "slider_orb_size"
+                )
+                OpticalTuningSliderRow(
+                    label = "Orb Top Crown Height",
+                    value = geometry.orbCrownHeightDp,
+                    valueRange = 0f..24f,
+                    valueText = "+${geometry.orbCrownHeightDp.toInt()} dp",
+                    onValueChange = onOrbCrownHeightChange,
+                    testTag = "slider_orb_crown"
+                )
+                OpticalTuningSliderRow(
+                    label = "Vertical Y Offset (Cutout Align)",
+                    value = geometry.orbTopOffsetDp,
+                    valueRange = -24f..48f,
+                    valueText = "${if (geometry.orbTopOffsetDp >= 0f) "+" else ""}${geometry.orbTopOffsetDp.toInt()} dp",
+                    onValueChange = onOrbTopOffsetChange,
+                    testTag = "slider_orb_y_offset"
+                )
+                OpticalTuningSliderRow(
+                    label = "Horizontal X Offset",
+                    value = geometry.offsetX,
+                    valueRange = -24f..24f,
+                    valueText = "${if (geometry.offsetX >= 0f) "+" else ""}${geometry.offsetX.toInt()} dp",
+                    onValueChange = onOffsetXChange,
+                    testTag = "slider_orb_x_offset"
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Optical Shader & Glass Clarity",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PrismCyan
+                )
+                OpticalTuningSliderRow(
+                    label = "Refraction Strength (IOR)",
                     value = geometry.refractionIndex,
                     valueRange = 1.15f..1.95f,
                     valueText = String.format(Locale.US, "%.2f", geometry.refractionIndex),
@@ -1751,20 +1834,36 @@ private fun GeminiEngineCard(
                     testTag = "slider_dispersion"
                 )
                 OpticalTuningSliderRow(
-                    label = "Frost Blur Radius",
+                    label = "Caustic Glow Position",
+                    value = geometry.causticPosition,
+                    valueRange = -0.25f..0.25f,
+                    valueText = String.format(Locale.US, "%+.2f", geometry.causticPosition),
+                    onValueChange = onCausticPositionChange,
+                    testTag = "slider_caustic_position"
+                )
+                OpticalTuningSliderRow(
+                    label = "Blur Radius",
                     value = geometry.frostBlurIntensity,
-                    valueRange = 0.0f..1.6f,
+                    valueRange = 0.0f..1.0f,
                     valueText = "${(geometry.frostBlurIntensity * 100).toInt()}%",
                     onValueChange = onFrostBlurIntensityChange,
                     testTag = "slider_frost_blur"
                 )
                 OpticalTuningSliderRow(
-                    label = "Rim Specular",
-                    value = geometry.specularIntensity,
-                    valueRange = 0.2f..1.8f,
-                    valueText = "${(geometry.specularIntensity * 100).toInt()}%",
-                    onValueChange = onSpecularIntensityChange,
-                    testTag = "slider_specular"
+                    label = "Top Black Mask Opacity",
+                    value = geometry.topMaskOpacity,
+                    valueRange = 0.75f..1.00f,
+                    valueText = "${(geometry.topMaskOpacity * 100).toInt()}%",
+                    onValueChange = onTopMaskOpacityChange,
+                    testTag = "slider_top_mask_opacity"
+                )
+                OpticalTuningSliderRow(
+                    label = "Lower Scrim Darkness",
+                    value = geometry.lowerScrimDarkness,
+                    valueRange = 0.12f..0.78f,
+                    valueText = "${(geometry.lowerScrimDarkness * 100).toInt()}%",
+                    onValueChange = onLowerScrimDarknessChange,
+                    testTag = "slider_lower_scrim"
                 )
                 LiquidGlassButton(
                     onClick = onResetOptics,
@@ -1775,7 +1874,7 @@ private fun GeminiEngineCard(
                         .testTag("reset_optics_button")
                 ) {
                     Text(
-                        text = "Reset Optical Calibration",
+                        text = "Reset Orb & Optical Calibration",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = ChromeSilver
@@ -1794,6 +1893,91 @@ private fun GeminiEngineCard(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Gemini Model Selector (gemini-2.5-flash / gemini-2.5-pro / gemini-2.0-flash)
+                Text(
+                    text = "Gemini Model",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ChromeSilver
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val models = listOf(
+                        "gemini-2.5-flash" to "2.5 Flash",
+                        "gemini-2.5-pro" to "2.5 Pro",
+                        "gemini-2.0-flash" to "2.0 Flash"
+                    )
+                    models.forEach { (modelId, label) ->
+                        val isSelected = selectedGeminiModel == modelId
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(50))
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.liquidGlassSurface(
+                                            cornerRadius = 50.dp,
+                                            tint = AppleBlue,
+                                            elevated = true,
+                                            meniscusStrength = 1.1f
+                                        )
+                                    } else {
+                                        Modifier.background(Color.White.copy(alpha = 0.06f))
+                                    }
+                                )
+                                .clickable { onSelectGeminiModel(modelId) }
+                                .testTag("model_chip_${modelId.replace('.', '_').replace('-', '_')}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else ChromeMuted,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // Built-in Demo Mode toggle (allows testing all 5 overlay states without an API key)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Built-in Demo Mode",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Use local rich widget previews without consuming API quota",
+                            fontSize = 11.sp,
+                            color = ChromeMuted,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    Switch(
+                        checked = demoModeEnabled,
+                        onCheckedChange = onToggleDemoMode,
+                        modifier = Modifier.testTag("demo_mode_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = PrismCyan
+                        )
+                    )
+                }
+
                 OutlinedTextField(
                     value = apiKeyInput,
                     onValueChange = onApiKeyChanged,
